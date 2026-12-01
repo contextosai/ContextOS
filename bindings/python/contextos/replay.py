@@ -14,10 +14,11 @@ Traffic is JSON Lines, one tool call per line::
 
 ``outcome`` is ``ok`` (the tool applied the call and answered ``output``), ``error``
 (the tool refused it) or ``timeout`` (no answer arrived: the effect may have happened).
-``idempotency_key``, ``evidence_refs`` and ``vars`` are optional. Without a key each
-call is a fresh operation, as most agent code sends them today. ``vars`` fill the
-admission template's ``$NAME`` placeholders for the call's run, beside ``$RUN_ID`` and
-``$AGENT``.
+``idempotency_key``, ``evidence_refs`` and ``vars`` are optional. Without an
+``idempotency_key``, mutating calls derive a deterministic operation key from
+``(capability_id, args)`` via ``Run.envelope`` while ``read_only`` calls remain
+fresh operations. ``vars`` fill the admission template's ``$NAME`` placeholders
+for the call's run, beside ``$RUN_ID`` and ``$AGENT``.
 
 Run it as ``python -m contextos.replay --help``.
 """

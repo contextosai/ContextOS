@@ -52,7 +52,7 @@ UI. Open <http://127.0.0.1:8090/tower/> and sign in as any of these development 
 | ciso | `dev-ciso-0123456789abcdef0123456789abcde` | viewer |
 | maya | `dev-owner-0123456789abcdef0123456789abcd` | owner of team `support-ai` |
 | risk-a | `dev-risk-a-0123456789abcdef0123456789abc` | risk reviewer |
-| risk-b | `dev-risk-b-0123456789abcdef0123456789abc` | risk reviewer |
+| risk-b | `dev-risk-b-0123456789abcdef0123456789abc` | risk reviewer, operator |
 | oncall | `dev-oncall-0123456789abcdef0123456789abc` | operator |
 
 You will see one agent (`tenant_acme_prod/agt_support`) with six findings: it runs

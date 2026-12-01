@@ -125,7 +125,9 @@ jobs) need their own deployment or `observe`.
 - Keycloak's consent for delegation lasts one sign-in session and is never stored.
   Revoking the session does not revoke issued access tokens: keep their lifespan short
   (minutes), because ContextOS verifies tokens offline and does not call introspection.
-- Only the immediate actor is read; a nested `act` chain is not recorded.
+- Nested `act` chains are read up to `delegation.max_chain` (default 4, max 16),
+  recorded by depth and `chain_digest` in `run_admitted` and `authorization_decision`,
+  and revocable by `delegation` chain digest or any actor on the chain.
 - The task authorization's `issued_by` is still stated by the caller; user binding
   does not check it.
 - Humans signing in to Tower with Keycloak (authorization code flow) is not part of this

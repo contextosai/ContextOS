@@ -164,9 +164,9 @@ pub struct AppState<S, L> {
     /// `[guards.models]`: which models runs may use.
     pub models: Option<contextos_gateway::model_allowlist::ModelPolicy>,
     /// `[kill_switch] global_principals`: who may revoke every tenant at once.
-    pub global_kill_switch: Vec<String>,
+    pub global_kill_switch: Vec<crate::config::TenantPrincipal>,
     /// `[guards] quarantine_releasers`: who may release a quarantine (empty: any `control`).
-    pub quarantine_releasers: Vec<String>,
+    pub quarantine_releasers: Vec<crate::config::TenantPrincipal>,
     /// `[server.tls] spiffe_agents` (see [`crate::svid`]).
     pub spiffe_agents: Option<std::collections::BTreeMap<String, String>>,
     /// Browser origins that may call the MCP endpoint.
@@ -207,17 +207,13 @@ async fn compile<S, L>(State(state): State<Arc<AppState<S, L>>>, headers: Header
     same_tenant(&caller, &input["request"]["tenant_id"])?;
     same_tenant(&caller, &input["run_context"]["tenant_id"])?;
     let pack_ref = input["pack_ref"].as_str().unwrap_or_default();
-    let pack = state
-        .packs
-        .get(pack_ref)
-        .filter(|p| p.tenant_id == caller.tenant_id)
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::NOT_FOUND,
-                "pack_not_found",
-                "No such Context Pack for this tenant.",
-            )
-        })?;
+    let pack = state.packs.get(&caller.tenant_id, pack_ref).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "pack_not_found",
+            "No such Context Pack for this tenant.",
+        )
+    })?;
     let request: InvokeRequest = serde_json::from_value(input["request"].clone()).map_err(|_| {
         ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -506,17 +502,13 @@ where
         )
         .with_detail(json!({"parent_pack_ref": parent.pack_ref})));
     }
-    let pack = state
-        .packs
-        .get(&selected)
-        .filter(|p| p.tenant_id == caller.tenant_id)
-        .ok_or_else(|| {
-            ApiError::new(
-                StatusCode::NOT_FOUND,
-                "pack_not_found",
-                "No such Context Pack for this tenant.",
-            )
-        })?;
+    let pack = state.packs.get(&caller.tenant_id, &selected).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "pack_not_found",
+            "No such Context Pack for this tenant.",
+        )
+    })?;
     // Under strict evidence, gated facts arrive as evidence entries, not request context.
     crate::evidence_admission::admit(state.evidence, pack.compiler.pack(), &input["request"])?;
     let request: InvokeRequest = serde_json::from_value(input["request"].clone()).map_err(|_| {
@@ -585,7 +577,7 @@ where
         &state.metrics,
         &caller,
         &run_context.user,
-        parent.is_some(),
+        parent.as_ref(),
     )?;
     // Intent-scoped rules restrict only runs that declare their intent.
     let intent = crate::pack_intents::evaluate(
@@ -759,12 +751,30 @@ where
             &stored,
         )
         .await
-        .map_err(|_| {
-            ApiError::new(
-                StatusCode::CONFLICT,
-                "run_exists",
-                "This run has already been admitted.",
-            )
+        .map_err(|e| {
+            if e.is_conflict() {
+                ApiError::new(
+                    StatusCode::CONFLICT,
+                    "run_exists",
+                    "This run has already been admitted.",
+                )
+            } else if matches!(
+                e,
+                contextos_store::StoreError::Encoding(_) | contextos_store::StoreError::Integrity
+            ) {
+                // Retrying cannot help.
+                ApiError::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "admission_unstorable",
+                    "The admission could not be stored.",
+                )
+            } else {
+                ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "store_unavailable",
+                    "The store is temporarily unavailable.",
+                )
+            }
         })?;
     gateway
         .remember_replay_case(&admission, &input["request"], &input["run_context"], &deps_input)
@@ -840,7 +850,7 @@ where
         .as_ref()
         .filter(|r| r["shadow"] == true && selected == requested)
     {
-        shadow_diff(&state, r, &admission.run_id, &input);
+        shadow_diff(&state, &caller.tenant_id, r, &admission.run_id, &input);
     }
     state.metrics.admission(&selected);
     Ok((
@@ -907,12 +917,13 @@ where
     } else {
         "unpinned"
     };
+    let metric_status = crate::metrics::dispatch_metric_status(&outcome.report);
     state
         .metrics
-        .dispatch_outcome(capability, &outcome.report.status, &outcome.report.reason_codes);
+        .dispatch_outcome(capability, metric_status, &outcome.report.reason_codes);
     state
         .metrics
-        .tool_execution(capability, &outcome.report.status, started.elapsed().as_secs_f64());
+        .tool_execution(capability, metric_status, started.elapsed().as_secs_f64());
     state.metrics.approval(capability, outcome.report.approval.as_ref());
     Ok(axum::Json(json!({"result": outcome.result, "report": outcome.report})).into_response())
 }
@@ -1057,12 +1068,13 @@ where
     } else {
         "unpinned"
     };
+    let metric_status = crate::metrics::dispatch_metric_status(&outcome.report);
     state
         .metrics
-        .dispatch_outcome(capability, &outcome.report.status, &outcome.report.reason_codes);
+        .dispatch_outcome(capability, metric_status, &outcome.report.reason_codes);
     state
         .metrics
-        .tool_execution(capability, &outcome.report.status, started.elapsed().as_secs_f64());
+        .tool_execution(capability, metric_status, started.elapsed().as_secs_f64());
     state.metrics.approval(capability, outcome.report.approval.as_ref());
     Ok(axum::Json(json!({"result": outcome.result, "report": outcome.report})).into_response())
 }
@@ -2001,7 +2013,7 @@ where
             format!("Invalid rollout: {e}"),
         )
     })?;
-    let ours = |r: &str| state.packs.get(r).is_some_and(|p| p.tenant_id == caller.tenant_id);
+    let ours = |r: &str| state.packs.get(&caller.tenant_id, r).is_some();
     if change.baseline == change.candidate
         || !ours(&change.baseline)
         || !ours(&change.candidate)
@@ -2357,7 +2369,7 @@ where
         .with_detail(json!({"runs": unavailable_cases})));
     }
     // Checked above; packs are never unloaded.
-    let pack_of = |r: &str| state.packs.get(r).map(|p| p.compiler.pack().clone());
+    let pack_of = |r: &str| state.packs.get(tenant_id, r).map(|p| p.compiler.pack().clone());
     let (Some(baseline), Some(candidate)) = (pack_of(&change.baseline), pack_of(&change.candidate)) else {
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
@@ -2492,7 +2504,7 @@ fn rollout_result(result: Result<Value, crate::rollout::RolloutError>) -> ApiRes
 
 /// Shadow stage: compiles a baseline run's case under the candidate too, off the
 /// request path, and audits the governance difference (`shadow_diff`).
-fn shadow_diff<S, L>(state: &Arc<AppState<S, L>>, rollout: &Value, run_id: &str, input: &Value)
+fn shadow_diff<S, L>(state: &Arc<AppState<S, L>>, tenant: &str, rollout: &Value, run_id: &str, input: &Value)
 where
     S: DocumentStore + 'static,
     L: AppendLog + 'static,
@@ -2501,7 +2513,7 @@ where
     let pack = |key: &Value| {
         state
             .packs
-            .get(key.as_str().unwrap_or_default())
+            .get(tenant, key.as_str().unwrap_or_default())
             .map(|p| p.compiler.pack().clone())
     };
     let (Some(baseline), Some(candidate)) = (pack(&rollout["baseline"]), pack(&rollout["candidate"])) else {
@@ -2519,6 +2531,7 @@ where
         return;
     };
     let (state, rollout, run_id) = (state.clone(), rollout.clone(), run_id.to_owned());
+    let tenant = tenant.to_owned();
     tokio::spawn(async move {
         let compared = tokio::task::spawn_blocking(move || {
             let _slot = slot;
@@ -2528,17 +2541,11 @@ where
         let Ok(Ok(report)) = compared else {
             return;
         };
-        let tenant = state
-            .packs
-            .get(rollout["baseline"].as_str().unwrap_or_default())
-            .map(|p| p.tenant_id.clone());
         let now = state.gateway.as_ref().map(|g| g.now()).unwrap_or_default();
-        if let Some(tenant) = tenant {
-            let entry = json!({"run_id": run_id, "baseline": rollout["baseline"], "candidate": rollout["candidate"],
-                "verdict": report.verdict, "changes": report.cases[0].changes});
-            if let Err(error) = state.audit.append(&tenant, "shadow_diff", entry, &now).await {
-                tracing::warn!(%error, "shadow diff not recorded");
-            }
+        let entry = json!({"run_id": run_id, "baseline": rollout["baseline"], "candidate": rollout["candidate"],
+            "verdict": report.verdict, "changes": report.cases[0].changes});
+        if let Err(error) = state.audit.append(&tenant, "shadow_diff", entry, &now).await {
+            tracing::warn!(%error, "shadow diff not recorded");
         }
     });
 }
@@ -2771,7 +2778,12 @@ where
         )
     })?;
     // Stopping every tenant at once is for the principals the deployment names.
-    if change.kind == "global" && !state.global_kill_switch.iter().any(|p| p == &caller.principal_id) {
+    if change.kind == "global"
+        && !state
+            .global_kill_switch
+            .iter()
+            .any(|p| p.is(&caller.tenant_id, &caller.principal_id))
+    {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "global_kill_switch_forbidden",
@@ -2917,13 +2929,12 @@ where
     L: AppendLog + 'static,
 {
     let caller = authorize(&state, &headers, None)?;
-    let loaded = state.packs.snapshot();
-    let mut packs: Vec<&str> = loaded
-        .iter()
-        .filter(|(_, p)| p.tenant_id == caller.tenant_id)
-        .map(|(r, _)| r.as_str())
+    let packs: Vec<String> = state
+        .packs
+        .of_tenant(&caller.tenant_id)
+        .into_iter()
+        .map(|(r, _)| r)
         .collect();
-    packs.sort_unstable();
     let mut body = state.deployment.clone();
     body["caller"] =
         json!({"tenant_id": caller.tenant_id, "principal_id": caller.principal_id, "scopes": caller.scopes});
@@ -3001,11 +3012,9 @@ async fn validate_config<S, L>(State(state): State<Arc<AppState<S, L>>>, headers
 /// The caller tenant's loaded Context Packs, in full.
 async fn list_packs<S, L>(State(state): State<Arc<AppState<S, L>>>, headers: HeaderMap) -> ApiResult {
     let caller = authorize(&state, &headers, Some("audit:read"))?;
-    let loaded = state.packs.snapshot();
-    let mut packs: Vec<(&String, &Arc<LoadedPack>)> =
-        loaded.iter().filter(|(_, p)| p.tenant_id == caller.tenant_id).collect();
-    packs.sort_unstable_by_key(|(r, _)| r.as_str());
-    let packs: Vec<Value> = packs
+    let packs: Vec<Value> = state
+        .packs
+        .of_tenant(&caller.tenant_id)
         .into_iter()
         .map(|(r, p)| json!({"pack_ref": r, "sha256": p.sha256, "pack": p.compiler.pack()}))
         .collect();
@@ -3024,8 +3033,15 @@ where
     L: AppendLog + 'static,
 {
     let requested_version = crate::mcp_transport::check(&headers, &state.mcp_origins)?;
-    let resource = format!("/v1/runs/{run_id}/mcp");
+    let resource = if contextos_contract::validation::is_contract_identifier(&run_id) {
+        format!("/v1/runs/{run_id}/mcp")
+    } else {
+        String::new()
+    };
     let caller = crate::http::authorize_resource(&state, &headers, Some("dispatch"), &resource)?;
+    if resource.is_empty() {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "run_not_found", "No such run."));
+    }
     let gateway = dispatch_gateway(&state)?;
     let Ok(request) = parse_body(&state, &body) else {
         return Ok(crate::mcp::parse_error());
@@ -3039,7 +3055,15 @@ where
         )
         .retry_after(std::time::Duration::from_secs(1))
     })?;
-    let mut response = crate::mcp::handle(gateway, &admission, &caller.principal_id, &headers, &request).await;
+    let mut response = crate::mcp::handle(
+        gateway,
+        &state.metrics,
+        &admission,
+        &caller.principal_id,
+        &headers,
+        &request,
+    )
+    .await;
     crate::mcp_transport::set_version(&mut response, requested_version);
     Ok(response)
 }
@@ -3356,7 +3380,6 @@ where
         .route("/v1/ext-authz", post(crate::ext_authz::check::<S, L>))
         .route("/v1/ext-authz/{*path}", post(crate::ext_authz::check_prefixed::<S, L>))
         .layer(middleware::from_fn_with_state(state.clone(), shed::<S, L>))
-        .layer(middleware::from_fn_with_state(state.clone(), observe::<S, L>))
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
             header::HeaderValue::from_static("nosniff"),
@@ -3365,6 +3388,7 @@ where
             header::CACHE_CONTROL,
             header::HeaderValue::from_static("no-store"),
         ))
+        .layer(axum::extract::DefaultBodyLimit::max(max_body))
         .layer(tower_http::limit::RequestBodyLimitLayer::new(max_body))
         .layer(tower_http::timeout::TimeoutLayer::with_status_code(
             StatusCode::GATEWAY_TIMEOUT,
@@ -3372,6 +3396,8 @@ where
         ))
         .layer(tower_http::trace::TraceLayer::new_for_http().make_span_with(request_span))
         .layer(tower_http::catch_panic::CatchPanicLayer::new())
+        // Outside timeout and catch-panic so 504s and 500s are observed in metrics.
+        .layer(middleware::from_fn_with_state(state.clone(), observe::<S, L>))
         // Outermost: the peer identity header comes only from the TLS connection.
         .layer(middleware::from_fn(crate::svid::propagate))
         .with_state(state)

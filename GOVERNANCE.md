@@ -26,8 +26,9 @@
   break is listed in `CHANGELOG.md`.
 - Audit chains, ledgers and stored documents written by a release remain readable and
   verifiable by later releases. A format change ships with a migration and an ADR.
-- The minimum supported Rust version is the one in `rust-toolchain.toml`; raising it is
-  a minor-version change.
+- The minimum supported Rust version is `rust-version` in `Cargo.toml` (currently 1.90;
+  `rust-toolchain.toml` pins the development/CI toolchain); raising it is a minor-version
+  change.
 - Releases are built by CI from signed tags, with build provenance, SBOMs and a signed
   container image (see `.github/workflows/release.yml`).
 

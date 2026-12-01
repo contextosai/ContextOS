@@ -29,6 +29,8 @@ max_connections = 32
 # 32-byte ed25519 seed, hex encoded, supplied by your secret manager / KMS.
 signing_seed_env = "CONTEXTOS_AUDIT_SEED"
 key_id = "audit-2026-10"
+# After a rotation, keep the previous key so entries it signed still verify:
+# retired_keys = [{ kid = "audit-2026-04", public_key = "<base64url, from GET /v1/audit/keys>", retired_at = "2026-10-01T00:00:00Z" }]
 # Production: keep the key in a KMS instead of signing_seed_env.
 # [audit.kms]
 # kind = "vault_transit"
@@ -37,8 +39,6 @@ key_id = "audit-2026-10"
 # token_env = "VAULT_TOKEN"
 # key_version = 1
 # public_key = "<base64url Ed25519 public key of that version>"
-# After a rotation, keep the previous key so entries it signed still verify:
-# retired_keys = [{ kid = "audit-2026-04", public_key = "<base64url, from GET /v1/audit/keys>", retired_at = "2026-10-01T00:00:00Z" }]
 
 [support]
 implementation_id = "contextos-rs"

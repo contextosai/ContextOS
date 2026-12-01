@@ -152,24 +152,32 @@ impl Adapter for HttpAdapter {
                         Err(_) => Map::new(),
                     }
                 };
-                let external_ref = output.get("id").and_then(Value::as_str).map(str::to_owned);
+                let usable = |v: Option<&Value>| {
+                    v.and_then(Value::as_str)
+                        .filter(|r| !r.is_empty() && r.len() <= 512)
+                        .map(str::to_owned)
+                };
+                // A finished effect's reference, where the manifest says it is.
+                let reference = |output: &Map<String, Value>| -> Option<String> {
+                    match manifest.recovery.reference_pointer.as_deref() {
+                        Some(ptr) => usable(pointer(output, ptr)),
+                        None => usable(output.get("id")),
+                    }
+                };
                 match status {
-                    s if UNFINISHED.contains(&s) => AdapterResponse {
-                        output,
-                        external_ref,
-                        ..AdapterResponse::unknown()
-                    },
+                    s if UNFINISHED.contains(&s) => {
+                        // An accepted job may not carry the effect's reference yet; its
+                        // own `id` is what completion checks poll.
+                        let external_ref = reference(&output).or_else(|| usable(output.get("id")));
+                        AdapterResponse {
+                            output,
+                            external_ref,
+                            ..AdapterResponse::unknown()
+                        }
+                    }
                     200..=299 => {
-                        // A finished effect's reference, where the manifest says it is.
-                        let reference = match manifest.recovery.reference_pointer.as_deref() {
-                            Some(pointer) => Value::Object(output.clone())
-                                .pointer(pointer)
-                                .and_then(Value::as_str)
-                                .filter(|r| !r.is_empty() && r.len() <= 512)
-                                .map(str::to_owned),
-                            None => external_ref,
-                        };
-                        success(manifest, output, reference)
+                        let external_ref = reference(&output);
+                        success(manifest, output, external_ref)
                     }
                     s if rejected_before_execution(manifest, s) => AdapterResponse {
                         outcome: EffectOutcome::NotApplied,
@@ -213,7 +221,13 @@ impl HttpAdapter {
         check: &contextos_gateway::CompletionCheck,
         external_ref: &str,
     ) -> AdapterResponse {
-        if !is_path_segment(&check.status_tool) {
+        if !is_path_segment(&check.status_tool)
+            || external_ref.is_empty()
+            || external_ref == "."
+            || external_ref == ".."
+            || external_ref.len() > 512
+            || external_ref.bytes().any(|b| b.is_ascii_control())
+        {
             return AdapterResponse::unknown();
         }
         let Ok(credential) = self.credentials.credential(manifest, call).await else {

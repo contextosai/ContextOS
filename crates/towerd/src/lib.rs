@@ -13,6 +13,7 @@ pub mod compliance;
 pub mod config;
 pub mod console;
 pub mod dashboard;
+pub mod escalated;
 pub mod fleet;
 pub mod governance;
 pub mod inbox;
@@ -118,7 +119,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Tower<S, L> {
         for s in &config.sources {
             fleet.source(&s.id);
         }
-        let sso = config.sso.clone().map(sso::Sso::new);
+        let sso = config.sso.clone().map(sso::Sso::new).transpose()?;
         Ok(Self {
             callers: api::Callers::new(&config.api_keys, sso.clone()),
             sso,
@@ -158,14 +159,15 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Tower<S, L> {
             tick.tick().await;
             loop {
                 tick.tick().await;
-                let rev = tower.fleet.read().await.revision;
-                if rev == last_saved {
-                    continue;
-                }
-                let saved = {
+                let snapshot = {
                     let fleet = tower.fleet.read().await;
-                    tower.checkpoints.save(&fleet).await
+                    if fleet.revision == last_saved {
+                        continue;
+                    }
+                    checkpoint::capture(&fleet)
                 };
+                let rev = snapshot.revision;
+                let saved = tower.checkpoints.save_snapshot(snapshot).await;
                 match saved {
                     Ok(true) => last_saved = rev,
                     Ok(false) => {}

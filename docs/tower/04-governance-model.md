@@ -244,6 +244,7 @@ id across requests.
 | `uncovered_model_usage` | high | in the last 7 days, measured model usage exceeded what the run's budget could still cover (§4.10) | Reserve each call's expected size; review the contract's budget ceilings |
 | `unmetered_model_spend` | medium | in the last 7 days, more than half of at least 10,000 charged model tokens were self-reported (§4.10) | Route model calls through a metering gateway (the ContextOS LiteLLM plugin) and reserve with `metered=True` |
 | `chain_broken` | critical | a source's chain failed verification | Treat as a security incident |
+| `tool_quarantined` | high | an upstream MCP tool drifted from its pin and is quarantined on a source | Inspect the upstream change, then re-pin the manifest or release the quarantine |
 | `pack_version_conflict` | high | sources publish different content under one pack `id@version` (fleet-wide, not per agent) | Publish changes under a new version |
 
 Findings are sorted by severity, with waived ones after unwaived ones of the same
@@ -332,7 +333,11 @@ A guardrail is an organisation rule evaluated against every agent's facts:
   moving to `approved` also needs a current approved review. The change applies only
   from the stage the request was made in, so two requests cannot both apply. Approving
   `suspended` or `retired` revokes the agent (`kind = agent`, reason marked
-  `[lifecycle suspension]`) on every runtime Tower holds a control key for; resuming a
+  `[lifecycle suspension]`) on the runtimes it belongs to that Tower holds a control key
+  for: the sources it was seen on, else (never seen) the sources verified to govern the
+  tenant its `tenant/agent_id` key names. When no such runtime can be identified the
+  approval is refused (`409 lifecycle_unenforceable`) and nothing changes; revoke it
+  with the kill switch instead, or add the runtime's control key. Resuming a
   suspended agent restores only revocations carrying that mark, read from the verified
   chain, so an operator's own revocation stays. Journal: `lifecycle_requested`,
   `lifecycle_approved` or `lifecycle_rejected`, `agent_lifecycle_changed`,

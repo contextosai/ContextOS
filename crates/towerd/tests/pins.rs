@@ -152,3 +152,79 @@ async fn a_restart_cannot_hide_a_rewritten_or_truncated_history() {
     let moved = pins.get("eu-support").await.unwrap().unwrap();
     assert_eq!(moved.sequence, pinned.sequence + 1);
 }
+
+/// Pins whose writes fail until `healthy` is set.
+struct FlakyPins {
+    inner: StorePins<MemoryStore>,
+    healthy: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl Pins for FlakyPins {
+    async fn get(&self, source: &str) -> Result<Option<towerd::pins::Pin>, String> {
+        self.inner.get(source).await
+    }
+    async fn advance(&self, source: &str, pin: &towerd::pins::Pin) -> Result<(), String> {
+        if self.healthy.load(std::sync::atomic::Ordering::SeqCst) {
+            self.inner.advance(source, pin).await
+        } else {
+            Err("store unavailable".into())
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_page_the_pin_cannot_cover_is_not_folded_in() {
+    let pins = FlakyPins {
+        inner: StorePins::new(Arc::new(MemoryStore::new())),
+        healthy: std::sync::atomic::AtomicBool::new(false),
+    };
+    let url = runtime(&["r1", "r2"]).await;
+    let source = source(&url);
+    let fleet = RwLock::new(Fleet::new(50, 24));
+    let (mut keys, mut anchor, mut refreshed, mut pin) = (None, None, None, None);
+    let pinned: &dyn Pins = &pins;
+    assert!(
+        collector::sync_pinned(
+            &source,
+            &fleet,
+            &mut keys,
+            &mut anchor,
+            &mut refreshed,
+            &mut pin,
+            Some(pinned)
+        )
+        .await
+    );
+    {
+        let f = fleet.read().await;
+        let state = &f.sources["eu-support"];
+        assert!(state.anchor.is_none(), "the anchor stays where the pin is");
+        assert!(anchor.is_none(), "the local anchor does not move either");
+        assert!(state.last_error.as_deref().is_some_and(|e| e.starts_with("pin:")));
+        assert!(f.run("eu-support", "r1").is_none(), "nothing is folded in");
+    }
+
+    // The store recovers: the page is read again whole and folded in once.
+    pins.healthy.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        collector::sync_pinned(
+            &source,
+            &fleet,
+            &mut keys,
+            &mut anchor,
+            &mut refreshed,
+            &mut pin,
+            Some(pinned)
+        )
+        .await
+    );
+    let f = fleet.read().await;
+    let state = &f.sources["eu-support"];
+    assert_eq!(
+        state.anchor.as_ref().map(|a| a.sequence),
+        anchor.as_ref().map(|a| a.sequence)
+    );
+    assert!(state.last_error.is_none());
+    assert_eq!(f.run("eu-support", "r1").map(|r| r.run_id.as_str()), Some("r1"));
+}

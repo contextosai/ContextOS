@@ -1,6 +1,7 @@
 """Settings, from the environment of the LiteLLM proxy process."""
 from __future__ import annotations
 
+import math
 import os
 import urllib.parse
 from dataclasses import dataclass
@@ -57,11 +58,13 @@ class Settings:
         if self.price_source not in PRICE_SOURCES:
             raise ConfigError(f"CONTEXTOS_PRICE_SOURCE must be one of {PRICE_SOURCES}, not {self.price_source!r}")
         for name in ("timeout", "settle_backoff", "settle_backoff_max", "claim_ttl"):
-            if not getattr(self, name) > 0:
-                raise ConfigError(f"{name} must be positive")
+            val = getattr(self, name)
+            if not (isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val) and val > 0):
+                raise ConfigError(f"{name} must be a positive finite number")
         for name in ("settle_attempts", "queue_size", "workers", "max_open_claims"):
-            if getattr(self, name) < 1:
-                raise ConfigError(f"{name} must be at least 1")
+            val = getattr(self, name)
+            if not (isinstance(val, int) and not isinstance(val, bool) and val >= 1):
+                raise ConfigError(f"{name} must be an integer of at least 1")
 
     @property
     def base_url(self) -> str:
@@ -90,11 +93,11 @@ class Settings:
             timeout=_number(env, "CONTEXTOS_TIMEOUT", 5.0),
             price_source=env.get("CONTEXTOS_PRICE_SOURCE", "litellm").strip().lower(),
             cap_output_tokens=_flag(env, "CONTEXTOS_CAP_OUTPUT_TOKENS", True),
-            settle_attempts=int(_number(env, "CONTEXTOS_SETTLE_ATTEMPTS", 8)),
+            settle_attempts=_integer(env, "CONTEXTOS_SETTLE_ATTEMPTS", 8),
             settle_backoff=_number(env, "CONTEXTOS_SETTLE_BACKOFF", 0.5),
             settle_backoff_max=_number(env, "CONTEXTOS_SETTLE_BACKOFF_MAX", 30.0),
-            queue_size=int(_number(env, "CONTEXTOS_SETTLE_QUEUE", 10_000)),
-            workers=int(_number(env, "CONTEXTOS_SETTLE_WORKERS", 4)),
+            queue_size=_integer(env, "CONTEXTOS_SETTLE_QUEUE", 10_000),
+            workers=_integer(env, "CONTEXTOS_SETTLE_WORKERS", 4),
             claim_ttl=_number(env, "CONTEXTOS_CLAIM_TTL", 3_600.0),
         )
 
@@ -116,6 +119,19 @@ def _number(env: Mapping[str, str], name: str, default: float) -> float:
     if value is None or value.strip() == "":
         return default
     try:
-        return float(value)
+        parsed = float(value)
     except ValueError:
         raise ConfigError(f"{name} must be a number, not {value!r}") from None
+    if not math.isfinite(parsed):
+        raise ConfigError(f"{name} must be a finite number, not {value!r}")
+    return parsed
+
+
+def _integer(env: Mapping[str, str], name: str, default: int) -> int:
+    value = env.get(name)
+    if value is None or value.strip() == "":
+        return default
+    try:
+        return int(value.strip())
+    except ValueError:
+        raise ConfigError(f"{name} must be an integer, not {value!r}") from None

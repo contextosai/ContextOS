@@ -260,9 +260,12 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                     Err(e) => return Err(e.into()),
                 }
             }
-            // Contended: the run's own subject record still lets holds cover it.
-            tracing::warn!("subject index contended; run not added to it");
-            return Ok(());
+            tracing::warn!("subject index contended; refusing silent omission");
+            return Err(contextos_store::StoreError::Conflict {
+                expected: None,
+                actual: None,
+            }
+            .into());
         }
         Ok(())
     }

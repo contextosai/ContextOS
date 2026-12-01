@@ -137,7 +137,22 @@ pub(crate) async fn release_operation<S: DocumentStore>(
     }
 }
 
-/// The outcome of claiming an intent for an operation.
+/// Whether `(run_id, operation_id)` still holds an unreleased intent claim.
+pub(crate) async fn operation_held<S: DocumentStore>(
+    store: &S,
+    (tenant_id, run_id, operation_id): (&str, &str, &str),
+) -> Result<bool, StoreError> {
+    let Some(pointer) = store.get(&operation_key(tenant_id, run_id, operation_id)).await? else {
+        return Ok(false);
+    };
+    let Some(digest) = pointer.body["intent_digest"].as_str() else {
+        return Ok(false);
+    };
+    Ok(store
+        .get(&key(tenant_id, digest))
+        .await?
+        .is_some_and(|c| holder(&c.body) == (run_id, operation_id) && !c.body["released"].as_bool().unwrap_or(false)))
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum IntentClaim {
     /// This operation holds the intent (newly, or already).
@@ -175,11 +190,13 @@ pub(crate) async fn claim<S: DocumentStore>(
             Some(current) => {
                 let state = &current.body;
                 let (run, operation) = holder(state);
-                if run == run_id && operation == operation_id && !state["released"].as_bool().unwrap_or(false) {
+                let released = state["released"].as_bool().unwrap_or(false);
+                // Missing expires_at fails closed (never treated as lapsed).
+                let lapsed = state["expires_at"].as_u64().is_some_and(|t| now_seconds >= t);
+                if run == run_id && operation == operation_id && !released && !lapsed {
                     return Ok(IntentClaim::Claimed);
                 }
-                let lapsed = state["expires_at"].as_u64().is_none_or(|t| now_seconds >= t);
-                if !lapsed && !state["released"].as_bool().unwrap_or(false) {
+                if !lapsed && !released {
                     return Ok(IntentClaim::Held {
                         run_id: run.to_owned(),
                         operation_id: operation.to_owned(),

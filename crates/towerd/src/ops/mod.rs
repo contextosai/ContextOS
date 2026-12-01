@@ -16,6 +16,7 @@ pub mod inbox;
 pub mod inventory;
 pub mod lifecycle;
 pub mod revocations;
+mod source_refs;
 mod sources;
 pub mod spend;
 pub mod sso;

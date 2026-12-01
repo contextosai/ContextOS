@@ -68,18 +68,18 @@ pub struct Usage {
 
 impl Usage {
     pub fn add(&mut self, o: &Self) {
-        self.calls += o.calls;
-        self.verified_calls += o.verified_calls;
-        self.tokens += o.tokens;
-        self.cost_units += o.cost_units;
-        self.verified_tokens += o.verified_tokens;
-        self.verified_cost_units += o.verified_cost_units;
-        self.self_reported_tokens += o.self_reported_tokens;
-        self.self_reported_cost_units += o.self_reported_cost_units;
-        self.uncovered_tokens += o.uncovered_tokens;
-        self.uncovered_cost_units += o.uncovered_cost_units;
-        self.refused += o.refused;
-        self.claimed += o.claimed;
+        self.calls = self.calls.saturating_add(o.calls);
+        self.verified_calls = self.verified_calls.saturating_add(o.verified_calls);
+        self.tokens = self.tokens.saturating_add(o.tokens);
+        self.cost_units = self.cost_units.saturating_add(o.cost_units);
+        self.verified_tokens = self.verified_tokens.saturating_add(o.verified_tokens);
+        self.verified_cost_units = self.verified_cost_units.saturating_add(o.verified_cost_units);
+        self.self_reported_tokens = self.self_reported_tokens.saturating_add(o.self_reported_tokens);
+        self.self_reported_cost_units = self.self_reported_cost_units.saturating_add(o.self_reported_cost_units);
+        self.uncovered_tokens = self.uncovered_tokens.saturating_add(o.uncovered_tokens);
+        self.uncovered_cost_units = self.uncovered_cost_units.saturating_add(o.uncovered_cost_units);
+        self.refused = self.refused.saturating_add(o.refused);
+        self.claimed = self.claimed.saturating_add(o.claimed);
     }
 
     /// Metered calls claimed but not (yet) settled by the gateway: their usage is
@@ -335,7 +335,7 @@ pub fn findings(spend: &BTreeMap<String, AgentSpend>, now: i64) -> Vec<Finding> 
                     "uncovered_cost_units": w.uncovered_cost_units}),
             ));
         }
-        if w.tokens >= UNMETERED_FLOOR_TOKENS && w.self_reported_tokens * 2 > w.tokens {
+        if w.tokens >= UNMETERED_FLOOR_TOKENS && w.self_reported_tokens.saturating_mul(2) > w.tokens {
             out.push(finding(
                 "unmetered_model_spend",
                 "medium",

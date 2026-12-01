@@ -5,7 +5,7 @@
 //! API keys. A token is accepted only if it is signed with an asymmetric algorithm the
 //! configuration allows, by a key the issuer publishes (`kid`), names the issuer and
 //! this client as audience, and is within `nbf`/`exp` (with `leeway_seconds`). The
-//! caller is the `principal_claim` (default `email`, else `sub`); roles and teams come
+//! caller is the `principal_claim` (default `email`; no fallback); roles and teams come
 //! from the token's groups (`groups_claim`) through `[[sso.groups]]`. A person in no
 //! mapped group is refused: signing in grants nothing by itself.
 //!
@@ -129,6 +129,11 @@ impl SsoConfig {
                 return Err(format!("[[sso.groups]] {}: unknown role {role}", g.group));
             }
         }
+        if let Some(env) = &self.client_secret_env
+            && std::env::var(env).map_or(true, |v| v.is_empty())
+        {
+            return Err(format!("[sso] client_secret_env {env:?} is not set"));
+        }
         Ok(())
     }
 }
@@ -148,6 +153,8 @@ pub struct Sso {
     config: SsoConfig,
     state: RwLock<State>,
     refresh_wanted: std::sync::atomic::AtomicBool,
+    /// Shared HTTP client honoring CONTEXTOS_CA_BUNDLE and no-redirect policy.
+    http: reqwest::Client,
     /// Code exchanges in flight at most: the exchange route is unauthenticated.
     pub exchanges: tokio::sync::Semaphore,
 }
@@ -178,17 +185,30 @@ fn discovered_endpoints_secure(issuer: &str, metadata: &Value) -> Result<(), Str
 }
 
 impl Sso {
-    #[must_use]
-    pub fn new(config: SsoConfig) -> Arc<Self> {
-        Arc::new(Self {
+    /// Fails when the HTTP client (no redirects, 10 s timeout) cannot be built: Tower
+    /// refuses to start rather than talk to the issuer with a default client that
+    /// follows redirects and never times out.
+    pub fn new(config: SsoConfig) -> Result<Arc<Self>, String> {
+        let http = contextos_adapters::tls::builder()
+            .timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|e| format!("sso: could not build the HTTP client: {e}"))?;
+        Ok(Arc::new(Self {
             state: RwLock::new(State {
                 jwks_url: config.jwks_url.clone(),
                 ..State::default()
             }),
             config,
             refresh_wanted: std::sync::atomic::AtomicBool::new(true),
-            exchanges: tokio::sync::Semaphore::new(4),
-        })
+            http,
+            exchanges: tokio::sync::Semaphore::new(16),
+        }))
+    }
+
+    #[must_use]
+    pub fn http_client(&self) -> &reqwest::Client {
+        &self.http
     }
 
     /// Installs a key set directly (tests, or keys pinned in configuration).
@@ -254,9 +274,16 @@ impl Sso {
         if nonce.is_some_and(|n| claims["nonce"].as_str() != Some(n)) {
             return None;
         }
+        // A present `email_verified` must say true (some issuers send it as a string).
+        if self.config.principal_claim == "email"
+            && claims
+                .get("email_verified")
+                .is_some_and(|v| !matches!(v, Value::Bool(true)) && v.as_str() != Some("true"))
+        {
+            return None;
+        }
         let principal = path(&claims, &self.config.principal_claim)
             .as_str()
-            .or_else(|| claims["sub"].as_str())
             .filter(|p| !p.is_empty() && p.len() <= 256)?;
         let held: BTreeSet<&str> = match path(&claims, &self.config.groups_claim) {
             Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
@@ -280,15 +307,21 @@ impl Sso {
     }
 
     async fn fetch(client: &reqwest::Client, url: &str) -> Result<Value, String> {
-        let response = client
+        let mut response = client
             .get(url)
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
             .map_err(|e| format!("{url}: {e}"))?;
-        let bytes = response.bytes().await.map_err(|e| format!("{url}: {e}"))?;
-        if bytes.len() > MAX_DOCUMENT_BYTES {
+        if response.content_length().is_some_and(|n| n > MAX_DOCUMENT_BYTES as u64) {
             return Err(format!("{url}: larger than {MAX_DOCUMENT_BYTES} bytes"));
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| format!("{url}: {e}"))? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_DOCUMENT_BYTES {
+                return Err(format!("{url}: larger than {MAX_DOCUMENT_BYTES} bytes"));
+            }
+            bytes.extend_from_slice(&chunk);
         }
         serde_json::from_slice(&bytes).map_err(|e| format!("{url}: {e}"))
     }
@@ -327,11 +360,6 @@ impl Sso {
     /// Keeps the keys fresh: every `refresh_seconds`, and soon after an unknown `kid`
     /// (at most every 30 seconds).
     pub async fn run(self: Arc<Self>) {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .unwrap_or_default();
         let every = Duration::from_secs(self.config.refresh_seconds.max(60));
         loop {
             let last = self.state.read().ok().and_then(|s| s.last_fetch);
@@ -341,7 +369,7 @@ impl Sso {
             });
             if due {
                 self.refresh_wanted.store(false, std::sync::atomic::Ordering::Relaxed);
-                if let Err(error) = self.refresh(&client).await {
+                if let Err(error) = self.refresh(&self.http).await {
                     tracing::warn!(%error, "sso: could not refresh the issuer's keys");
                 }
             }

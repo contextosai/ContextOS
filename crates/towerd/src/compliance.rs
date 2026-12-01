@@ -59,7 +59,16 @@ pub fn evaluate(
     let open_findings: Vec<&Finding> = findings
         .iter()
         .filter(|f| f.waiver.is_none())
-        .filter(|f| source_filter.is_none_or(|s| f.source.as_deref() == Some(s)))
+        .filter(|f| {
+            source_filter.is_none_or(|s| {
+                f.source.as_deref() == Some(s)
+                    || (f.source.is_none()
+                        && f.agent
+                            .as_deref()
+                            .and_then(|a| fleet.agents.get(a))
+                            .is_some_and(|ag| ag.sources.contains(s)))
+            })
+        })
         .collect();
     let critical = open_findings.iter().filter(|f| f.severity == "critical").count();
     let high = open_findings.iter().filter(|f| f.severity == "high").count();

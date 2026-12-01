@@ -19,8 +19,12 @@
 //! The audit records whether the run was bound and why not, never the user id: the
 //! audit chain is append-only, and the run's own records carry the user.
 //!
-//! Delegated runs are admitted by their parent's executor and inherit the parent's
-//! user binding.
+//! A delegated run is admitted by its parent's executor, so its declared user and role
+//! are checked against the parent's verified delegation chain instead: a child cannot
+//! name another user or a role the parent's user does not hold. A child of a parent
+//! with no verified user is unbound (`no_user`) like its parent, refused under
+//! `required` and recorded under `observe`, but not counted again: the parent's
+//! admission already counted it.
 
 use axum::http::StatusCode;
 use contextos_contract::types::UserClaims;
@@ -94,14 +98,7 @@ pub struct Verdict {
 }
 
 #[must_use]
-pub fn evaluate(mode: UserBinding, caller: &Caller, user: &UserClaims, delegated: bool) -> Verdict {
-    if delegated {
-        return Verdict {
-            record: json!({"mode": mode.as_str(), "bound": "inherited"}),
-            unbound: None,
-            refuse: false,
-        };
-    }
+pub fn evaluate(mode: UserBinding, caller: &Caller, user: &UserClaims) -> Verdict {
     if mode == UserBinding::Off {
         return Verdict {
             record: json!({"mode": "off"}),
@@ -132,16 +129,64 @@ pub fn evaluate(mode: UserBinding, caller: &Caller, user: &UserClaims, delegated
     }
 }
 
+/// Evaluates user binding for a delegated child run against the parent's verified
+/// delegation chain: the child's declared user and role cannot widen past what the
+/// parent was authenticated for.
+#[must_use]
+pub fn evaluate_delegated(
+    mode: UserBinding,
+    parent_chain: Option<&contextos_gateway::DelegationChain>,
+    user: &UserClaims,
+) -> Verdict {
+    if mode == UserBinding::Off {
+        return Verdict {
+            record: json!({"mode": "off"}),
+            unbound: None,
+            refuse: false,
+        };
+    }
+    let reason = match parent_chain {
+        None => Some("no_user"),
+        Some(chain) if chain.user_id != user.user_id => Some("other_user"),
+        Some(chain) => match (&chain.user_roles, &user.role) {
+            (Some(roles), Some(role)) if !roles.contains(role) => Some("role_not_held"),
+            _ => None,
+        },
+    };
+    let mut record = json!({
+        "mode": mode.as_str(),
+        "bound": if reason.is_none() { json!("inherited") } else { json!(false) },
+    });
+    if let Some(reason) = reason {
+        record["reason"] = json!(reason);
+    }
+    if let Some(chain) = parent_chain {
+        record["roles_checked"] = json!(chain.user_roles.is_some());
+    }
+    Verdict {
+        record,
+        unbound: reason,
+        refuse: reason.is_some() && mode == UserBinding::Required,
+    }
+}
+
 /// Evaluates, counts and, under `required`, refuses; returns the audit record.
 pub(crate) fn admit(
     mode: UserBinding,
     metrics: &Metrics,
     caller: &Caller,
     user: &UserClaims,
-    delegated: bool,
+    parent: Option<&contextos_gateway::RunAdmission>,
 ) -> Result<Value, ApiError> {
-    let verdict = evaluate(mode, caller, user, delegated);
-    if let Some(reason) = verdict.unbound {
+    let verdict = match parent {
+        Some(p) => evaluate_delegated(mode, p.delegation_chain.as_ref(), user),
+        None => evaluate(mode, caller, user),
+    };
+    // A child of an unbound parent repeats the parent's mismatch; count it once.
+    let repeated = parent.is_some_and(|p| p.delegation_chain.is_none());
+    if let Some(reason) = verdict.unbound
+        && !repeated
+    {
         metrics.user_binding_mismatch(reason);
     }
     if verdict.refuse {
@@ -198,19 +243,44 @@ mod tests {
             (&alice_roles, "u-alice", Some("support_manager"), Some("role_not_held")),
             (&service, "u-alice", None, Some("no_user")),
         ] {
-            let required = evaluate(UserBinding::Required, who, &user(run_user, role), false);
+            let required = evaluate(UserBinding::Required, who, &user(run_user, role));
             assert_eq!(required.unbound, reason, "{run_user} {role:?}");
             assert_eq!(required.refuse, reason.is_some());
             assert_eq!(required.record["bound"], reason.is_none());
-            let observed = evaluate(UserBinding::Observe, who, &user(run_user, role), false);
+            let observed = evaluate(UserBinding::Observe, who, &user(run_user, role));
             assert_eq!(observed.unbound, reason);
             assert!(!observed.refuse);
         }
-        let off = evaluate(UserBinding::Off, &service, &user("u-alice", None), false);
+        let off = evaluate(UserBinding::Off, &service, &user("u-alice", None));
         assert_eq!((off.unbound, off.refuse), (None, false));
-        let child = evaluate(UserBinding::Required, &service, &user("u-alice", None), true);
-        assert!(!child.refuse);
-        assert_eq!(child.record["bound"], "inherited");
+    }
+
+    #[test]
+    fn a_child_run_is_bound_by_its_parents_verified_chain() {
+        let chain = contextos_gateway::DelegationChain {
+            user_id: "u-alice".into(),
+            actors: vec!["sa-support".into()],
+            digest: "sha256:x".into(),
+            user_roles: Some(vec!["support_agent".into()]),
+        };
+        for (parent, run_user, role, reason) in [
+            (Some(&chain), "u-alice", Some("support_agent"), None),
+            (Some(&chain), "u-bob", None, Some("other_user")),
+            (Some(&chain), "u-alice", Some("support_manager"), Some("role_not_held")),
+            (None, "u-alice", None, Some("no_user")),
+        ] {
+            let child = evaluate_delegated(UserBinding::Required, parent, &user(run_user, role));
+            assert_eq!(
+                (child.unbound, child.refuse),
+                (reason, reason.is_some()),
+                "{run_user} {role:?}"
+            );
+            if reason.is_none() {
+                assert_eq!(child.record["bound"], "inherited");
+            }
+        }
+        let off = evaluate_delegated(UserBinding::Off, None, &user("u-bob", None));
+        assert_eq!((off.unbound, off.refuse), (None, false));
     }
 
     #[test]
@@ -219,7 +289,6 @@ mod tests {
             UserBinding::Required,
             &caller(Some(("u-alice", None))),
             &user("u-bob", None),
-            false,
         );
         assert!(!verdict.record.to_string().contains("u-alice"));
         assert!(!verdict.record.to_string().contains("u-bob"));

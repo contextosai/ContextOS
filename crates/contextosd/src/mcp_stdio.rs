@@ -85,7 +85,7 @@ impl Bridge {
                 .into_iter()
                 .collect()
         };
-        let response = match request.send().await {
+        let mut response = match request.send().await {
             Ok(r) => r,
             Err(e) => return fail(format!("ContextOS is unreachable: {e}")),
         };
@@ -96,10 +96,25 @@ impl Bridge {
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .to_owned();
-        let body = match response.text().await {
-            Ok(b) if b.len() <= MAX_MESSAGE => b,
-            Ok(_) => return fail("the response is too large".into()),
-            Err(e) => return fail(format!("reading the response failed: {e}")),
+        if response.content_length().is_some_and(|n| n > MAX_MESSAGE as u64) {
+            return fail("the response is too large".into());
+        }
+        let mut raw = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    if raw.len().saturating_add(chunk.len()) > MAX_MESSAGE {
+                        return fail("the response is too large".into());
+                    }
+                    raw.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                Err(e) => return fail(format!("reading the response failed: {e}")),
+            }
+        }
+        let body = match String::from_utf8(raw) {
+            Ok(b) => b,
+            Err(e) => return fail(format!("response was not valid UTF-8: {e}")),
         };
         let lines = messages(&content_type, &body);
         let replies: Vec<String> = lines
@@ -133,6 +148,11 @@ pub async fn run(url: &str) -> Result<(), String> {
     let bridge = Arc::new(Bridge {
         client: reqwest::Client::builder()
             .user_agent(concat!("contextosd-mcp-stdio/", env!("CARGO_PKG_VERSION")))
+            // No overall deadline: the server bounds each request by its own
+            // `request_timeout_ms`, and giving up first would leave the agent unsure
+            // whether an effect happened. Connecting is bounded.
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| e.to_string())?,
         url: url.to_owned(),

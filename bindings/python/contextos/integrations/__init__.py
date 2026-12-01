@@ -22,6 +22,10 @@ def describe(outcome: ToolOutcome) -> str:
     reasons = ", ".join(outcome.reason_codes) or outcome.status
     kind = outcome.kind if isinstance(outcome, ToolPaused) else None
     if kind == "duplicate":
+        applied = outcome.applied_operation
+        if applied:
+            return (f"ALREADY DONE ({reasons}): this exact action was applied before "
+                    f"(outcome {applied.get('outcome', 'recorded')}) and was not repeated.")
         return f"ALREADY REQUESTED ({reasons}): this exact action was submitted before and was not repeated."
     if kind == "unknown_outcome":
         return f"OUTCOME UNKNOWN ({reasons}): the action may have happened and is being reconciled; do not retry it."

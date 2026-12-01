@@ -52,6 +52,13 @@ where
         )
     })?;
     let admission = load_admission(&state, &caller, &run_id).await?;
+    if admission.admitted_by == caller.principal_id {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "attestation_forbidden",
+            "The principal that admitted a run cannot attest that its effects did not apply.",
+        ));
+    }
     let outcome = gateway
         .attest_absence(
             &admission,

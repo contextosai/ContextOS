@@ -5,6 +5,38 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Breaking
+
+- `[kill_switch] global_principals` and `[guards] quarantine_releasers` list
+  `{ tenant_id, principal_id }` tables instead of bare principal ids: a principal id is
+  only unique within the tenant that issued it, so another tenant's principal with the
+  same id no longer qualifies.
+- Context Packs are keyed by tenant and reference: two tenants may load the same
+  `pack_ref` with different content. `POST /v1/packs/reload` reports each file as
+  `source` (relative to its pack directory, or the file name) instead of the server's
+  `path`, and `pack_loaded` records the same.
+- `PUT /v1/runs/{run_id}/task-authorization` by a caller without `authorize` needs the
+  run's current `ContextOS-Executor-Generation` (`428` without it); the Python and Node
+  clients take it as `generation`. The run's admitter can no longer widen.
+- Release evaluations recorded by a principal that also admits or dispatches are
+  refused as `evaluator_not_independent`, like the other evaluation routes.
+- A usage ceiling's binding no longer covers its `agents` list, so editing that list
+  keeps the ceiling's window. Exposure written by an earlier release for the current
+  window no longer matches: reserve and settle under that ceiling are refused until
+  the window rolls over, so upgrade at a window boundary or start a new ceiling name.
+- Delegated child runs are checked against the parent's verified user and roles
+  instead of inheriting the parent's binding unchecked.
+
+### Fixed
+
+- Fixes from a repository-wide review across the runtime, Tower, the clients, the
+  deployment files and the documentation: authorization and ownership checks on usage
+  settlement, absence attestation and task amendment; result screening on every tool
+  output; task limits scoped per run in delegation trees; approval timeouts enforced
+  at redemption; bounded policy evaluation, response reads and retention arithmetic;
+  `SIGTERM` draining; Prometheus rules that fire from a clean baseline; and a
+  regenerated configuration reference covering every optional table.
+
 ### Documentation
 
 - [Use cases](docs/USE_CASES.md) maps the runtime's controls onto cloud and SRE,

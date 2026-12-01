@@ -98,7 +98,7 @@ impl SinkFormat {
     /// when items failed, so its items are checked; an item that already exists (409,
     /// a redelivery) counts as accepted.
     #[must_use]
-    pub fn accepted(self, status: u16, body: &[u8]) -> bool {
+    pub fn accepted(self, status: u16, body: &[u8], expected: usize) -> bool {
         if !(200..300).contains(&status) {
             return false;
         }
@@ -107,13 +107,17 @@ impl SinkFormat {
                 let Ok(reply) = serde_json::from_slice::<Value>(body) else {
                     return false;
                 };
-                reply["errors"] == false
-                    || reply["items"].as_array().is_some_and(|items| {
-                        items.iter().all(|i| {
+                if reply["errors"] == false {
+                    return true;
+                }
+                reply["items"].as_array().is_some_and(|items| {
+                    !items.is_empty()
+                        && items.len() == expected
+                        && items.iter().all(|i| {
                             let status = i["create"]["status"].as_u64().unwrap_or(0);
                             (200..300).contains(&status) || status == 409
                         })
-                    })
+                })
             }
             _ => true,
         }
@@ -172,11 +176,12 @@ mod tests {
         let ok = br#"{"errors": false, "items": []}"#;
         let redelivered = br#"{"errors": true, "items": [{"create": {"status": 201}}, {"create": {"status": 409}}]}"#;
         let failed = br#"{"errors": true, "items": [{"create": {"status": 201}}, {"create": {"status": 400}}]}"#;
-        assert!(SinkFormat::ElasticBulk.accepted(200, ok));
-        assert!(SinkFormat::ElasticBulk.accepted(200, redelivered));
-        assert!(!SinkFormat::ElasticBulk.accepted(200, failed));
-        assert!(!SinkFormat::ElasticBulk.accepted(200, b"not json"));
-        assert!(!SinkFormat::Datadog.accepted(403, b""));
-        assert!(SinkFormat::Datadog.accepted(202, b""));
+        assert!(SinkFormat::ElasticBulk.accepted(200, ok, 2));
+        assert!(SinkFormat::ElasticBulk.accepted(200, redelivered, 2));
+        assert!(!SinkFormat::ElasticBulk.accepted(200, br#"{"errors": true, "items": []}"#, 2));
+        assert!(!SinkFormat::ElasticBulk.accepted(200, failed, 2));
+        assert!(!SinkFormat::ElasticBulk.accepted(200, b"not json", 2));
+        assert!(!SinkFormat::Datadog.accepted(403, b"", 2));
+        assert!(SinkFormat::Datadog.accepted(202, b"", 2));
     }
 }

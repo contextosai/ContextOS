@@ -60,11 +60,10 @@ fn sha256(bytes: &[u8]) -> String {
 
 /// Every file under `dir`, as paths relative to it, in order.
 fn files(dir: &Path, base: &Path, out: &mut BTreeMap<String, String>) -> Result<(), Failure> {
-    let mut entries: Vec<_> = std::fs::read_dir(dir)
-        .map_err(|e| io(dir, &e))?
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .collect();
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(|e| io(dir, &e))? {
+        entries.push(entry.map_err(|e| io(dir, &e))?.path());
+    }
     entries.sort();
     for path in entries {
         if path.is_dir() {

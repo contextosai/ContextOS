@@ -67,15 +67,17 @@ class GatewayApprovals:
               evidence_refs: Optional[list] = None) -> Callable[..., Any]:
         """The ``needs_approval`` callable for one governed tool. ``idempotency_key``
         must be the one the tool itself uses, if it names one."""
+        from ..envelope import operation_key
 
         def ask(params: dict, call_id: str) -> bool:
-            key = idempotency_key(**params) if idempotency_key else None
+            key = idempotency_key(**params) if idempotency_key else operation_key(capability_id, params)
             check = self.run.check_tool_call(capability_id, params, approval_mode=approval_mode,
                                              idempotency_key=key, evidence_refs=evidence_refs)
             if check.get("status") != "approval_required":
                 return False
             try:
-                # Opens the gateway's request for this exact call; nothing is applied.
+                # Opens the gateway's request for this exact call; nothing is applied
+                # unless an approval was already granted (e.g., on resume).
                 self.run.call_tool(capability_id, params, approval_mode=approval_mode, idempotency_key=key,
                                    evidence_refs=evidence_refs)
             except ToolPaused as paused:
@@ -83,8 +85,9 @@ class GatewayApprovals:
                     raise
                 self._pending[call_id] = paused
                 return True
-            # Already approved (a resumed process): the call just ran. It is the same
-            # operation the tool will send, so the tool gets its recorded result.
+            # Already approved (a resumed process): the call just ran. The tool's identical
+            # send is then a duplicate of an applied operation, which ``failure`` reports
+            # to the model as done, with its recorded outcome, rather than as not done.
             return False
 
         async def needs_approval(ctx: Any, params: dict, call_id: str) -> bool:

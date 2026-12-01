@@ -172,12 +172,15 @@ class Client:
         status = self.request("GET", f"/v1/runs/{_quote(run_id)}")
         return Run(self, run_id, trace_id, status["executor_generation"], principal_chain, status)
 
-    def amend_task_authorization(self, run_id: str, expected_revision: int, task: dict) -> dict:
-        """Corrects what a run's principal authorized. Narrowing is open to the executor;
-        widening needs an ``authorize`` token that does not run tasks, the principal's
+    def amend_task_authorization(self, run_id: str, expected_revision: int, task: dict,
+                                 generation: Optional[int] = None) -> dict:
+        """Corrects what a run's principal authorized. Narrowing is open to the executor,
+        which passes the generation it holds (``run.executor_generation``); widening needs
+        an ``authorize`` token that does not run tasks (no generation), the principal's
         ``confirmation_ref`` and the same ``issued_by``. Returns the new revision."""
         return self.request("PUT", f"/v1/runs/{_quote(run_id)}/task-authorization",
-                            {"expected_revision": expected_revision, "task_authorization": task})
+                            {"expected_revision": expected_revision, "task_authorization": task},
+                            generation=generation)
 
     def reconcile(self, run_id: str, operation_id: str, *, outcome: Optional[str] = None,
                   evidence_ref: Optional[dict] = None) -> dict:
@@ -576,10 +579,16 @@ def _outcome(response: dict) -> dict:
 
 
 def _retry_after(header: Optional[str], attempt: int) -> float:
+    fallback = min(0.2 * 2 ** attempt, 5.0)
+    if not header:
+        return fallback
     try:
-        return min(float(header), 30.0) if header else min(0.2 * 2 ** attempt, 5.0)
+        seconds = float(header)
     except ValueError:
-        return min(0.2 * 2 ** attempt, 5.0)
+        return fallback
+    if seconds != seconds or seconds <= 0.0 or seconds == float("inf"):
+        return fallback
+    return min(seconds, 30.0)
 
 
 def _quote(segment: str) -> str:

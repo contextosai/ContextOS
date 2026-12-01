@@ -803,6 +803,9 @@ async fn guardrail_status<S: DocumentStore, L: AppendLog>(
                     g["activated_by"] = json!(by);
                     g["activated_at"] = json!(now);
                 } else {
+                    if g["status"] == "retired" {
+                        return Err(RecordError::Conflict("guardrail is already retired"));
+                    }
                     g["retired_by"] = json!(by);
                     g["retired_at"] = json!(now);
                 }

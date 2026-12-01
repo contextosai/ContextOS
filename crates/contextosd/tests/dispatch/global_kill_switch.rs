@@ -2,7 +2,7 @@
 //! every tenant's new runs and effects until restored.
 
 use contextosd::auth::hash_api_key;
-use contextosd::config::ApiKey;
+use contextosd::config::{ApiKey, TenantPrincipal};
 use serde_json::{Value, json};
 
 use crate::harness::*;
@@ -34,10 +34,15 @@ async fn listed(w: &World, key: &str) -> Value {
 #[tokio::test]
 async fn a_global_revocation_stops_every_tenant_until_restored() {
     let w = world_with(&ALL_CONTROLS, 1, |c| {
-        c.kill_switch.global_principals = vec!["svc_oncall".into()];
+        c.kill_switch.global_principals = vec![TenantPrincipal {
+            tenant_id: TENANT.into(),
+            principal_id: "svc_oncall".into(),
+        }];
         for (key, tenant, principal) in [
             ("oncall-b-key", TENANT, "svc_oncall_b"),
             ("other-tenant-key", "tenant_other", "svc_other_ops"),
+            // The listed principal id, issued by another tenant: someone else.
+            ("namesake-key", "tenant_other", "svc_oncall"),
         ] {
             c.api_keys.push(ApiKey {
                 key_sha256: hash_api_key(key),
@@ -51,11 +56,14 @@ async fn a_global_revocation_stops_every_tenant_until_restored() {
     .await;
     assert_eq!(admit(&w, &run_body("run_before", 1200)).await.status(), 201);
     let stop = json!({"kind": "global", "target": "*", "reason": "INC-400: suspected credential leak"});
-    let (status, body) = post(&w, "/v1/revocations", "oncall-b-key", stop.clone()).await;
-    assert_eq!(
-        (status, body["error"]["code"].as_str()),
-        (403, Some("global_kill_switch_forbidden"))
-    );
+    for key in ["oncall-b-key", "namesake-key"] {
+        let (status, body) = post(&w, "/v1/revocations", key, stop.clone()).await;
+        assert_eq!(
+            (status, body["error"]["code"].as_str()),
+            (403, Some("global_kill_switch_forbidden")),
+            "{key}"
+        );
+    }
     let (status, _) = post(
         &w,
         "/v1/revocations",
@@ -93,7 +101,10 @@ async fn a_global_revocation_stops_every_tenant_until_restored() {
 #[tokio::test]
 async fn only_named_releasers_may_lift_a_quarantine() {
     let w = world_with(&ALL_CONTROLS, 1, |c| {
-        c.guards.quarantine_releasers = vec!["svc_oncall".into()];
+        c.guards.quarantine_releasers = vec![TenantPrincipal {
+            tenant_id: TENANT.into(),
+            principal_id: "svc_oncall".into(),
+        }];
         c.api_keys.push(ApiKey {
             key_sha256: hash_api_key("other-tenant-key"),
             tenant_id: "tenant_other".into(),

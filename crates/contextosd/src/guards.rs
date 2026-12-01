@@ -115,12 +115,13 @@ pub struct GuardsConfig {
     /// as it matches its pin.
     #[serde(default = "quarantine_default")]
     pub quarantine_drifted_tools: bool,
-    /// Principals (each also needing `control`) that may release a quarantine through
-    /// `POST /v1/upstream/quarantine/release`. A quarantine protects every tenant of the
-    /// runtime, so a deployment serving more than one tenant should name its own
-    /// operators here. Empty: any `control` principal (a single-tenant deployment).
+    /// Principals, each named with its tenant and also needing `control`, that may
+    /// release a quarantine through `POST /v1/upstream/quarantine/release`. A quarantine
+    /// protects every tenant of the runtime, so a deployment serving more than one tenant
+    /// should name its own operators here. Empty: any `control` principal (a
+    /// single-tenant deployment).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub quarantine_releasers: Vec<String>,
+    pub quarantine_releasers: Vec<crate::config::TenantPrincipal>,
     /// Rate-based stops across runs: too many effects or refusals per agent, principal
     /// or tenant in a window refuse further calls, and can revoke the target (see
     /// [`contextos_gateway::circuit_breakers`]).

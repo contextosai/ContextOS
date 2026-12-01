@@ -24,12 +24,12 @@
 //! compacted as later calls settle, so a window may hold any number of calls.
 
 use contextos_kernel::shared_exposure::{
-    ExposureBinding, ExposureClaim, ExposureImport, compact_exposure, empty_exposure, import_exposure,
-    reserve_exposure, settle_exposure,
+    ExposureBinding, ExposureClaim, ExposureImport, MAX_EXACT_EXPOSURE, compact_exposure, empty_exposure,
+    import_exposure, reserve_exposure, settle_exposure,
 };
 use contextos_store::{AppendLog, Commit, DocKey, DocKind, DocumentStore, transact};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::admission::RunAdmission;
 use crate::shared_guarantees::{exposure_key, hash};
@@ -78,9 +78,9 @@ pub fn validate(ceilings: &[UsageCeiling]) -> Result<(), String> {
         if c.id.is_empty() || c.id.len() > 128 || !ids.insert(c.id.as_str()) {
             return Err("each usage ceiling has a unique id of up to 128 bytes".into());
         }
-        if c.limit == 0 || !(60..=31 * 86_400).contains(&c.window_seconds) {
+        if c.limit == 0 || c.limit > MAX_EXACT_EXPOSURE || !(60..=31 * 86_400).contains(&c.window_seconds) {
             return Err(format!(
-                "usage ceiling {}: limit above 0, window 60 seconds to 31 days",
+                "usage ceiling {}: limit 1..={MAX_EXACT_EXPOSURE}, window 60 seconds to 31 days",
                 c.id
             ));
         }
@@ -116,9 +116,16 @@ impl UsageCeiling {
         };
         let resource = format!("{who}:{window}");
         let id = format!("usage:{}", self.id);
+        let definition_digest = hash(&json!({
+            "id": self.id,
+            "per": self.per,
+            "resource": self.resource,
+            "limit": self.limit,
+            "window_seconds": self.window_seconds,
+        }))?;
         let binding = ExposureBinding {
             guarantee_id: id.clone(),
-            definition_digest: hash(&serde_json::to_value(self).unwrap_or(Value::Null))?,
+            definition_digest,
             resource_digest: hash(&json!(resource))?,
             limit: self.limit,
             unit: match self.resource {
@@ -178,8 +185,12 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             }
             .await;
             let refusal = match attempt {
-                Ok((Commit::Rejected { .. }, ..)) => {
-                    UsageRefusal::Budget(vec![format!("usage_ceiling_reached:{}", ceiling.id)])
+                Ok((Commit::Rejected { reason_codes }, ..)) => {
+                    if reason_codes.iter().any(|r| r == "shared_guarantee_exceeded") {
+                        UsageRefusal::Budget(vec![format!("usage_ceiling_reached:{}", ceiling.id)])
+                    } else {
+                        UsageRefusal::Budget(reason_codes)
+                    }
                 }
                 Ok((_, key, binding, claim)) => {
                     held.push((key, binding, claim));
@@ -343,7 +354,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
 mod tests {
     use super::*;
 
-    fn ceiling(v: Value) -> UsageCeiling {
+    fn ceiling(v: serde_json::Value) -> UsageCeiling {
         serde_json::from_value(v).unwrap()
     }
 

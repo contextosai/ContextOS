@@ -1,7 +1,6 @@
 //! `[readiness]`: a consequential capability must have every mechanism it relies on,
 //! or the profile names what is missing.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use contextos_gateway::manifest::CapabilityManifest;
@@ -84,9 +83,9 @@ fn config(guards: &str, extra: &str) -> Config {
     Config::parse(&format!("{text}\n[guards]\n{guards}\n{extra}")).unwrap()
 }
 
-fn packs() -> HashMap<String, contextosd::LoadedPack> {
+fn packs() -> Vec<(String, contextosd::LoadedPack)> {
     let (pack_ref, pack) = contextosd::load_pack(&read("examples/support-refund/pack.json")).unwrap();
-    HashMap::from([(pack_ref, pack)])
+    vec![(pack_ref, pack)]
 }
 
 const PROFILE: &str = "[readiness]\nglobal_evidence = [\"policy.eval\"]\n";

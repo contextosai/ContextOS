@@ -42,6 +42,7 @@ role: see [Security](07-security.md#73-roles-and-separation-of-duties).
 | 501 | `intelligence` | Intelligence is off |
 | 502 | `runtime`, `intelligence` | A runtime or the model service failed |
 | 503 | `unavailable` | Store or journal unavailable |
+| 503 | `journal_pending` | Record committed via CAS outbox, but journal publish failed; recovered automatically on the next write or 30 s sweep |
 
 ## Single sign-on
 
@@ -60,7 +61,7 @@ endpoint (the UI may connect only to Tower), adding the client secret for a
 confidential client, and returns `{"id_token", "principal_id", "roles", "teams"}` only
 if it accepts the ID token itself and the token carries `nonce`. `401
 sign_in_refused` when the identity provider refuses the code, `403` when the token is
-not accepted or the person's groups grant no role, `429` when four exchanges are
+not accepted or the person's groups grant no role, `429` when too many exchanges are
 already in flight, `503` before the issuer's metadata has loaded.
 
 ## Read
@@ -68,7 +69,7 @@ already in flight, `503` before the issuer's metadata has loaded.
 ### `GET /api/me`
 
 ```json
-{"principal_id": "maya", "roles": ["owner"], "teams": ["support-ai"], "intelligence": null}
+{"principal_id": "maya", "roles": ["owner"], "teams": ["support-ai"], "intelligence": null, "two_person_restore": true, "lifecycle_approval": true}
 ```
 
 `intelligence` is the model name when enabled.
@@ -302,7 +303,10 @@ with `status` `requested`, `applied`, `rejected`, `cancelled`, `expired` or `fai
 `…/{id}/approve` (risk; not the requester, owner or declarer; `to = approved` needs a
 current approved review) applies the change and returns the request with `results`, one
 per runtime: `ok`, or `error`, or `skipped` for a resume where the agent's revocation is
-not the suspension's. `…/{id}/reject` (risk, not the requester), `…/{id}/cancel` (the
+not the suspension's. A move to `suspended` or `retired` revokes on the controlled
+sources the agent was seen on, else on those verified to govern the tenant its key
+names; when there are none it answers `409 lifecycle_unenforceable` and changes
+nothing (the request stays waiting). `…/{id}/reject` (risk, not the requester), `…/{id}/cancel` (the
 requester).
 
 With `[governance] lifecycle_approval` on (the default), `PUT …/declaration` creates an
@@ -362,6 +366,25 @@ source already governs (`tenant_governed`). It warns when the read key holds mor
 replica starts collecting within `[collector] reconcile_ms`. Journal: `source_added`
 (id, URL, tenant, key references, who, why).
 
+Any variable name or file path works for a key reference, with these exceptions, each
+refused with `422 invalid` naming the field:
+
+- `token_env` / `control_token_env` may not name a variable Tower reads its own secrets
+  from (`[journal] signing_seed_env`, the Postgres `url_env`, `[intelligence]
+  api_key_env`, `[sso] client_secret_env`) or a platform credential variable
+  (`AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `GOOGLE_APPLICATION_CREDENTIALS`,
+  `AZURE_CLIENT_SECRET`, `GITHUB_TOKEN`, `VAULT_TOKEN`, `DATABASE_URL` and similar).
+- `token_file` / `control_token_file` is resolved, symlinks followed (a Kubernetes
+  secret volume mounts each key as a link into `..data/`, which is accepted), and
+  neither the path as written nor the resolved path may lie under `/etc`, `/proc`,
+  `/sys`, `/dev`, `/root`, `/boot` (or their macOS `/private/…` spellings) or the
+  pod's own service-account mount (`/var/run/secrets/kubernetes.io`,
+  `/run/secrets/kubernetes.io`). Secret volumes at any other path, and Docker secrets
+  under `/run/secrets/<name>`, are accepted.
+- Outside development mode the `url` may not name a loopback, link-local (including
+  IPv4-mapped IPv6 forms such as `[::ffff:127.0.0.1]`), unspecified or cloud metadata
+  host.
+
 ### `POST /api/sources/{id}/{action}` (admin)
 
 `{"reason": "…"}` is required. Actions:
@@ -383,10 +406,24 @@ t -X POST $TOWER/api/fleet/revoke -d '{"kind": "agent", "target": "agt_support",
 # → {"results": [{"source": "acme-support-eu", "ok": true}]}
 ```
 
-`kind`: `agent`, `capability`, `pack`, `adapter`, `principal`. Applies to every source
-with a control key (or the listed `sources`), each through its own `POST
-/v1/revocations`. Journal: `fleet_revoked` / `fleet_restored`, written before any runtime
-is called.
+`kind`: `agent`, `capability`, `pack`, `adapter`, `principal`, `user`, `delegation`.
+Applies to every source with a control key (or the listed `sources`), each through its
+own `POST /v1/revocations`. Journal: `fleet_revoked` / `fleet_restored`, written before
+any runtime is called.
+
+### `GET /api/compliance`, `POST /api/compliance/report` (viewer)
+
+Live compliance coverage mapped to `soc2`, `iso-42001`, `eu-ai-act`, `nist-ai-rmf`, and
+`owasp-agentic` from verified audit events and open findings (`?framework=` and
+`?source=` filters). `POST /api/compliance/report` accepts `{"frameworks"?: [...],
+"source"?: "...", "format"?: "json" | "md"}`, journals `compliance_report_exported`, and
+always sets `certification: false`.
+
+### `GET /api/break-glass` (viewer), `POST /api/break-glass/review` (risk)
+
+Lists break-glass grants seen in verified runtime audit chains and records an
+after-the-fact review (`{"source", "grant_id", "outcome", "note"}`) by a `risk` reviewer
+other than the principal who opened the grant.
 
 With `[governance] two_person_restore` (the default), `POST /api/fleet/restore` answers
 `409 two_person_required`: restores go through a request and a second operator's
@@ -462,9 +499,13 @@ t $TOWER/api/inbox
 ```
 
 `kind` is `policy` (policy answered `escalate`) or `outcome_missed` (an applied effect's
-outcome was not confirmed by its deadline). `agent` is null when the run has left
-Tower's recent-run window; the item is still listed. `can_resolve` is false for a
-runtime Tower holds no control key for.
+outcome was not confirmed by its deadline). `agent` comes from the verified chain:
+the run's admission while it is in Tower's recent-run window, then an index of
+escalated runs (the newest 100 000, saved with the checkpoint) filled when the
+`escalation_opened` entry is collected. It is null when neither holds the run (the
+entry not yet collected, or evicted from the index); the item is still listed but
+cannot be resolved from Tower. `can_resolve` is false for a runtime Tower holds no
+control key for.
 
 ### `POST /api/inbox/{source}/{escalation_id}/resolve` (risk or operator)
 
@@ -477,7 +518,9 @@ t -X POST $TOWER/api/inbox/acme-support-eu/esc_…/resolve \
 
 `resolution`: `handled` or `dismissed`; `reason` up to 900 bytes. The escalation is
 read from the runtime, not from the request; whoever declared or owns its agent is
-refused (`403`). `409 no_control_key` without a control key for the runtime, `404`
+refused (`403`). `409 agent_unattributed` when Tower has not attributed the escalation
+to an agent (see above), as separation of duties cannot be checked; resolve it on the
+runtime instead. `409 no_control_key` without a control key for the runtime, `404`
 when it is no longer open, `409 conflict` when it was resolved meanwhile. Resolving
 records what a person did; it grants nothing, and a retried call still goes through
 policy and approvals. Journal: `escalation_resolution_requested` before the runtime

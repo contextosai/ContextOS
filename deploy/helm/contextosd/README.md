@@ -3,7 +3,8 @@
 ```sh
 kubectl create secret generic contextosd \
   --from-literal=CONTEXTOS_DATABASE_URL='postgres://…' \
-  --from-literal=CONTEXTOS_AUDIT_SEED="$(your-kms-fetch)"
+  --from-literal=VAULT_TOKEN="$(your-vault-token)"
+  # Or, without [audit.kms], pass --from-literal=CONTEXTOS_AUDIT_SEED="$(your-kms-fetch)"
 helm install contextosd deploy/helm/contextosd -f my-values.yaml
 ```
 

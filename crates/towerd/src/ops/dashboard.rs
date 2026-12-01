@@ -43,7 +43,10 @@ async fn ceilings(source: std::sync::Arc<crate::source::Source>) -> Vec<Value> {
             .take(MAX_GUARANTEES)
         {
             let gid = g["id"].as_str().unwrap_or_default();
-            let holds = source.get(&format!("/v1/guarantees/{gid}/holds")).await?;
+            if gid.is_empty() {
+                continue;
+            }
+            let holds = source.guarantee_holds(gid).await?;
             rows.push(utilisation(&id, g, &holds));
         }
         Ok::<_, crate::source::SourceError>(rows)
@@ -63,9 +66,15 @@ async fn view<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, hea
         let fleet = t.fleet.read().await;
         dashboard(&fleet, &snap.findings, &waivers, &snap.now)
     };
-    let mut rows = Vec::new();
+    let mut tasks = tokio::task::JoinSet::new();
     for source in t.sources.active() {
-        rows.extend(ceilings(source).await);
+        tasks.spawn(ceilings(source));
+    }
+    let mut rows = Vec::new();
+    while let Some(res) = tasks.join_next().await {
+        if let Ok(part) = res {
+            rows.extend(part);
+        }
     }
     rows.sort_by(|a, b| {
         b["fullest_share"]

@@ -231,6 +231,36 @@ fn startup_refuses_one_reference_with_two_contents() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+#[tokio::test]
+async fn each_tenant_names_its_own_packs() {
+    let dir = scratch();
+    put(&dir, "acme.json", &version("5.2.0"));
+    let mut other = version("5.2.0");
+    other["pack_meta"]["tenant"]["tenant_id"] = json!("tenant_other");
+    other["pack_meta"]["owner"] = json!("another-team");
+    put(&dir, "other/support.json", &other);
+    let config = config(&dir, 0);
+    assert_eq!(load_packs(&config).unwrap().len(), 2, "one reference, two tenants");
+    let base = start(&config).await;
+    assert_eq!(refs(&base).await, vec!["ctxpack.support@5.2.0".to_owned()]);
+    // Reload names sources without the server's own paths.
+    put(&dir, "other/5.3.0.json", &{
+        let mut next = other.clone();
+        next["pack_meta"]["pack_version"] = json!("5.3.0");
+        next
+    });
+    let mut changed = version("5.2.0");
+    changed["pack_meta"]["owner"] = json!("someone-else");
+    put(&dir, "nested/changed.json", &changed);
+    let (status, body) = reload(&base, "ops-key").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["refused"][0]["reason"], "pack_ref_immutable", "{body}");
+    assert_eq!(body["refused"][0]["source"], "nested/changed.json", "{body}");
+    assert_eq!(body["other"]["added"], 1, "the other tenant's new version: {body}");
+    assert!(!body.to_string().contains(&dir.display().to_string()), "{body}");
+    std::fs::remove_dir_all(dir).ok();
+}
+
 /// Two boots of a server on one durable store: the second must load what the first bound.
 #[tokio::test]
 async fn a_restart_cannot_change_what_a_reference_names() {
@@ -309,7 +339,7 @@ async fn reload_refuses_a_reference_bound_elsewhere() {
     let report = contextosd::pack_registry::reload(&state).await.unwrap();
     assert!(report.added.is_empty(), "{report:?}");
     assert_eq!(report.refused[0].reason, "pack_ref_immutable");
-    assert!(state.packs.get("ctxpack.support@5.3.0").is_none());
+    assert!(state.packs.get("tenant_acme_prod", "ctxpack.support@5.3.0").is_none());
     let rows = state.audit.log().range("tenant_acme_prod", 1, 100).await.unwrap();
     assert!(rows.iter().all(|r| r.body["kind"] != "pack_loaded"), "nothing recorded");
     std::fs::remove_dir_all(dir).ok();

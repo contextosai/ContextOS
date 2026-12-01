@@ -66,6 +66,10 @@ spec:
           image: {{ include "contextosd.image" . | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["--migrate", "/etc/contextos-migrate/contextosd.toml"]
+          {{- with .Values.extraEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           envFrom:
             - secretRef: { name: {{ .Values.migration.secretName | quote }} }
           securityContext:
@@ -79,7 +83,22 @@ spec:
             - name: config
               mountPath: /etc/contextos-migrate
               readOnly: true
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: config
           configMap: { name: {{ include "contextosd.fullname" . }}-migrate }
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
 {{- end }}

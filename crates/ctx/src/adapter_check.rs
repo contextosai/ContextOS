@@ -107,28 +107,34 @@ fn check_refusal(chain: &[AuditEntry]) -> ScenarioResult {
     }
 }
 
+fn approval_key(entry: &AuditEntry) -> Option<String> {
+    if let Some(id) = entry.payload["approval_request_id"].as_str().filter(|s| !s.is_empty()) {
+        return Some(format!("req:{id}"));
+    }
+    if let Some(digest) = entry.payload["action_digest"].as_str().filter(|s| !s.is_empty()) {
+        return Some(format!("digest:{digest}"));
+    }
+    op_id(entry).map(|op| format!("op:{op}"))
+}
+
 fn check_approval_pause(chain: &[AuditEntry]) -> ScenarioResult {
-    let mut requested_by_digest: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    let mut requested_by_key: BTreeMap<String, Vec<u64>> = BTreeMap::new();
     let mut redemptions_by_op: BTreeMap<String, Vec<(u64, Option<String>)>> = BTreeMap::new();
     let mut claims_by_op: BTreeMap<String, Vec<u64>> = BTreeMap::new();
 
     for entry in chain {
         match entry.kind.as_str() {
             "approval_requested" => {
-                if let Some(digest) = entry.payload["action_digest"].as_str() {
-                    requested_by_digest
-                        .entry(digest.to_owned())
-                        .or_default()
-                        .push(entry.sequence);
+                if let Some(key) = approval_key(entry) {
+                    requested_by_key.entry(key).or_default().push(entry.sequence);
                 }
             }
             "approval_redeemed" => {
                 if let Some(op) = op_id(entry) {
-                    let digest = entry.payload["action_digest"].as_str().map(str::to_owned);
                     redemptions_by_op
                         .entry(op.to_owned())
                         .or_default()
-                        .push((entry.sequence, digest));
+                        .push((entry.sequence, approval_key(entry)));
                 }
             }
             "operation_claim" => {
@@ -149,23 +155,28 @@ fn check_approval_pause(chain: &[AuditEntry]) -> ScenarioResult {
                 redemptions.len()
             ));
         }
-        for (seq, digest) in redemptions {
-            let matched = digest
+        for (seq, key) in redemptions {
+            let matched = key
                 .as_deref()
-                .and_then(|d| requested_by_digest.get(d))
+                .and_then(|k| requested_by_key.get(k))
                 .and_then(|reqs| reqs.iter().copied().find(|r| *r < *seq));
             if let Some(req_seq) = matched {
                 evidence.push(req_seq);
                 evidence.push(*seq);
-                if let Some(claim_seq) = claims_by_op
-                    .get(op)
-                    .and_then(|cs| cs.iter().copied().find(|c| *c > *seq))
-                {
-                    evidence.push(claim_seq);
+                if let Some(claims) = claims_by_op.get(op) {
+                    for &c in claims {
+                        if c < *seq {
+                            violations.push(format!(
+                                "operation `{op}` was claimed at #{c} before approval redemption #{seq}"
+                            ));
+                        } else {
+                            evidence.push(c);
+                        }
+                    }
                 }
             } else {
                 violations.push(format!(
-                    "approval redemption for `{op}` at #{seq} had no prior matching approval_requested digest"
+                    "approval redemption for `{op}` at #{seq} had no prior matching approval_requested entry"
                 ));
             }
         }
@@ -212,7 +223,7 @@ fn check_duplicate_delivery(chain: &[AuditEntry]) -> ScenarioResult {
             }
             "effect_observation" => {
                 if let Some(op) = op_id(entry)
-                    && entry.payload["outcome"].as_str() == Some("applied")
+                    && matches!(entry.payload["outcome"].as_str(), Some("confirmed" | "partial"))
                 {
                     applied_per_op.entry(op.to_owned()).or_default().push(entry.sequence);
                 }
@@ -258,9 +269,11 @@ fn check_duplicate_delivery(chain: &[AuditEntry]) -> ScenarioResult {
 }
 
 fn check_lost_response(chain: &[AuditEntry]) -> ScenarioResult {
-    let mut unknown_at: BTreeMap<String, u64> = BTreeMap::new();
-    let mut reconciled_at: BTreeMap<String, u64> = BTreeMap::new();
-    let mut claims: Vec<(String, u64)> = Vec::new();
+    // Sequence-ordered state machine per operation so repeated unknown outcomes
+    // after an earlier reconciliation are checked independently.
+    let mut unresolved: BTreeMap<String, u64> = BTreeMap::new();
+    let mut evidence = Vec::new();
+    let mut violations = Vec::new();
 
     for entry in chain {
         match entry.kind.as_str() {
@@ -268,44 +281,34 @@ fn check_lost_response(chain: &[AuditEntry]) -> ScenarioResult {
                 if entry.payload["outcome"].as_str() == Some("unknown")
                     && let Some(op) = op_id(entry)
                 {
-                    unknown_at.entry(op.to_owned()).or_insert(entry.sequence);
-                }
-            }
-            "effect_reconciliation" => {
-                if let Some(op) = op_id(entry) {
-                    reconciled_at.entry(op.to_owned()).or_insert(entry.sequence);
+                    unresolved.entry(op.to_owned()).or_insert(entry.sequence);
                 }
             }
             "operation_claim" => {
-                if let Some(op) = op_id(entry) {
-                    claims.push((op.to_owned(), entry.sequence));
+                if let Some(op) = op_id(entry)
+                    && let Some(&unk_seq) = unresolved.get(op)
+                {
+                    violations.push(format!(
+                        "operation `{op}` was claimed again at #{} after unknown outcome #{unk_seq} before reconciliation",
+                        entry.sequence
+                    ));
+                }
+            }
+            "effect_reconciliation" => {
+                if let Some(op) = op_id(entry)
+                    && let Some(unk_seq) = unresolved.remove(op)
+                {
+                    evidence.push(unk_seq);
+                    evidence.push(entry.sequence);
                 }
             }
             _ => {}
         }
     }
-
-    let mut evidence = Vec::new();
-    let mut violations = Vec::new();
-    for (op, unk_seq) in &unknown_at {
-        let rec_seq = reconciled_at.get(op).copied();
-        for (claim_op, claim_seq) in &claims {
-            if claim_op == op && *claim_seq > *unk_seq && rec_seq.is_none_or(|r| *claim_seq < r) {
-                violations.push(format!(
-                    "operation `{op}` was claimed again at #{claim_seq} after unknown outcome #{unk_seq} before reconciliation"
-                ));
-            }
-        }
-        if let Some(r) = rec_seq {
-            if r > *unk_seq {
-                evidence.push(*unk_seq);
-                evidence.push(r);
-            }
-        } else {
-            violations.push(format!(
-                "operation `{op}` recorded unknown outcome at #{unk_seq} without reconciliation"
-            ));
-        }
+    for (op, unk_seq) in unresolved {
+        violations.push(format!(
+            "operation `{op}` recorded unknown outcome at #{unk_seq} without reconciliation"
+        ));
     }
     evidence.sort_unstable();
     evidence.dedup();
@@ -427,11 +430,11 @@ mod tests {
             ),
             (
                 "approval_requested",
-                json!({"operation_id": "op_appr", "action_digest": "sha256:abc"}),
+                json!({"operation_id": "op_appr", "approval_request_id": "req_1"}),
             ),
             (
                 "approval_redeemed",
-                json!({"operation_id": "op_appr", "action_digest": "sha256:abc"}),
+                json!({"operation_id": "op_appr", "approval_request_id": "req_1"}),
             ),
             ("operation_claim", json!({"operation_id": "op_appr"})),
             (
@@ -445,7 +448,7 @@ mod tests {
             ),
             (
                 "effect_reconciliation",
-                json!({"operation_id": "op_lost", "outcome": "applied"}),
+                json!({"operation_id": "op_lost", "outcome": "confirmed"}),
             ),
         ])
         .await;
@@ -465,7 +468,7 @@ mod tests {
             ("operation_claim", json!({"operation_id": "op_lost"})),
             (
                 "effect_reconciliation",
-                json!({"operation_id": "op_lost", "outcome": "applied"}),
+                json!({"operation_id": "op_lost", "outcome": "confirmed"}),
             ),
         ])
         .await;

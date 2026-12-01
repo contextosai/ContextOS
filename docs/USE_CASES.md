@@ -96,8 +96,8 @@ also reads text an outsider wrote, and can send data out.
   the audit chain still verifies; a legal hold keeps what a case needs.
   [Guide](GUIDE.md#legal-holds), [erasure](GUIDE.md#deletion-requests-by-data-subject)
 - **Evidence for auditors.** `ctx audit-pack` signs one folder for a review period;
-  `ctx evidence-pack` maps it to SOC 2, ISO/IEC 42001, the EU AI Act and the OWASP
-  agentic list. [Guide](GUIDE.md#hand-an-auditor-one-signed-folder),
+  `ctx evidence-pack` maps it to SOC 2, ISO/IEC 42001, the EU AI Act, the NIST AI RMF
+  and the OWASP agentic list. [Guide](GUIDE.md#hand-an-auditor-one-signed-folder),
   [control map](COMPLIANCE.md)
 
 ## Autonomous coding and engineering fleets

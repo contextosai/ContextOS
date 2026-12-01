@@ -121,7 +121,7 @@ impl DocumentStore for MemoryStore {
                     actual: Some(entry.0),
                 });
             }
-            let revision = entry.0 + 1;
+            let revision = entry.0.checked_add(1).ok_or(StoreError::Integrity)?;
             let replaced = std::mem::replace(entry, (revision, body, encoded.digest, entry.3));
             drop(docs);
             // The replaced body is freed outside the lock.
@@ -216,7 +216,10 @@ impl crate::AppendLog for MemoryLog {
             let Some(first) = batch.first() else {
                 return Ok(());
             };
-            if batch.windows(2).any(|w| w[1].sequence != w[0].sequence + 1) {
+            if batch
+                .windows(2)
+                .any(|w| w[0].sequence.checked_add(1) != Some(w[1].sequence))
+            {
                 return Err(StoreError::Integrity);
             }
             let stored: Vec<StoredRow> = batch
@@ -226,7 +229,11 @@ impl crate::AppendLog for MemoryLog {
             let mut rows = self.rows.write().map_err(|_| MemoryStore::poisoned())?;
             let chain = rows.entry(tenant_id.to_owned()).or_default();
             let head = chain.last().map(|(sequence, _, _)| *sequence);
-            if first.sequence != head.map_or(1, |h| h + 1) {
+            let expected = match head {
+                None => 1,
+                Some(h) => h.checked_add(1).ok_or(StoreError::Integrity)?,
+            };
+            if first.sequence != expected {
                 return Err(StoreError::Conflict {
                     expected: Some(first.sequence.saturating_sub(1)),
                     actual: head,

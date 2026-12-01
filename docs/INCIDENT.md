@@ -19,8 +19,9 @@ Report suspected vulnerabilities in the runtime itself privately (see
 | Investigator | `audit:read` | exports and verifies the audit chain, evidence bundles and replay cases |
 
 Keep these credentials separate from executors' (`admit`, `dispatch`): the runtime
-refuses a principal that both runs agents and evaluates or meters them, and an
-incident is exactly when you need the separation.
+refuses a principal that both runs agents and evaluates, meters, authorizes, attests,
+configures or opens break-glass grants for them, and an incident is exactly when you
+need the separation.
 
 ## Severity
 
@@ -59,8 +60,11 @@ curl -X POST "$CONTEXTOS/v1/revocations" -H "Authorization: Bearer $OPS_TOKEN" \
 | `adapter` | every capability of one provider integration | the provider or its credentials are suspect |
 | `agent` | effects and new runs of runs declaring that agent id | one agent's behaviour is wrong |
 | `principal` | new runs of a caller and the runs it admitted | an executor or its credential is compromised |
+| `user` | runs acting on behalf of a delegated user | a user's delegated sessions must be halted |
+| `delegation` | runs matching a specific actor chain digest (`sha256:…`) | one delegated agent hop/chain is compromised |
 | `pack` | effects and new runs on a Context Pack release | a pack version is at fault (often with *Roll back*) |
 | `tenant` | everything for the tenant | scope unknown, or Sev 1 inside one tenant |
+| `global` | everything across all tenants (`target: "*"`, requires `[kill_switch] global_principals`) | deployment-wide Sev 1 emergency stop |
 
 Refusals report `revoked_<kind>`. `GET /v1/revocations` lists what is revoked, with who
 and why; `POST /v1/revocations/restore` with the same body lifts it. Put the incident

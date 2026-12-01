@@ -349,24 +349,48 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             "cost_units": cost_units.saturating_sub(get(&allocated, "cost_units"))});
         let mut charged = within;
         if KEYS.iter().any(|k| get(&over, k) > 0) {
-            // Charge what the run can still cover; the rest is recorded as uncovered.
-            let current = self
-                .store
-                .get(&key)
-                .await
-                .map_err(GatewayError::from)?
-                .map(|l| l.body)
-                .unwrap_or_default();
-            let remaining = |k: &str| {
-                get(&current["ceiling"], k)
-                    .saturating_sub(get(&current["used"], k))
-                    .saturating_sub(get(&current["reserved"], k))
-            };
-            let covered = json!({"tokens": get(&over, "tokens").min(remaining("tokens")), "tool_calls": 0, "replans": 0,
-                "cost_units": get(&over, "cost_units").min(remaining("cost_units"))});
-            if KEYS.iter().any(|k| get(&covered, k) > 0) {
-                let overage_id = format!("{reservation_id}{OVERAGE}");
-                self.reserve_allocation(admission, &overage_id, &covered).await?;
+            // Atomically reserve whatever remaining capacity the run can still cover
+            // against the live ledger revision; any excess stays uncovered and audited.
+            let overage_id = format!("{reservation_id}{OVERAGE}");
+            let covered_cell =
+                std::sync::Mutex::new(json!({"tokens": 0, "tool_calls": 0, "replans": 0, "cost_units": 0}));
+            let base_request = json!({
+                "ledger_id": admission.budget_ledger_id, "contract_id": admission.contract_id,
+                "parent_run_id": admission.run_id, "tenant_id": admission.tenant_id,
+                "mutation_id": format!("reserve:{overage_id}"), "reservation_id": overage_id, "scope": "run",
+                "run_id": admission.run_id, "cost_unit": {"currency": "USD", "units_per_cent": 100},
+                "deadline": admission.deadline, "expected_revision": 0,
+                "executor_generation": admission.executor_generation, "evaluation_time": self.now(),
+            });
+            let commit = transact(self.store.as_ref(), &key, |ledger| {
+                let remaining = |k: &str| {
+                    get(&ledger["ceiling"], k)
+                        .saturating_sub(get(&ledger["used"], k))
+                        .saturating_sub(get(&ledger["reserved"], k))
+                };
+                let cov = json!({
+                    "tokens": get(&over, "tokens").min(remaining("tokens")),
+                    "tool_calls": 0,
+                    "replans": 0,
+                    "cost_units": get(&over, "cost_units").min(remaining("cost_units"))
+                });
+                if let Ok(mut guard) = covered_cell.lock() {
+                    *guard = cov.clone();
+                }
+                if !KEYS.iter().any(|k| get(&cov, k) > 0) {
+                    return contextos_kernel::TransitionResult::accepted(ledger.clone(), vec![]);
+                }
+                let mut req = base_request.clone();
+                req["allocation"] = cov;
+                req["expected_revision"] = ledger["revision"].clone();
+                reserve_budget(ledger, &req)
+            })
+            .await
+            .map_err(GatewayError::from)?;
+            let covered = covered_cell
+                .into_inner()
+                .map_err(|_| GatewayError::from(contextos_store::StoreError::Integrity))?;
+            if !matches!(commit, Commit::Rejected { .. }) && KEYS.iter().any(|k| get(&covered, k) > 0) {
                 self.settle_known(admission, &overage_id, &covered, reporter).await?;
                 for k in ["tokens", "cost_units"] {
                     charged[k] = json!(get(&charged, k) + get(&covered, k));

@@ -119,11 +119,14 @@ export async function download(path: string, filename: string, body?: unknown): 
     cache: "no-store",
     referrerPolicy: "no-referrer",
   });
-  if (!response.ok) throw new Error(`${filename} export failed (${response.status})`);
+  if (!response.ok) {
+    if (response.status === 401) session.set(null);
+    throw new Error(`${filename} export failed (${response.status})`);
+  }
   const url = URL.createObjectURL(await response.blob());
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

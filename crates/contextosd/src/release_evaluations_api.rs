@@ -40,6 +40,13 @@ where
     L: AppendLog + 'static,
 {
     let caller = authorize(&state, &headers, Some("evaluate"))?;
+    if caller.has("dispatch") || caller.has("admit") {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "evaluator_not_independent",
+            "Whoever runs agents cannot record release evaluations for them.",
+        ));
+    }
     let gateway = dispatch_gateway(&state)?;
     let result: EvaluationResult = serde_json::from_value(parse_body(&state, &bytes)?).map_err(invalid)?;
     match gateway

@@ -121,7 +121,7 @@
     },
     {
       "id": 4,
-      "type": "barchart",
+      "type": "bargauge",
       "title": "Refusals by reason",
       "datasource": {
         "type": "prometheus",
@@ -138,6 +138,7 @@
           "refId": "A",
           "expr": "sum by (reason) (increase(contextos_dispatch_refusals_total[15m]))",
           "legendFormat": "{{reason}}",
+          "instant": true,
           "datasource": {
             "type": "prometheus",
             "uid": "${datasource}"

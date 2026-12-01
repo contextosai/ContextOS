@@ -123,9 +123,9 @@ pub(crate) fn parse(raw: Value) -> Result<(String, Vec<ImportedRule>), String> {
         };
         for (a_idx, action) in rule.actions.iter().enumerate() {
             let intent = if action == "*" {
-                rp.resource.clone()
+                None
             } else {
-                format!("{}.{}", rp.resource, action)
+                Some(format!("{}.{}", rp.resource, action))
             };
             let base_id = rule
                 .name
@@ -139,7 +139,7 @@ pub(crate) fn parse(raw: Value) -> Result<(String, Vec<ImportedRule>), String> {
             let version_note = rp.version.as_deref().unwrap_or("default");
             imported.push(ImportedRule {
                 rule_id,
-                intent: Some(intent),
+                intent,
                 effect,
                 condition: condition.clone(),
                 roles: rule.roles.clone(),
@@ -306,20 +306,41 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
                 i += 1;
             }
             b'"' | b'\'' => {
-                let quote = b;
+                let quote = b as char;
                 i += 1;
                 let mut s = String::new();
-                while i < bytes.len() && bytes[i] != quote {
-                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
-                        i += 1;
+                let mut chars = input[i..].char_indices();
+                let mut closed = false;
+                while let Some((off, ch)) = chars.next() {
+                    if ch == quote {
+                        i += off + ch.len_utf8();
+                        closed = true;
+                        break;
                     }
-                    s.push(bytes[i] as char);
-                    i += 1;
+                    if ch == '\\' {
+                        let Some((_, esc)) = chars.next() else {
+                            return Err(format!("unterminated escape in `{input}`"));
+                        };
+                        match esc {
+                            'n' => s.push('\n'),
+                            'r' => s.push('\r'),
+                            't' => s.push('\t'),
+                            '\\' => s.push('\\'),
+                            '"' => s.push('"'),
+                            '\'' => s.push('\''),
+                            other => {
+                                return Err(format!(
+                                    "unsupported escape `\\{other}` in Cerbos string literal `{input}`"
+                                ));
+                            }
+                        }
+                    } else {
+                        s.push(ch);
+                    }
                 }
-                if i >= bytes.len() {
+                if !closed {
                     return Err(format!("unterminated string literal in `{input}`"));
                 }
-                i += 1;
                 out.push(Tok::Str(s));
             }
             b'0'..=b'9' | b'-' => {
@@ -389,10 +410,10 @@ impl<'a> Parser<'a> {
         })
     }
     fn parse_and(&mut self) -> Result<Value, String> {
-        let mut items = vec![self.parse_unary()?];
+        let mut items = vec![self.parse_cmp()?];
         while self.peek() == Some(&Tok::And) {
             self.next();
-            items.push(self.parse_unary()?);
+            items.push(self.parse_cmp()?);
         }
         Ok(if items.len() == 1 {
             items.remove(0)
@@ -406,10 +427,10 @@ impl<'a> Parser<'a> {
             let inner = self.parse_unary()?;
             return Ok(json!({"!": inner}));
         }
-        self.parse_cmp()
+        self.parse_atom()
     }
     fn parse_cmp(&mut self) -> Result<Value, String> {
-        let left = self.parse_atom()?;
+        let left = self.parse_unary()?;
         let op = match self.peek() {
             Some(Tok::Eq) => "==",
             Some(Tok::Ne) => "!=",
@@ -421,7 +442,13 @@ impl<'a> Parser<'a> {
             _ => return Ok(left),
         };
         self.next();
-        let right = self.parse_atom()?;
+        if op == "in" && matches!(self.peek(), Some(Tok::Ident(id)) if id == "P.roles") {
+            self.next();
+            // RunContext carries a single scalar `user.role`; emitting `in` would do
+            // substring matching in JsonLogic. Rewrite `<role> in P.roles` to exact equality.
+            return Ok(json!({"==": [{"var": "user.role"}, left]}));
+        }
+        let right = self.parse_unary()?;
         Ok(json!({op: [left, right]}))
     }
     fn parse_atom(&mut self) -> Result<Value, String> {
@@ -481,9 +508,11 @@ fn map_cel_var(ident: &str) -> Result<Value, String> {
     }
     match ident {
         "P.id" => Ok(json!({"var": "user.user_id"})),
-        "P.roles" => Ok(json!({"var": "user.role"})),
+        "P.roles" => Err(
+            "P.roles is only supported in `<role> in P.roles` (RunContext carries a single scalar user.role)".into(),
+        ),
         other => Err(format!(
-            "unsupported Cerbos identifier `{other}` (supported: R.attr.*, P.attr.*, P.id, P.roles)"
+            "unsupported Cerbos identifier `{other}` (supported: R.attr.*, P.attr.*, P.id, `<role> in P.roles`)"
         )),
     }
 }

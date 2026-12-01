@@ -96,36 +96,61 @@ def main():
     parser.add_argument("--public-key", required=True, help="the publisher's key, base64url, obtained independently")
     parser.add_argument("--pack", default=str(Path(__file__).resolve().parent), help="the pack folder (default: this one)")
     args = parser.parse_args()
-    root = Path(args.pack)
-    manifest_bytes = (root / "manifest.json").read_bytes()
-    sig = json.loads((root / "manifest.sig").read_text())
+    root = Path(args.pack).resolve()
+    try:
+        manifest_bytes = (root / "manifest.json").read_bytes()
+        sig = json.loads((root / "manifest.sig").read_text())
+        manifest = json.loads(manifest_bytes)
+    except (OSError, ValueError) as exc:
+        print(f"NOT VERIFIED: could not read manifest or signature ({exc})")
+        return 1
+    if not isinstance(sig, dict) or not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+        print("NOT VERIFIED: manifest.json or manifest.sig is malformed")
+        return 1
     digest = "sha256:" + hashlib.sha256(manifest_bytes).hexdigest()
     failures = []
     try:
-        key, signature = _b64url(args.public_key), _b64url(sig["signature"])
-    except (ValueError, KeyError):
+        raw_sig = sig["signature"]
+        if not isinstance(raw_sig, str):
+            raise TypeError("signature must be a string")
+        key, signature = _b64url(args.public_key), _b64url(raw_sig)
+    except (ValueError, TypeError, KeyError):
         print("NOT VERIFIED: the key or manifest.sig is malformed")
         return 1
     if sig.get("alg") != "ed25519" or sig.get("manifest_sha256") != digest:
         failures.append("manifest.sig does not name this manifest")
     elif not ed25519_verify(key, DOMAIN + digest.encode(), signature):
         failures.append("the manifest signature does not verify with this key")
-    manifest = json.loads(manifest_bytes)
-    for name, expected in sorted(manifest.get("files", {}).items()):
-        path = (root / name).resolve()
-        if root.resolve() not in path.parents:
+    expected_files = manifest["files"]
+    for name, expected in sorted(expected_files.items()):
+        if not isinstance(name, str) or not isinstance(expected, str):
+            failures.append(f"{name!r}: malformed manifest entry")
+            continue
+        candidate = root / name
+        if candidate.is_symlink():
+            failures.append(f"{name}: symlinks are not allowed in an audit pack")
+            continue
+        path = candidate.resolve()
+        if root not in path.parents:
             failures.append(f"{name}: outside the pack")
             continue
         if not path.is_file():
             failures.append(f"{name}: missing")
         elif "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() != expected:
             failures.append(f"{name}: changed")
+    # Reject any unsigned extra files or symlinks planted in the pack directory.
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root).as_posix()
+        if p.is_symlink():
+            failures.append(f"{rel}: unexpected symlink")
+        elif p.is_file() and rel not in ("manifest.json", "manifest.sig") and rel not in expected_files:
+            failures.append(f"{rel}: extra unsigned file not listed in manifest.json")
     if failures:
         print("NOT VERIFIED")
         for f in failures:
             print(" -", f)
         return 1
-    print(f"VERIFIED: manifest signed by {sig.get('kid')}; {len(manifest.get('files', {}))} files match their digests")
+    print(f"VERIFIED: manifest signed by {sig.get('kid')}; {len(expected_files)} files match their digests")
     print("Re-verify the audit chain with: ctx audit-verify --entries evidence/entries.json --keys evidence/keys.json")
     return 0
 

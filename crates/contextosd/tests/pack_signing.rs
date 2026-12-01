@@ -171,7 +171,7 @@ async fn reload_refuses_an_unsigned_pack_and_records_the_signer() {
     let (status, report) = reload(&base, "ops-key").await;
     assert_eq!(status, 200, "{report}");
     assert_eq!(report["refused"][0]["reason"], "signature_refused", "{report}");
-    assert!(report["refused"][0]["path"].as_str().unwrap().ends_with("5.3.0.json"));
+    assert!(report["refused"][0]["source"].as_str().unwrap().ends_with("5.3.0.json"));
     assert_eq!(report["added"].as_array().unwrap().len(), 1);
     let audit: Value = reqwest::Client::new()
         .get(format!("{base}/v1/audit/entries?from=1&limit=100"))

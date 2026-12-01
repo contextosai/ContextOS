@@ -122,13 +122,23 @@ function AgentActions({ d, agentKey }: { d: AgentDetail; agentKey: string }) {
                 : [{ name: "lifecycle", label: "Lifecycle stage", kind: "select" as const, options: STAGES.map((l): [string, string] => [l, l]), initial: "proposed" }]),
               { name: "data_categories", label: "Data categories (comma-separated)", initial: lists(decl?.data_categories), placeholder: "orders, payments, customer contact" },
               { name: "regulatory_contexts", label: "Regulatory contexts (comma-separated)", initial: lists(decl?.regulatory_contexts), help: "finance, clinical, legal, employment, critical_infrastructure, eu_ai_act_high_risk raise the required profile" },
+              { name: "risk_tier", label: "Risk tier", kind: "select", options: [["", "Auto (computed)"], ["low", "Low"], ["limited", "Limited"], ["high", "High"], ["prohibited", "Prohibited"]], initial: String(decl?.risk_tier ?? "") },
+              { name: "models", label: "Declared models (comma-separated)", initial: lists(decl?.models), placeholder: "claude-sonnet-4-6, gpt-5" },
             ],
             run: (v) => {
               const split = (x: unknown) => String(x ?? "").split(",").map((s) => s.trim()).filter(Boolean);
               return api(`/api/agents/${enc(agentKey)}/declaration`, {
                 method: "PUT",
                 // An existing agent keeps its stage: it changes through a lifecycle request.
-                body: { ...v, lifecycle: decl?.lifecycle ?? v.lifecycle ?? "proposed", business_unit: v.business_unit || null, data_categories: split(v.data_categories), regulatory_contexts: split(v.regulatory_contexts) },
+                body: {
+                  ...v,
+                  lifecycle: decl?.lifecycle ?? v.lifecycle ?? "proposed",
+                  business_unit: v.business_unit || null,
+                  risk_tier: v.risk_tier || null,
+                  data_categories: split(v.data_categories),
+                  regulatory_contexts: split(v.regulatory_contexts),
+                  models: split(v.models),
+                },
               });
             },
             invalidate: [["agent", agentKey], ["agents"], ["posture"]],

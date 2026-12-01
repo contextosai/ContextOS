@@ -128,6 +128,7 @@ async fn governed<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>, stored: &Stor
 /// Checks a proposed source against the runtime without changing anything.
 async fn check<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>, config: &SourceConfig) -> Result<Value, ApiError> {
     config.check(t.config.server.development).map_err(ApiError::bad)?;
+    super::source_refs::guard(&t.config, config)?;
     let stored = Stored::parse(&t.records.load(COLLECTION).await?);
     if t.sources.get(&config.id).is_some() || stored.console.contains_key(&config.id) {
         return Err(ApiError::new(

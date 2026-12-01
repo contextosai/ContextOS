@@ -77,6 +77,18 @@ fn valid_link(link: &Value) -> Result<(), ApiError> {
     }) {
         return Err(ApiError::bad("a link has kind, ref, and optionally source and note"));
     }
+    if let Some(src) = link.get("source")
+        && !src.is_null()
+        && src.as_str().is_none_or(|s| s.len() > 256)
+    {
+        return Err(ApiError::bad("link source must be a string up to 256 bytes"));
+    }
+    if let Some(note) = link.get("note")
+        && !note.is_null()
+        && note.as_str().is_none_or(|s| s.len() > 2048)
+    {
+        return Err(ApiError::bad("link note must be a string up to 2048 bytes"));
+    }
     Ok(())
 }
 
@@ -177,6 +189,7 @@ async fn change<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     let mut payload = payload;
     payload["case_id"] = json!(id);
+    let closing = kind == "case_status_changed" && payload["status"] == "closed";
     let updated = t
         .records
         .change(COLLECTION, kind, payload, now, |items| {
@@ -187,7 +200,7 @@ async fn change<S: DocumentStore, L: AppendLog>(
             if case["status"] == "closed" {
                 return Err(RecordError::Conflict("the case is closed"));
             }
-            if case["timeline"].as_array().map_or(0, Vec::len) >= MAX_ITEMS {
+            if !closing && case["timeline"].as_array().map_or(0, Vec::len) >= MAX_ITEMS {
                 return Err(RecordError::Conflict("the case's timeline is full"));
             }
             edit(case)?;
@@ -371,6 +384,11 @@ async fn report<S: DocumentStore, L: AppendLog>(
         .into_iter()
         .find(|c| c["id"] == id.as_str())
         .ok_or_else(|| ApiError::not_found("case"))?;
+    let format = match q.format.as_deref() {
+        None | Some("json") => "json",
+        Some("md") => "md",
+        Some(_) => return Err(ApiError::bad("format is json or md")),
+    };
     let digest = sha256_canonical(&case).map_err(|e| ApiError::bad(e.to_string()))?;
     let now = wall_clock();
     t.records
@@ -380,14 +398,13 @@ async fn report<S: DocumentStore, L: AppendLog>(
             &now,
         )
         .await?;
-    match q.format.as_deref() {
-        None | Some("json") => ok(json!({"case": case, "report_digest": digest, "exported_at": now})),
-        Some("md") => Ok((
+    match format {
+        "json" => ok(json!({"case": case, "report_digest": digest, "exported_at": now})),
+        _ => Ok((
             [(header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
             markdown(&case, &digest),
         )
             .into_response()),
-        Some(_) => Err(ApiError::bad("format is json or md")),
     }
 }
 

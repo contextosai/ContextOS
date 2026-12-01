@@ -38,7 +38,7 @@ async fn main() {
         towerd::signer_from_env(&config.journal.signing_seed_env, &config.journal.key_id).unwrap_or_else(|e| fail(e));
     let model: Option<Arc<dyn intel::Model>> = if config.intelligence.provider == "anthropic" {
         Some(Arc::new(
-            intel::Anthropic::from_config(&config.intelligence).unwrap_or_else(|e| fail(e)),
+            intel::Anthropic::from_config(&config.intelligence, config.server.development).unwrap_or_else(|e| fail(e)),
         ))
     } else {
         tracing::info!("intelligence is off: everything deterministic still works");
@@ -82,7 +82,24 @@ async fn main() {
     tracing::info!(%listen, "towerd listening");
     axum::serve(listener, app)
         .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+            #[cfg(unix)]
+            {
+                match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+                    Ok(mut sigterm) => {
+                        tokio::select! {
+                            _ = tokio::signal::ctrl_c() => {}
+                            _ = sigterm.recv() => {}
+                        }
+                    }
+                    Err(_) => {
+                        let _ = tokio::signal::ctrl_c().await;
+                    }
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = tokio::signal::ctrl_c().await;
+            }
         })
         .await
         .unwrap_or_else(|e| fail(e));

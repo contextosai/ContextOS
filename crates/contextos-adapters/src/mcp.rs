@@ -218,7 +218,7 @@ impl McpAdapter {
                         ..AdapterResponse::unknown()
                     });
                 }
-                if matches!(status, 400 | 401 | 403 | 404 | 405 | 415) {
+                if !(200..300).contains(&status) || matches!(status, 202 | 206 | 207) {
                     return Err(AdapterResponse::unknown());
                 }
                 (content_type, body)
@@ -383,6 +383,7 @@ fn tool_result(projection: ResultProjection, manifest: &CapabilityManifest, resu
         },
         None => AdapterResponse {
             output,
+            external_ref,
             ..AdapterResponse::unknown()
         },
     }
@@ -411,7 +412,9 @@ impl Adapter for McpAdapter {
         // validated answers and the tool's opaque request state.
         if let Some(input) = call.input.as_ref().and_then(Value::as_object) {
             for (key, value) in input {
-                body["params"][key] = value.clone();
+                if matches!(key.as_str(), "inputResponses" | "requestState") {
+                    body["params"][key] = value.clone();
+                }
             }
         }
         let response = match self.exchange(manifest, call, &body).await {

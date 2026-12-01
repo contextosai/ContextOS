@@ -66,7 +66,9 @@ def response_cost(kwargs: Mapping[str, Any]) -> Optional[float]:
     standard = kwargs.get("standard_logging_object") or {}
     if kwargs.get("response_cost_failure_debug_information") or standard.get("response_cost_failure_debug_info"):
         return None
-    value = kwargs["response_cost"] if "response_cost" in kwargs else standard.get("response_cost")
+    value = kwargs.get("response_cost")
+    if value is None:
+        value = standard.get("response_cost")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
         return float(value)
     return None

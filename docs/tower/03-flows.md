@@ -98,13 +98,13 @@ sequenceDiagram
 
     Maya->>API: PUT /api/agents/{key}/declaration
     API->>API: role owner, team in maya's teams, Declaration::check
-    API->>J: agent_declared
-    API->>S: declarations[key] = … (compare-and-swap)
+    API->>S: declarations[key] = … + pending outbox (compare-and-swap)
+    API->>J: agent_declared (published from outbox)
     RA->>API: POST /api/agents/{key}/review {approved}
     API->>API: role risk, reviewer ≠ owner and ≠ declarer, agent declared
     API->>API: snapshot: current graph, digest, required profile
+    API->>S: reviews[key] = … + pending outbox (compare-and-swap)
     API->>J: agent_reviewed (capabilities approved, graph digest)
-    API->>S: reviews[key] = …
     Note over API: later, a pack release adds a capability
     API->>API: drift = graph capabilities − reviewed capabilities
     API-->>RA: finding authority_drift (high)
@@ -243,7 +243,7 @@ sequenceDiagram
     API->>J: intelligence_used
     On->>API: POST /api/fleet/revoke {kind: capability, target, reason}
     API->>J: fleet_revoked (before touching any runtime)
-    par every source with a control key
+    par every selected source with a control key (all of them unless sources are named)
         API->>R1: POST /v1/revocations
         API->>R2: POST /v1/revocations
     end

@@ -160,20 +160,39 @@ impl Source {
     }
 
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<Value, SourceError> {
-        let response = request
+        const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+        let mut response = request
             .send()
             .await
             .map_err(|e| SourceError::Http(e.without_url().to_string()))?;
         let status = response.status();
-        let body: Value = response.json().await.unwrap_or(Value::Null);
+        if response.content_length().is_some_and(|n| n > MAX_RESPONSE_BYTES as u64) {
+            return Err(SourceError::Shape(format!(
+                "response exceeded {MAX_RESPONSE_BYTES} bytes"
+            )));
+        }
+        let mut raw = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| SourceError::Http(e.without_url().to_string()))?
+        {
+            if raw.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+                return Err(SourceError::Shape(format!(
+                    "response exceeded {MAX_RESPONSE_BYTES} bytes"
+                )));
+            }
+            raw.extend_from_slice(&chunk);
+        }
         if !status.is_success() {
+            let body: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
             return Err(SourceError::Refused {
                 status: status.as_u16(),
                 code: body["error"]["code"].as_str().unwrap_or("error").to_owned(),
                 message: body["error"]["message"].as_str().unwrap_or_default().to_owned(),
             });
         }
-        Ok(body)
+        serde_json::from_slice(&raw).map_err(|e| SourceError::Shape(format!("invalid JSON from runtime: {e}")))
     }
 
     pub async fn get(&self, path: &str) -> Result<Value, SourceError> {
@@ -201,6 +220,11 @@ impl Source {
 
     pub async fn evidence(&self, run_id: &str) -> Result<Value, SourceError> {
         self.get(&format!("/v1/runs/{}/evidence", encode(run_id))).await
+    }
+
+    pub async fn guarantee_holds(&self, guarantee_id: &str) -> Result<Value, SourceError> {
+        self.get(&format!("/v1/guarantees/{}/holds", encode(guarantee_id)))
+            .await
     }
 
     pub async fn entries(&self, from: u64, limit: usize) -> Result<Page, SourceError> {

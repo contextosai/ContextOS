@@ -96,13 +96,16 @@ pub fn reconcile(source: &str, chain: &BTreeMap<String, Revoked>, live: Option<&
     let from_chain = |r: &Revoked, provenance| Active {
         reason: r.reason.clone(),
         by: r.by.clone(),
+        via_tower: via_tower(&r.reason),
         at: Some(r.at.clone()),
         sequence: Some(r.sequence),
         provenance,
         ..base(r.kind.clone(), r.target.clone())
     };
     let Some(list) = live.and_then(|l| l["revoked"].as_array()) else {
-        return chain.values().map(|r| from_chain(r, Provenance::Chain)).collect();
+        let mut out: Vec<Active> = chain.values().map(|r| from_chain(r, Provenance::Chain)).collect();
+        out.sort_by(|a, b| (&a.kind, &a.target).cmp(&(&b.kind, &b.target)));
+        return out;
     };
     let mut out = Vec::new();
     let mut seen = std::collections::BTreeSet::new();

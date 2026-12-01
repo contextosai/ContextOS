@@ -29,8 +29,8 @@ ContextOS decides whether an agent's effect may happen. Changes are held to that
 ## Development
 
 Requirements: the Rust toolchain in `rust-toolchain.toml` (installed automatically by
-`rustup`); for the PostgreSQL tests, a disposable database; for bindings, Python 3.9+
-with `maturin` and Node.js 20+.
+`rustup`); for the PostgreSQL tests, a disposable database; for bindings and the Tower
+console, Python 3.9+ with `maturin` and Node.js 24+.
 
 ```sh
 cargo fmt --all --check

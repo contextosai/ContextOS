@@ -170,9 +170,16 @@ async fn resolve<S: DocumentStore, L: AppendLog>(
     let declarations = t.records.load("declarations").await?;
     let now = wall_clock();
     let item = inbox::item(&source_id, raw, &*t.fleet.read().await, &declarations, &now);
-    if let Some(agent) = item["agent"].as_str()
-        && inbox::accountable(&declarations[agent]).contains(&c.principal_id)
-    {
+    let Some(agent) = item["agent"].as_str() else {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "agent_unattributed",
+            "Tower has not attributed this escalation to an agent from the verified audit chain (its \
+             escalation_opened entry is not yet collected, or its run is no longer indexed), so separation of \
+             duties cannot be checked. Resolve it on the runtime.",
+        ));
+    };
+    if inbox::accountable(&declarations[agent]).contains(&c.principal_id) {
         return Err(ApiError::forbidden(
             "Whoever declared or owns the agent cannot resolve its escalations.",
         ));

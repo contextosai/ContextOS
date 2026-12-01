@@ -136,7 +136,8 @@ fn record<S: DocumentStore + 'static, L: AppendLog + 'static>(
         Some(gateway) if gateway.manifest(capability).is_some() => capability,
         _ => "unpinned",
     };
+    let metric_status = crate::metrics::dispatch_metric_status(report);
     state
         .metrics
-        .dispatch_outcome(capability, &report.status, &report.reason_codes);
+        .dispatch_outcome(capability, metric_status, &report.reason_codes);
 }

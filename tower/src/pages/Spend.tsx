@@ -1,7 +1,7 @@
 import { useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, download } from "../lib/api";
+import { api, download, enc } from "../lib/api";
 import { n, pct } from "../lib/format";
 import { bucketLabel, measuredShare, money, tokens, WINDOWS } from "../lib/spend";
 import type { SpendGroup, SpendReport, SpendRow, SpendUsage } from "../lib/types";
@@ -20,12 +20,14 @@ const GROUPS: [SpendGroup, string][] = [
 export function Spend() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const hours = Number(params.get("hours") ?? 168);
-  const group = (params.get("group") ?? "agent") as SpendGroup;
+  const rawHours = Number(params.get("hours") ?? 168);
+  const hours = Number.isFinite(rawHours) && rawHours > 0 ? Math.floor(rawHours) : 168;
+  const rawGroup = params.get("group") ?? "agent";
+  const group: SpendGroup = GROUPS.some(([g]) => g === rawGroup) ? (rawGroup as SpendGroup) : "agent";
   const set = (key: string, value: string) => setParams((p) => ({ ...Object.fromEntries(p), [key]: value }));
   const { data, error } = useQuery({
     queryKey: ["spend", hours, group],
-    queryFn: () => api<SpendReport>(`/api/spend?hours=${hours}&group=${group}`),
+    queryFn: () => api<SpendReport>(`/api/spend?hours=${enc(String(hours))}&group=${enc(group)}`),
     refetchInterval: 30_000,
   });
   const t = data?.totals;
@@ -34,7 +36,7 @@ export function Spend() {
   const series = data?.series ?? [];
   const [exportError, setExportError] = useState<unknown>(null);
   const exportCsv = () =>
-    download(`/api/spend?hours=${hours}&group=${group}&format=csv`, `chargeback-${group}-${hours}h.csv`).catch(setExportError);
+    download(`/api/spend?hours=${enc(String(hours))}&group=${enc(group)}&format=csv`, `chargeback-${group}-${hours}h.csv`).catch(setExportError);
 
   return (
     <div className="stack">

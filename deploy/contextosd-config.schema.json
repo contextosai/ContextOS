@@ -1137,9 +1137,9 @@
           "type": "boolean"
         },
         "quarantine_releasers": {
-          "description": "Principals (each also needing `control`) that may release a quarantine through `POST /v1/upstream/quarantine/release`. A quarantine protects every tenant of the runtime, so a deployment serving more than one tenant should name its own operators here. Empty: any `control` principal (a single-tenant deployment).",
+          "description": "Principals, each named with its tenant and also needing `control`, that may release a quarantine through `POST /v1/upstream/quarantine/release`. A quarantine protects every tenant of the runtime, so a deployment serving more than one tenant should name its own operators here. Empty: any `control` principal (a single-tenant deployment).",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/TenantPrincipal"
           },
           "type": "array"
         },
@@ -1275,9 +1275,9 @@
       "description": "`[kill_switch]`.",
       "properties": {
         "global_principals": {
-          "description": "Principals that may revoke and restore `global` (every tenant of this runtime at once) through `POST /v1/revocations`; each also needs the `control` scope. Empty: no one, and the global kill switch is off.",
+          "description": "Principals that may revoke and restore `global` (every tenant of this runtime at once) through `POST /v1/revocations`, each named with its tenant; each also needs the `control` scope. Empty: no one, and the global kill switch is off.",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/TenantPrincipal"
           },
           "type": "array"
         }
@@ -2416,6 +2416,25 @@
       },
       "required": [
         "tenant_id"
+      ],
+      "type": "object"
+    },
+    "TenantPrincipal": {
+      "additionalProperties": false,
+      "description": "A principal in one tenant. Principal ids come from each tenant's own credentials or identity provider, so a runtime-wide privilege names the tenant too: the same id in another tenant is someone else.",
+      "properties": {
+        "principal_id": {
+          "description": "The principal id, as its API key or token names it.",
+          "type": "string"
+        },
+        "tenant_id": {
+          "description": "The tenant the principal authenticates in.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "principal_id"
       ],
       "type": "object"
     },

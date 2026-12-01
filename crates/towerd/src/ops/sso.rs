@@ -94,11 +94,6 @@ async fn exchange<S, L>(State(t): State<Shared<S, L>>, bytes: Bytes) -> ApiResul
     if let Some(secret) = secret {
         form.push(("client_secret", secret));
     }
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(10))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "internal", e.to_string()))?;
     let refused = || {
         ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -106,14 +101,20 @@ async fn exchange<S, L>(State(t): State<Shared<S, L>>, bytes: Bytes) -> ApiResul
             "The identity provider did not sign you in.",
         )
     };
-    let response = client.post(&endpoint).form(&form).send().await.map_err(|e| {
-        tracing::warn!(error = %e, "sso: token endpoint unreachable");
-        ApiError::new(
-            StatusCode::BAD_GATEWAY,
-            "sso_unavailable",
-            "The identity provider could not be reached.",
-        )
-    })?;
+    let mut response = sso
+        .http_client()
+        .post(&endpoint)
+        .form(&form)
+        .send()
+        .await
+        .map_err(|e| {
+            tracing::warn!(error = %e, "sso: token endpoint unreachable");
+            ApiError::new(
+                StatusCode::BAD_GATEWAY,
+                "sso_unavailable",
+                "The identity provider could not be reached.",
+            )
+        })?;
     if !response.status().is_success() {
         tracing::info!(status = %response.status(), "sso: code exchange refused");
         return Err(refused());
@@ -124,9 +125,12 @@ async fn exchange<S, L>(State(t): State<Shared<S, L>>, bytes: Bytes) -> ApiResul
     {
         return Err(refused());
     }
-    let bytes = response.bytes().await.map_err(|_| refused())?;
-    if bytes.len() > crate::sso::MAX_DOCUMENT_BYTES {
-        return Err(refused());
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| refused())? {
+        if bytes.len().saturating_add(chunk.len()) > crate::sso::MAX_DOCUMENT_BYTES {
+            return Err(refused());
+        }
+        bytes.extend_from_slice(&chunk);
     }
     let tokens: Value = serde_json::from_slice(&bytes).map_err(|_| refused())?;
     let id_token = tokens["id_token"].as_str().ok_or_else(refused)?;

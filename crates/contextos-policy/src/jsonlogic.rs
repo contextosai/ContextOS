@@ -334,9 +334,31 @@ impl Evaluator {
         if let JsVal::Arr(items) = value {
             self.check_array(items.len())?;
         }
-        let text = value.to_js_string();
-        self.check_string(&text)?;
-        Ok(text)
+        value
+            .to_js_string_limited(self.limits.max_string_utf16)
+            .ok_or_else(|| EvalError::new(EvalErrorKind::LimitExceeded("string")))
+    }
+
+    fn to_primitive_bounded(&self, value: &JsVal) -> Result<JsVal> {
+        match value {
+            JsVal::Arr(_) => Ok(JsVal::str(self.to_string_bounded(value)?)),
+            JsVal::Obj(_) => Ok(JsVal::str("[object Object]")),
+            other => Ok(other.clone()),
+        }
+    }
+
+    fn to_number_bounded(&self, value: &JsVal) -> Result<f64> {
+        match value {
+            JsVal::Arr(_) => Ok(self.to_primitive_bounded(value)?.to_number()),
+            other => Ok(other.to_number()),
+        }
+    }
+
+    fn parse_float_bounded(&self, value: &JsVal) -> Result<f64> {
+        match value {
+            JsVal::Arr(_) => Ok(parse_float(&self.to_primitive_bounded(value)?)),
+            other => Ok(parse_float(other)),
+        }
     }
 
     fn apply(&mut self, logic: &JsVal, data: &JsVal, depth: usize) -> Result<JsVal> {
@@ -482,30 +504,59 @@ impl Evaluator {
     fn operation(&mut self, op: &str, values: &[JsVal], data: &JsVal, depth: usize) -> Result<JsVal> {
         let (a, b, c) = (arg(values, 0), arg(values, 1), arg(values, 2));
         match op {
-            "==" => Self::equality(loose_equals(a, b), false),
-            "!=" => Self::equality(loose_equals(a, b), true),
+            "==" | "!=" => {
+                let negate = op == "!=";
+                if a.is_object_like() && b.is_object_like() {
+                    return Self::equality(Equality::ReferenceIdentity, negate);
+                }
+                let pa = if a.is_object_like() && !b.is_nullish() {
+                    self.to_primitive_bounded(a)?
+                } else {
+                    a.clone()
+                };
+                let pb = if b.is_object_like() && !a.is_nullish() {
+                    self.to_primitive_bounded(b)?
+                } else {
+                    b.clone()
+                };
+                Self::equality(loose_equals(&pa, &pb), negate)
+            }
             "===" => Self::equality(strict_equals(a, b), false),
             "!==" => Self::equality(strict_equals(a, b), true),
-            ">" => Ok(bool_val(js_gt(a, b))),
-            ">=" => Ok(bool_val(js_ge(a, b))),
-            "<" => Ok(bool_val(if matches!(c, JsVal::Undefined) {
-                js_lt(a, b)
-            } else {
-                js_lt(a, b) && js_lt(b, c)
-            })),
-            "<=" => Ok(bool_val(if matches!(c, JsVal::Undefined) {
-                js_le(a, b)
-            } else {
-                js_le(a, b) && js_le(b, c)
-            })),
+            ">" => {
+                let (pa, pb) = (self.to_primitive_bounded(a)?, self.to_primitive_bounded(b)?);
+                Ok(bool_val(js_gt(&pa, &pb)))
+            }
+            ">=" => {
+                let (pa, pb) = (self.to_primitive_bounded(a)?, self.to_primitive_bounded(b)?);
+                Ok(bool_val(js_ge(&pa, &pb)))
+            }
+            "<" => {
+                let (pa, pb) = (self.to_primitive_bounded(a)?, self.to_primitive_bounded(b)?);
+                Ok(bool_val(if matches!(c, JsVal::Undefined) {
+                    js_lt(&pa, &pb)
+                } else {
+                    let pc = self.to_primitive_bounded(c)?;
+                    js_lt(&pa, &pb) && js_lt(&pb, &pc)
+                }))
+            }
+            "<=" => {
+                let (pa, pb) = (self.to_primitive_bounded(a)?, self.to_primitive_bounded(b)?);
+                Ok(bool_val(if matches!(c, JsVal::Undefined) {
+                    js_le(&pa, &pb)
+                } else {
+                    let pc = self.to_primitive_bounded(c)?;
+                    js_le(&pa, &pb) && js_le(&pb, &pc)
+                }))
+            }
             "!!" => Ok(bool_val(a.truthy())),
             "!" => Ok(bool_val(!a.truthy())),
-            "%" => Ok(JsVal::Num(a.to_number() % b.to_number())),
-            "/" => Ok(JsVal::Num(a.to_number() / b.to_number())),
+            "%" => Ok(JsVal::Num(self.to_number_bounded(a)? % self.to_number_bounded(b)?)),
+            "/" => Ok(JsVal::Num(self.to_number_bounded(a)? / self.to_number_bounded(b)?)),
             "-" => Ok(JsVal::Num(if matches!(b, JsVal::Undefined) {
-                -a.to_number()
+                -self.to_number_bounded(a)?
             } else {
-                a.to_number() - b.to_number()
+                self.to_number_bounded(a)? - self.to_number_bounded(b)?
             })),
             "log" => Ok(a.clone()),
             "in" => self.op_in(a, b),
@@ -523,7 +574,7 @@ impl Evaluator {
             "+" => {
                 let mut acc = JsVal::Num(0.0);
                 for value in values {
-                    acc = JsVal::Num(parse_float(&acc) + parse_float(value));
+                    acc = JsVal::Num(self.parse_float_bounded(&acc)? + self.parse_float_bounded(value)?);
                 }
                 Ok(acc)
             }
@@ -533,7 +584,7 @@ impl Evaluator {
                 };
                 let mut acc = first.clone();
                 for value in rest {
-                    acc = JsVal::Num(parse_float(&acc) * parse_float(value));
+                    acc = JsVal::Num(self.parse_float_bounded(&acc)? * self.parse_float_bounded(value)?);
                 }
                 Ok(acc)
             }
@@ -541,7 +592,7 @@ impl Evaluator {
                 let want_max = op == "max";
                 let mut acc = if want_max { f64::NEG_INFINITY } else { f64::INFINITY };
                 for value in values {
-                    let n = value.to_number();
+                    let n = self.to_number_bounded(value)?;
                     if n.is_nan() || acc.is_nan() {
                         acc = f64::NAN;
                         continue;
@@ -620,6 +671,10 @@ impl Evaluator {
 
     fn op_substr(&self, source: &JsVal, start: &JsVal, end: &JsVal) -> Result<JsVal> {
         let text = self.to_string_bounded(source)?;
+        // Converted once, within bounds: the comparison, `+` and the integer conversions
+        // below would otherwise each expand a shared nested array without limit.
+        // `ToPrimitive` keeps a string a string, so `+` still concatenates as in JS.
+        let (start, end) = (&self.to_primitive_bounded(start)?, &self.to_primitive_bounded(end)?);
         let units: Vec<u16> = text.encode_utf16().collect();
         if js_lt(end, &JsVal::Num(0.0)) {
             let temp = js_substr(&units, start, &JsVal::Undefined);

@@ -452,17 +452,33 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Exporter<S, L> {
         if let Some((name, value)) = sink.token.as_deref().and_then(|t| format.auth_header(t)) {
             request = request.header(name, value);
         }
-        let Ok(response) = request.body(bytes).send().await else {
+        let Ok(mut response) = request.body(bytes).send().await else {
             return false;
         };
         let status = response.status().as_u16();
-        // Only a bulk reply is read; it is bounded by what the receiver sends.
         let body = if format == crate::audit_sink_formats::SinkFormat::ElasticBulk {
-            response.bytes().await.map(|b| b.to_vec()).unwrap_or_default()
+            const MAX_REPLY_BYTES: usize = 1024 * 1024;
+            if response.content_length().is_some_and(|n| n > MAX_REPLY_BYTES as u64) {
+                return false;
+            }
+            let mut buf = Vec::new();
+            loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) => {
+                        if buf.len().saturating_add(chunk.len()) > MAX_REPLY_BYTES {
+                            return false;
+                        }
+                        buf.extend_from_slice(&chunk);
+                    }
+                    Ok(None) => break,
+                    Err(_) => return false,
+                }
+            }
+            buf
         } else {
             Vec::new()
         };
-        format.accepted(status, &body)
+        format.accepted(status, &body, entries.len())
     }
 }
 

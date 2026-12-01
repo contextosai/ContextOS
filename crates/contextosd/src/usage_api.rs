@@ -262,7 +262,7 @@ where
     let admission = if metered {
         metered_admission(&state, &caller, &run_id).await?
     } else {
-        let admission = load_admission(&state, &caller, &run_id).await?;
+        let admission = load_owned_admission(&state, &caller, &run_id).await?;
         require_owner(gateway, &admission, &headers).await?;
         admission
     };

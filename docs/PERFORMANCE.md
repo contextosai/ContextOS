@@ -117,8 +117,7 @@ removing a quadratic receipt-to-reservation check from budget-ledger validation 
 computing canonical string and integer lengths without encoding them; → ~0.37 ms by
 compacting the budget ledger every 16 effects (ADR-0003), which keeps it small.
 Single-tenant parallel throughput: ~1,900 → ~7,200 effects/s (group commit) →
-~10,400 effects/s (compaction). Single-tenant
-parallel throughput ~1,900 → ~7,200 effects/s from group commit.
+~10,400 effects/s (compaction).
 
 With PostgreSQL, a batch is one `INSERT … SELECT unnest(…)` round trip, so per-tenant
 audit throughput is bounded by batch size over round-trip time rather than by entries
