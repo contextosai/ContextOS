@@ -61,9 +61,6 @@ pub struct AgentView {
     /// longer the risk that was approved.
     pub risk_changed: Vec<String>,
     pub approval_gates: Vec<Value>,
-    /// Pack refs where every source copy the agent runs under defines at least one
-    /// approval gate.
-    pub gated_packs: BTreeSet<String>,
 }
 
 /// Whether a stored review approves its agent at `now`: an approval counts only until
@@ -163,28 +160,16 @@ fn view(
         }
     }
     let approved = current && drift.is_empty() && risk_changed.is_empty();
-    let mut approval_gates = Vec::new();
-    let mut pack_gate_status: BTreeMap<String, bool> = BTreeMap::new();
-    for key in &activity.source_packs {
-        let Some(pack) = packs.get(key) else {
-            // An unloaded pack cannot vouch for having an approval gate: fail closed.
-            pack_gate_status.insert(key.1.clone(), false);
-            continue;
-        };
-        let gates = pack["policy_layer"]["approval_gates"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let has_gates = !gates.is_empty();
-        pack_gate_status
-            .entry(key.1.clone())
-            .and_modify(|all| *all &= has_gates)
-            .or_insert(has_gates);
-        approval_gates.extend(gates);
-    }
-    let gated_packs: BTreeSet<String> = pack_gate_status
-        .into_iter()
-        .filter_map(|(pack_ref, gated)| gated.then_some(pack_ref))
+    let approval_gates = activity
+        .source_packs
+        .iter()
+        .filter_map(|p| packs.get(p))
+        .flat_map(|p| {
+            p["policy_layer"]["approval_gates"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
         .collect();
     AgentView {
         key: activity.key.clone(),
@@ -200,7 +185,6 @@ fn view(
         drift,
         risk_changed,
         approval_gates,
-        gated_packs,
     }
 }
 

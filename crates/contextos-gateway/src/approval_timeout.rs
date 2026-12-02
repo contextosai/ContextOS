@@ -283,11 +283,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         if redemption.is_some_and(|r| r.body["operation_id"].is_string()) {
             return Ok(Examined::Settled);
         }
+        // An unreadable request time counts as timed out, as it does at dispatch.
         let waited = requested.body["requested_at"]
             .as_str()
+            .filter(|at| is_contract_timestamp(at))
             .and_then(|at| elapsed_millis(at, now))
-            .map_or(0, |ms| ms / 1000);
-        if waited < policy.timeout_seconds {
+            .map(|ms| ms / 1000);
+        if waited.is_some_and(|w| w < policy.timeout_seconds) {
             return Ok(Examined::Waiting);
         }
         let body = requested.body.clone();

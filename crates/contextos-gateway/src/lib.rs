@@ -2514,14 +2514,18 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         }
 
         let input_required = response.output.get("result_type").and_then(Value::as_str) == Some("input_required");
-        if input_required {
+        // The effect has happened, so it is settled even when the pending input cannot be
+        // indexed for erasure; that input is then not kept, and resuming it finds nothing.
+        if input_required && !self.note_pending_input(admission, &pending_key.id).await? {
+            tracing::warn!(run_id = %admission.run_id, operation_id = %operation_id,
+                "pending input not kept: the run's pending input index is full or contended");
+        } else if input_required {
             let record = input::pending_record(
                 &operation_id,
                 &attempt_id,
                 response.output.get("result").unwrap_or(&Value::Null),
                 &now,
             );
-            self.note_pending_input(admission, &pending_key.id).await?;
             match self.store.get(&pending_key).await? {
                 None => match self.store.create(&pending_key, &record).await {
                     Ok(_) => {}

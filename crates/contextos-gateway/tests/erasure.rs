@@ -2,7 +2,7 @@
 
 mod support;
 
-use contextos_gateway::DelegationChain;
+use contextos_gateway::{DelegationChain, operation_ledger_key};
 use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore};
 use support::*;
 
@@ -50,4 +50,31 @@ async fn erasure_removes_the_delegation_chain_from_the_admission_record() {
         .await
         .unwrap();
     assert!(!again["erased"].to_string().contains("delegation_chain"), "{again}");
+}
+
+#[tokio::test]
+async fn an_input_request_past_a_full_index_is_still_settled() {
+    let h = harness("allow", Behavior::AskInjected).await;
+    let index = DocKey::new(TENANT, DocKind::PendingInput, format!("run:{}", h.admission.run_id));
+    let keys: Vec<String> = (0..4096).map(|i| format!("op_{i}")).collect();
+    h.store
+        .create(&index, &serde_json::json!({ "keys": keys }))
+        .await
+        .unwrap();
+
+    let out = h
+        .gateway
+        .dispatch(&h.admission, &call("tc_1", Some("ask_full")))
+        .await
+        .expect("the effect happened, so the dispatch settles");
+    assert_eq!(
+        out.result["output"]["result_type"], "input_required",
+        "{:?}",
+        out.result
+    );
+    let ledger = operation_ledger_key(&h.admission, "ask_full");
+    assert!(h.store.get(&ledger).await.unwrap().is_some(), "the effect is settled");
+    // The input itself is not kept: erasure could not have found it.
+    let pending = DocKey::new(TENANT, DocKind::PendingInput, ledger.id);
+    assert!(h.store.get(&pending).await.unwrap().is_none());
 }

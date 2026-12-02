@@ -334,22 +334,12 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         }
     }
 
-    /// Records that the run has a pending input document, so erasure can find it.
-    pub(crate) async fn note_pending_input(&self, admission: &RunAdmission, id: &str) -> Result<(), GatewayError> {
-        if self
-            .note_in_index(pending_index_key(admission), id, MAX_PENDING_INDEX)
-            .await?
-        {
-            Ok(())
-        } else {
-            // Full (retrying cannot help) or contended past the retries: either way the
-            // input would be unfindable by erasure, so it is not kept.
-            Err(contextos_store::StoreError::Backend(format!(
-                "pending input index of run {} is full or contended",
-                admission.run_id
-            ))
-            .into())
-        }
+    /// Records that the run has a pending input document, so erasure can find it. False
+    /// when the index is full or stayed contended: the document must then not be written,
+    /// since erasure could not find it.
+    pub(crate) async fn note_pending_input(&self, admission: &RunAdmission, id: &str) -> Result<bool, GatewayError> {
+        self.note_in_index(pending_index_key(admission), id, MAX_PENDING_INDEX)
+            .await
     }
 
     /// Adds `id` to the index; false when the index is full or stayed contended.

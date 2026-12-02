@@ -176,8 +176,8 @@ export interface DecisionPlan {
 }
 
 export interface PackReload {
-  added: { pack_ref: string; tenant_id: string; sha256: string; path: string }[];
-  refused: { path: string; pack_ref?: string; tenant_id?: string; reason: "invalid" | "pack_ref_immutable" | "tenant_not_configured" | "signature_refused" | "unrecorded"; detail: string }[];
+  added: { pack_ref: string; tenant_id: string; sha256: string; source: string }[];
+  refused: { source: string; pack_ref?: string; tenant_id?: string; reason: "invalid" | "pack_ref_immutable" | "tenant_not_configured" | "signature_refused" | "unrecorded"; detail: string }[];
   unchanged: number;
   other: { added: number; refused: number };
 }
