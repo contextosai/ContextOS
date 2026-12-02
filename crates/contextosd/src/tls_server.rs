@@ -152,11 +152,11 @@ fn modified(tls: &TlsConfig) -> Vec<Option<SystemTime>> {
 }
 
 /// Keeps the configuration current as the files rotate.
-fn watch(tls: TlsConfig, current: Arc<RwLock<Arc<rustls::ServerConfig>>>) {
+fn watch(tls: TlsConfig, current: Arc<RwLock<Arc<rustls::ServerConfig>>>) -> Option<tokio::task::JoinHandle<()>> {
     if tls.reload_secs == 0 {
-        return;
+        return None;
     }
-    tokio::spawn(async move {
+    Some(tokio::spawn(async move {
         let mut seen = modified(&tls);
         loop {
             tokio::time::sleep(Duration::from_secs(tls.reload_secs)).await;
@@ -176,7 +176,7 @@ fn watch(tls: TlsConfig, current: Arc<RwLock<Arc<rustls::ServerConfig>>>) {
                 Err(error) => tracing::warn!(%error, "TLS certificate reload failed; keeping the previous one"),
             }
         }
-    });
+    }))
 }
 
 /// HTTP/1.1 with a header-read timeout and HTTP/2 with keepalive, chosen by ALPN.
@@ -207,7 +207,7 @@ pub async fn serve(
     let slots = Arc::new(tokio::sync::Semaphore::new(tls.max_connections));
     let builder = connection_builder(&tls);
     let idle_limit = Duration::from_secs(tls.header_timeout_secs);
-    watch(tls, current.clone());
+    let watcher_task = watch(tls, current.clone());
     let graceful = hyper_util::server::graceful::GracefulShutdown::new();
     tokio::pin!(shutdown);
     let mut backoff = ACCEPT_BACKOFF_MIN;
@@ -277,6 +277,9 @@ pub async fn serve(
                 () = activity.idle(idle_limit) => tracing::debug!(%peer, "closed an idle connection"),
             }
         });
+    }
+    if let Some(handle) = watcher_task {
+        handle.abort();
     }
     drop(listener);
     if tokio::time::timeout(DRAIN_TIMEOUT, graceful.shutdown()).await.is_err() {

@@ -328,18 +328,21 @@ impl OidcIssuer {
     }
 
     async fn fetch_json(&self, url: &str, what: &str) -> Result<bytes::Bytes, String> {
-        let response = self.client.get(url).send().await.map_err(|e| e.to_string())?;
+        let mut response = self.client.get(url).send().await.map_err(|e| e.to_string())?;
         if !response.status().is_success() {
             return Err(format!("{what} status {}", response.status()));
         }
         if response.content_length().is_some_and(|n| n > MAX_JWKS_BYTES as u64) {
             return Err(format!("{what} too large"));
         }
-        let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-        if bytes.len() > MAX_JWKS_BYTES {
-            return Err(format!("{what} too large"));
+        let mut buf = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            if buf.len().saturating_add(chunk.len()) > MAX_JWKS_BYTES {
+                return Err(format!("{what} too large"));
+            }
+            buf.extend_from_slice(&chunk);
         }
-        Ok(bytes)
+        Ok(bytes::Bytes::from(buf))
     }
 
     /// Keeps the key set fresh: periodically, and soon after an unknown `kid` (at most

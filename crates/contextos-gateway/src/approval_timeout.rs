@@ -16,7 +16,7 @@
 //! At most [`MAX_TRACKED`] requests per tenant are watched; past that new requests are
 //! logged and not timed out until older ones leave.
 
-use contextos_contract::validation::elapsed_millis;
+use contextos_contract::validation::{elapsed_millis, is_contract_timestamp};
 use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -100,7 +100,11 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             if !edit(&mut ids) {
                 return Ok(());
             }
-            let body = json!({"ids": ids});
+            // Keep the sweep's place: resetting it would starve requests past its limit.
+            let mut body = json!({"ids": ids});
+            if let Some(cursor) = current.as_ref().and_then(|c| c.body["cursor"].as_u64()) {
+                body["cursor"] = json!(cursor);
+            }
             let written = match &current {
                 None => self.store.create(&key, &body).await.map(|_| ()),
                 Some(c) => self.store.compare_and_swap(&key, c.revision, &body).await.map(|_| ()),
@@ -159,29 +163,68 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         admission: &RunAdmission,
         request_id: &str,
     ) -> Result<bool, GatewayError> {
-        if request_id.is_empty()
-            || self
-                .approval_timeout
-                .as_ref()
-                .is_none_or(|p| p.on_timeout != OnTimeout::Deny)
-        {
+        let Some(policy) = &self.approval_timeout else {
+            return Ok(false);
+        };
+        if request_id.is_empty() || policy.on_timeout != OnTimeout::Deny {
             return Ok(false);
         }
-        let recorded = self.store.get(&requested_key(&admission.tenant_id, request_id)).await?;
-        Ok(recorded.is_some_and(|r| r.body["timed_out_at"].is_string()))
+        let Some(recorded) = self.store.get(&requested_key(&admission.tenant_id, request_id)).await? else {
+            return Ok(false);
+        };
+        if recorded.body["timed_out_at"].is_string() {
+            return Ok(true);
+        }
+        let cap = recorded.body["capability_id"].as_str().unwrap_or_default();
+        if !policy.applies(cap) {
+            return Ok(false);
+        }
+        // Redeemed in time: as for the sweep, the request is settled, and a retry of the
+        // operation that redeemed it is left to the redemption check.
+        let redemption = self
+            .store
+            .get(&DocKey::new(
+                &admission.tenant_id,
+                DocKind::ApprovalRedemption,
+                request_id,
+            ))
+            .await?;
+        if redemption.is_some_and(|r| r.body["operation_id"].is_string()) {
+            return Ok(false);
+        }
+        let Some(at) = recorded.body["requested_at"].as_str() else {
+            return Ok(true);
+        };
+        if !is_contract_timestamp(at) {
+            return Ok(true);
+        }
+        let now = self.now();
+        Ok(elapsed_millis(at, &now).is_some_and(|ms| ms / 1000 >= policy.timeout_seconds))
     }
 
     /// Times out watched requests of `tenant` with no redemption past the timeout,
-    /// examining at most `limit`, oldest first. Returns how many timed out.
+    /// examining at most `limit` using a rotating cursor so older waiting requests
+    /// never starve newer ones. Returns how many timed out.
     pub async fn expire_approvals(&self, tenant: &str, limit: usize) -> Result<usize, GatewayError> {
         let Some(policy) = self.approval_timeout.clone() else {
             return Ok(0);
         };
-        let ids = watched(self.store.get(&watch_key(tenant)).await?.as_ref().map(|c| &c.body));
+        let doc = self.store.get(&watch_key(tenant)).await?;
+        let ids = watched(doc.as_ref().map(|c| &c.body));
+        if ids.is_empty() || limit == 0 {
+            return Ok(0);
+        }
+        let cursor = doc
+            .as_ref()
+            .and_then(|c| c.body["cursor"].as_u64())
+            .and_then(|c| usize::try_from(c).ok())
+            .map_or(0, |c| c % ids.len());
         let now = self.now();
         let mut done = Vec::new();
         let mut timed_out = 0;
-        for id in ids.iter().take(limit) {
+        let scan_count = limit.min(ids.len());
+        for offset in 0..scan_count {
+            let id = &ids[(cursor + offset) % ids.len()];
             match self.examine_request(tenant, id, &policy, &now).await? {
                 Examined::Waiting => {}
                 Examined::Settled => done.push(id.clone()),
@@ -191,12 +234,30 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 }
             }
         }
-        if !done.is_empty() {
-            self.edit_watch(tenant, |ids| {
-                ids.retain(|id| !done.contains(id));
-                true
-            })
-            .await?;
+        let advance = ids.len() > limit;
+        if !done.is_empty() || advance {
+            let next_cursor = (cursor + scan_count) % ids.len();
+            let key = watch_key(tenant);
+            for _ in 0..ATTEMPTS {
+                let current = self.store.get(&key).await?;
+                let mut cur_ids = watched(current.as_ref().map(|c| &c.body));
+                cur_ids.retain(|id| !done.contains(id));
+                let stored_cursor = if cur_ids.is_empty() {
+                    0
+                } else {
+                    next_cursor % cur_ids.len()
+                };
+                let body = json!({"ids": cur_ids, "cursor": stored_cursor});
+                let written = match &current {
+                    None => self.store.create(&key, &body).await.map(|_| ()),
+                    Some(c) => self.store.compare_and_swap(&key, c.revision, &body).await.map(|_| ()),
+                };
+                match written {
+                    Ok(()) => break,
+                    Err(e) if e.is_conflict() => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
         }
         Ok(timed_out)
     }
@@ -222,11 +283,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         if redemption.is_some_and(|r| r.body["operation_id"].is_string()) {
             return Ok(Examined::Settled);
         }
+        // An unreadable request time counts as timed out, as it does at dispatch.
         let waited = requested.body["requested_at"]
             .as_str()
+            .filter(|at| is_contract_timestamp(at))
             .and_then(|at| elapsed_millis(at, now))
-            .map_or(0, |ms| ms / 1000);
-        if waited < policy.timeout_seconds {
+            .map(|ms| ms / 1000);
+        if waited.is_some_and(|w| w < policy.timeout_seconds) {
             return Ok(Examined::Waiting);
         }
         let body = requested.body.clone();

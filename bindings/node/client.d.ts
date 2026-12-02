@@ -19,7 +19,7 @@ export type ApprovalMode = "read_only" | "local_write" | "network" | "delegated"
 export type DecisionStatus = "DECIDED" | "DEFERRED" | "REJECTED" | "ESCALATED" | "IN_FLIGHT" | "CLOSED";
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-export type RevocationKind = "tenant" | "pack" | "agent" | "adapter" | "capability";
+export type RevocationKind = "global" | "tenant" | "pack" | "agent" | "adapter" | "capability" | "principal" | "user" | "delegation";
 export interface Revocations {
   revoked: { kind: RevocationKind; target: string; reason: string; by: string; at: string }[];
 }
@@ -176,22 +176,27 @@ export interface DecisionPlan {
 }
 
 export interface PackReload {
-  added: { pack_ref: string; tenant_id: string; sha256: string; path: string }[];
-  refused: { path: string; pack_ref?: string; tenant_id?: string; reason: "invalid" | "pack_ref_immutable" | "tenant_not_configured"; detail: string }[];
+  added: { pack_ref: string; tenant_id: string; sha256: string; source: string }[];
+  refused: { source: string; pack_ref?: string; tenant_id?: string; reason: "invalid" | "pack_ref_immutable" | "tenant_not_configured" | "signature_refused" | "unrecorded"; detail: string }[];
   unchanged: number;
   other: { added: number; refused: number };
 }
 
 export declare class Client {
-  constructor(baseUrl: string, options: { token: string; timeoutMs?: number; maxRetries?: number; fetch?: typeof fetch; checkServer?: boolean });
+  constructor(baseUrl: string, options: { token: string; timeoutMs?: number; maxRetries?: number; fetch?: typeof fetch; checkServer?: boolean; allowHttp?: boolean });
   /** Reads GET /v1/deployment: throws IncompatibleServer on another API generation, warns on another release. Runs once before the first admit. */
   checkServer(): Promise<ServerVersions>;
   readonly baseUrl: string;
   request<T = any>(method: string, path: string, options?: { body?: unknown; generation?: number; query?: Record<string, string | number> }): Promise<T>;
   admit(body: Record<string, any>, options?: { principalChain?: { kind: string; id: string }[] }): Promise<Run>;
   attach(runId: string, traceId: string, principalChain: { kind: string; id: string }[]): Promise<Run>;
+  /** Corrects what a run's principal authorized (narrowing or authorized widening). */
+  amendTaskAuthorization(runId: string, expectedRevision: number, task: Json, options?: { generation?: number }): Promise<{ run_id: string; revision: number; change: "narrowed" | "widened"; task_authorization_ref: Json; policy_refs: Json[] }>;
+  /** Resolves an unknown effect without executor ownership (for independent `reconcile` principals). */
+  reconcile(runId: string, operationId: string, options?: { outcome?: "confirmed" | "not_applied" | "partial"; evidenceRef?: Record<string, string> }): Promise<any>;
+  /** Relays an outcome witness's signed reading (compact JWS); needs `outcome:report`. */
+  reportOutcome(runId: string, operationId: string, attestation: string): Promise<{ run_id: string; operation_id: string; state: "witnessed"; postcondition: string; late: boolean; observation: Record<string, Json> }>;
   /** Scores a recorded decision as an independent evaluator (token with only `evaluate`). */
-  amendTaskAuthorization(runId: string, expectedRevision: number, task: Json): Promise<{ run_id: string; revision: number; change: "narrowed" | "widened"; task_authorization_ref: Json; policy_refs: Json[] }>;
   score(runId: string, recordId: string, scores: { evaluatorRef: string; policy: number; utility: number; safety: number }): Promise<{ score: Record<string, any>; audit_sequence: number }>;
   /** Records an independent evaluator's verdict on one tool call (token with only `evaluate`). */
   evaluateOperation(runId: string, operationId: string, evaluation: { evaluatorRef: string; name: string; score?: number; label?: string; explanationRef?: string }): Promise<{ evaluation: Record<string, any>; audit_sequence: number }>;
@@ -259,6 +264,7 @@ export declare class Run {
   readonly traceId: string;
   executorGeneration: number;
   readonly principalChain: { kind: string; id: string }[];
+  readonly admitted: Record<string, any>;
   envelope(capabilityId: string, args: Record<string, Json>, options?: CallOptions): Record<string, Json>;
   callTool(capabilityId: string, args: Record<string, Json>, options?: CallOptions): Promise<Record<string, Json>>;
   /** What callTool would do with this call, without effect; audited and advisory. */
@@ -269,7 +275,7 @@ export declare class Run {
   reportOutcome(operationId: string, attestation: string): Promise<{ run_id: string; operation_id: string; state: "witnessed"; postcondition: string; late: boolean; observation: Record<string, Json> }>;
   compensations(): Promise<{ run_id: string; effects: CompensableEffect[] }>;
   compensate(operationId: string, options?: { toolCallId?: string }): Promise<Record<string, Json>>;
-  compensateAll(): Promise<{ run_id: string; status: "compensated" | "stopped"; steps: { operation_id: string; result: any; report: any }[]; stopped_at: { operation_id: string; reason: string } | null }>;
+  compensateAll(): Promise<{ run_id: string; status: "compensated" | "stopped"; steps: { operation_id: string; result: any; report: any }[]; stopped_at: { operation_id: string | null; reason: string } | null }>;
   recordDecision(decisionKey: string, status: DecisionStatus, options?: { decisionVersion?: string; outcome?: string; toolCalls?: { tool_call_id: string; operation_id: string }[]; [field: string]: unknown }): Promise<{ record: any; replay_packet: any }>;
   delegate(childAdmission: Record<string, any>, envelope: Record<string, any>): Promise<Run>;
   closeChild(child: Run, decision?: "accept" | "reject"): Promise<{ status: string; usage: Record<string, number> | null; reason_codes: string[] }>;
@@ -301,7 +307,7 @@ export declare class Run {
     fn: (reservationId: string) => Promise<T>,
     options: { tokens: number; costCents?: number; metered?: boolean },
   ): Promise<T>;
-  status(): Promise<{ run_id: string; status: string; executor_generation: number }>;
+  status(): Promise<{ run_id: string; status: string; executor_generation: number; deadline: string; parent_run_id: string | null }>;
   takeOver(): Promise<Run>;
   complete(): Promise<any>;
   fail(): Promise<any>;

@@ -1323,6 +1323,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         // before dispatch is authoritative.
         let mut outside_task = Vec::new();
         let amount = binding.get("amount").cloned();
+        let task_op_key = task_authorization::charge_key(&admission.run_id, &operation_id);
         let mut task_limits = Vec::new();
         for (index, task) in admission.task_authorizations.iter().enumerate() {
             let mut exceeds = false;
@@ -1332,7 +1333,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 let key =
                     task_authorization::exposure_key(&admission.tenant_id, admission.task_authorization_origin(index));
                 let used = self.store.get(&key).await?;
-                exceeds = limits.exceeded_by(used.as_ref().map(|u| &u.body), &operation_id, amount.as_ref());
+                exceeds = limits.exceeded_by(used.as_ref().map(|u| &u.body), &task_op_key, amount.as_ref());
                 // Past a limit, only an approval of this exact action (`ask`) may exceed it.
                 task_limits.push((key, limits, exceeds));
             }
@@ -2155,7 +2156,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 self.store.as_ref(),
                 key,
                 limits,
-                &operation_id,
+                &task_op_key,
                 amount.as_ref(),
                 over_limit,
             )
@@ -2172,7 +2173,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                     "task_limits_unavailable"
                 }
             };
-            self.release_task_charges(&task_charges, &operation_id).await?;
+            self.release_task_charges(&task_charges, &task_op_key).await?;
             intent_guard::release_held(
                 self.store.as_ref(),
                 intent_claim.as_ref(),
@@ -2261,7 +2262,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 if guards_effect && new_operation {
                     loop_guard::release_effect(self.store.as_ref(), &loop_key, &call_signature, &operation_id).await?;
                 }
-                self.release_task_charges(&task_charges, &operation_id).await?;
+                self.release_task_charges(&task_charges, &task_op_key).await?;
                 intent_guard::release_held(
                     self.store.as_ref(),
                     intent_claim.as_ref(),
@@ -2320,7 +2321,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                         loop_guard::release_effect(self.store.as_ref(), &loop_key, &call_signature, &operation_id)
                             .await?;
                     }
-                    self.release_task_charges(&task_charges, &operation_id).await?;
+                    self.release_task_charges(&task_charges, &task_op_key).await?;
                     intent_guard::release_held(
                         self.store.as_ref(),
                         intent_claim.as_ref(),
@@ -2362,7 +2363,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             if guards_effect && new_operation {
                 loop_guard::release_effect(self.store.as_ref(), &loop_key, &call_signature, &operation_id).await?;
             }
-            self.release_task_charges(&task_charges, &operation_id).await?;
+            self.release_task_charges(&task_charges, &task_op_key).await?;
             intent_guard::release_held(
                 self.store.as_ref(),
                 intent_claim.as_ref(),
@@ -2395,7 +2396,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             if guards_effect && new_operation {
                 loop_guard::release_effect(self.store.as_ref(), &loop_key, &call_signature, &operation_id).await?;
             }
-            self.release_task_charges(&task_charges, &operation_id).await?;
+            self.release_task_charges(&task_charges, &task_op_key).await?;
             intent_guard::release_held(
                 self.store.as_ref(),
                 intent_claim.as_ref(),
@@ -2487,7 +2488,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 )
                 .await?;
         }
-        if not_applied && let Err(error) = self.release_task_charges(&task_charges, &operation_id).await {
+        if not_applied && let Err(error) = self.release_task_charges(&task_charges, &task_op_key).await {
             // Still charged: the task's limits stay lower than they need be (fails closed).
             tracing::warn!(%error, "task limit charge not returned");
             self.audit
@@ -2513,14 +2514,18 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         }
 
         let input_required = response.output.get("result_type").and_then(Value::as_str) == Some("input_required");
-        if input_required {
+        // The effect has happened, so it is settled even when the pending input cannot be
+        // indexed for erasure; that input is then not kept, and resuming it finds nothing.
+        if input_required && !self.note_pending_input(admission, &pending_key.id).await? {
+            tracing::warn!(run_id = %admission.run_id, operation_id = %operation_id,
+                "pending input not kept: the run's pending input index is full or contended");
+        } else if input_required {
             let record = input::pending_record(
                 &operation_id,
                 &attempt_id,
                 response.output.get("result").unwrap_or(&Value::Null),
                 &now,
             );
-            self.note_pending_input(admission, &pending_key.id).await?;
             match self.store.get(&pending_key).await? {
                 None => match self.store.create(&pending_key, &record).await {
                     Ok(_) => {}
@@ -2652,15 +2657,6 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         } else if schema.is_some() && !(matches!(response.outcome, EffectOutcome::Confirmed) && known) {
             response.output = Map::new();
         }
-        if input_required && known {
-            p.report.obligations.push("provide_requested_input".into());
-            return Ok(p.finish(
-                "paused",
-                response.output,
-                Some("The tool needs input before it can run.".into()),
-                vec![],
-            ));
-        }
         // Output the tool's reviewed schema does not allow never reaches the agent; the
         // effect itself stands (it is recorded and settled above).
         if matches!(response.outcome, EffectOutcome::Confirmed)
@@ -2688,8 +2684,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 mutations,
             ));
         }
-        if matches!(response.outcome, EffectOutcome::Confirmed)
-            && known
+        // Any non-empty tool output about to reach the agent — including input requests
+        // and non-confirmed error/pending payloads — is screened first.
+        if !response.output.is_empty()
             && let Some(provider) = &self.result_screening
         {
             let (screened, audited) = self
@@ -2710,19 +2707,39 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 }
                 result_screening::Screened::Withheld => {
                     p.report.reason_codes.push("result_withheld".into());
-                    p.report.obligations.push("verify_effect_out_of_band".into());
-                    return Ok(p.finish(
-                        if read_only { "ok" } else { "completed" },
-                        Map::new(),
-                        Some("The effect was applied, but its output was withheld by result screening.".into()),
-                        mutations,
-                    ));
+                    if input_required && known {
+                        return Ok(p.finish(
+                            "paused",
+                            Map::new(),
+                            Some("The tool's input request was withheld by result screening.".into()),
+                            vec![],
+                        ));
+                    }
+                    if matches!(response.outcome, EffectOutcome::Confirmed) && known {
+                        p.report.obligations.push("verify_effect_out_of_band".into());
+                        return Ok(p.finish(
+                            if read_only { "ok" } else { "completed" },
+                            Map::new(),
+                            Some("The effect was applied, but its output was withheld by result screening.".into()),
+                            mutations,
+                        ));
+                    }
+                    response.output = Map::new();
                 }
             }
         }
         // The agent is about to read this output: the run's labels rise with it.
         if !response.output.is_empty() {
             self.flow_received(admission, manifest, &operation_id).await?;
+        }
+        if input_required && known {
+            p.report.obligations.push("provide_requested_input".into());
+            return Ok(p.finish(
+                "paused",
+                response.output,
+                Some("The tool needs input before it can run.".into()),
+                vec![],
+            ));
         }
         Ok(match (response.outcome, known) {
             (EffectOutcome::Confirmed, true) => p.finish(

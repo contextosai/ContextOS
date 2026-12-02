@@ -129,17 +129,17 @@ fn tool(name: &str, manifest: &CapabilityManifest) -> Value {
     })
 }
 
-fn operation_key(manifest: &CapabilityManifest, arguments: &Value, meta: &Value, request_id: &Value) -> String {
+fn operation_key(manifest: &CapabilityManifest, arguments: &Value, meta: &Value, request_id: &Value) -> Option<String> {
     if let Some(key) = meta["io.contextos/idempotencyKey"].as_str().filter(|k| !k.is_empty()) {
-        return key.to_owned();
+        return Some(key.to_owned());
     }
-    if manifest.action_risk.effect == ActionEffect::None {
-        let fresh = sha256_canonical(&json!([request_id, uuid::Uuid::now_v7().to_string()])).unwrap_or_default();
-        return format!("mcp:{}", &fresh[7..39]);
-    }
-    let digest =
-        sha256_canonical(&json!({"capability": manifest.capability_id, "arguments": arguments})).unwrap_or_default();
-    format!("mcp:{}", &digest[7..39])
+    let digest = if manifest.action_risk.effect == ActionEffect::None {
+        sha256_canonical(&json!([request_id, uuid::Uuid::now_v7().to_string()])).ok()?
+    } else {
+        sha256_canonical(&json!({"capability": manifest.capability_id, "arguments": arguments})).ok()?
+    };
+    let slice = digest.get(7..39)?;
+    Some(format!("mcp:{slice}"))
 }
 
 fn call_result(outcome: &DispatchOutcome, tool_call_id: &str, operation_id: &str) -> Value {
@@ -239,6 +239,7 @@ fn call_outcome(outcome: &DispatchOutcome) -> Value {
 /// lookup are the caller's (the HTTP handler's).
 pub async fn handle<S, L>(
     gateway: &Gateway<S, L>,
+    metrics: &crate::metrics::Metrics,
     admission: &RunAdmission,
     principal_id: &str,
     headers: &HeaderMap,
@@ -321,7 +322,10 @@ where
             let continuing = params["inputResponses"].is_object();
             let key = match params["requestState"].as_str() {
                 Some(state) if continuing => state.to_owned(),
-                _ => operation_key(manifest, &arguments, meta, id),
+                _ => match operation_key(manifest, &arguments, meta, id) {
+                    Some(k) => k,
+                    None => return rpc_error(id, INVALID_PARAMS, "arguments exceed canonicalization limits"),
+                },
             };
             let tool_call_id = meta["io.contextos/toolCallId"]
                 .as_str()
@@ -350,12 +354,17 @@ where
                     gateway.dispatch_as(admission, &envelope, executor_generation).await
                 }
             };
+            let started = std::time::Instant::now();
             let (outcome, notices) = tokio::join!(
                 dispatched,
                 gateway.notices_for_result(admission, principal_id, executor_generation)
             );
             match outcome {
                 Ok(outcome) => {
+                    let metric_status = crate::metrics::dispatch_metric_status(&outcome.report);
+                    metrics.dispatch_outcome(&manifest.capability_id, metric_status, &outcome.report.reason_codes);
+                    metrics.tool_execution(&manifest.capability_id, metric_status, started.elapsed().as_secs_f64());
+                    metrics.approval(&manifest.capability_id, outcome.report.approval.as_ref());
                     let mut call = call_result(&outcome, &tool_call_id, &key);
                     if let Some(notices) = notices {
                         with_notices(&mut call, notices);

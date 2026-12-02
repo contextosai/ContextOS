@@ -53,8 +53,28 @@ pub struct Anthropic {
     url: String,
 }
 
+/// Checks the Messages API base URL: `https://` always; plain `http://` only in
+/// development mode and only to a loopback host (`localhost`, `127.0.0.1`, `::1`),
+/// compared exactly on the parsed host so `http://localhost.example` does not pass.
+pub fn check_base_url(base_url: &str, development: bool) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(base_url).map_err(|e| format!("intelligence base_url {base_url:?}: {e}"))?;
+    // The parsed host is normalised (lower case, IPv6 compressed and bracketed).
+    let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    match parsed.scheme() {
+        "https" if parsed.host_str().is_some_and(|h| !h.is_empty()) => Ok(()),
+        "http" if development && loopback => Ok(()),
+        "http" if loopback => Err(format!(
+            "intelligence base_url {base_url:?} uses http://, allowed only in development mode"
+        )),
+        _ => Err(format!(
+            "intelligence base_url must use https:// (http:// only to localhost in development mode; got {base_url:?})"
+        )),
+    }
+}
+
 impl Anthropic {
-    pub fn from_config(config: &IntelligenceConfig) -> Result<Self, String> {
+    pub fn from_config(config: &IntelligenceConfig, development: bool) -> Result<Self, String> {
+        check_base_url(&config.base_url, development)?;
         let key = std::env::var(&config.api_key_env).map_err(|_| format!("{} is not set", config.api_key_env))?;
         // reqwest drops `Authorization` on a cross-origin redirect, not `x-api-key`.
         let http = contextos_adapters::tls::builder()
@@ -177,5 +197,35 @@ pub fn add_usage(total: &mut Value, response: &Value) {
     for k in ["input_tokens", "output_tokens", "cache_read_input_tokens"] {
         let add = response["usage"][k].as_u64().unwrap_or(0);
         total[k] = json!(total[k].as_u64().unwrap_or(0) + add);
+    }
+}
+
+#[cfg(test)]
+mod base_url_tests {
+    use super::check_base_url;
+
+    #[test]
+    fn https_always_and_http_only_to_loopback_in_development() {
+        assert!(check_base_url("https://api.anthropic.com", false).is_ok());
+        for local in [
+            "http://localhost:8080",
+            "http://127.0.0.1:9000/",
+            "http://[::1]:9000",
+            "http://LOCALHOST",
+        ] {
+            assert!(check_base_url(local, true).is_ok(), "{local}");
+            assert!(check_base_url(local, false).is_err(), "{local} outside development");
+        }
+        for bad in [
+            "http://localhost.attacker.example",
+            "http://127.0.0.1.attacker.example",
+            "http://localhost@attacker.example",
+            "http://[::1].attacker.example",
+            "http://api.anthropic.com",
+            "ftp://localhost",
+            "not a url",
+        ] {
+            assert!(check_base_url(bad, true).is_err(), "{bad}");
+        }
     }
 }

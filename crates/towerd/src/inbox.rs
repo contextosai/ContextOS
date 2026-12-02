@@ -3,8 +3,11 @@
 //! owner. Pure: the HTTP layer ([`crate::ops::inbox`]) fetches each source's listing and
 //! the declarations, and this module shapes, filters and orders the items.
 //!
-//! An item whose run has left Tower's recent-run window is still listed, unattributed,
-//! rather than dropped: the escalation is the runtime's fact, not Tower's.
+//! The agent comes from the run in Tower's recent-run window, else from the index of
+//! escalated runs ([`crate::escalated`]), both filled from the verified chain. An item
+//! neither holds (its `escalation_opened` entry not yet verified, or evicted from the
+//! bounded index) is still listed, unattributed, rather than dropped: the escalation is
+//! the runtime's fact, not Tower's. It cannot be resolved from Tower until attributed.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -45,7 +48,7 @@ pub fn accountable(declaration: &Value) -> Vec<String> {
 /// One runtime escalation as an inbox item.
 pub fn item(source: &str, raw: &Value, fleet: &Fleet, declarations: &Value, now: &str) -> Value {
     let run_id = raw["run_id"].as_str().unwrap_or_default();
-    let agent = fleet.run(source, run_id).map(|r| r.agent.clone());
+    let agent = crate::escalated::agent_of(fleet, source, run_id);
     let declaration = agent.as_deref().map_or(&Value::Null, |a| &declarations[a]);
     let agent_id = agent
         .as_deref()

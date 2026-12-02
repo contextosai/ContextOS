@@ -180,7 +180,12 @@ fn counted(state: Option<&Value>, window_seconds: u64, now_ms: u64) -> Value {
                 previous = state["previous"].as_u64().unwrap_or(0);
                 tripped = state["tripped"].clone();
             }
-            Some(w) if w + 1 == window => previous = state["current"].as_u64().unwrap_or(0),
+            Some(w) if w + 1 == window => {
+                previous = state["current"].as_u64().unwrap_or(0);
+                if state["tripped"].as_u64() == Some(window) {
+                    tripped = json!(window);
+                }
+            }
             _ => {}
         }
     }
@@ -238,21 +243,35 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         let rule = &open.rule;
         let now_ms = epoch_millis(now);
         let window = now_ms / (rule.window_seconds * 1000);
-        let Some(current) = &open.state else { return Ok(None) };
-        if current.body["tripped"].as_u64() == Some(window) {
+        let Some(mut current) = open.state.clone() else {
             return Ok(None);
+        };
+        let key = rule.key(admission);
+        let mut written = false;
+        for _ in 0..8 {
+            if current.body["tripped"].as_u64() == Some(window) {
+                return Ok(None);
+            }
+            let mut marked = current.body.clone();
+            marked["tripped"] = json!(window);
+            match self.store.compare_and_swap(&key, current.revision, &marked).await {
+                Ok(_) => {
+                    written = true;
+                    break;
+                }
+                Err(e) if e.is_conflict() => {
+                    let Some(latest) = self.store.get(&key).await? else {
+                        return Ok(None);
+                    };
+                    current = latest;
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
-        let mut marked = current.body.clone();
-        marked["tripped"] = json!(window);
-        match self
-            .store
-            .compare_and_swap(&rule.key(admission), current.revision, &marked)
-            .await
-        {
-            Ok(_) => {}
-            // Another call recorded or tripped it first; that call reports the trip.
-            Err(e) if e.is_conflict() => return Ok(None),
-            Err(e) => return Err(e.into()),
+        // Only the writer of the mark trips: under contention past the retries another
+        // caller holds the counter, and its own check trips the breaker once.
+        if !written {
+            return Ok(None);
         }
         let (kind, target) = rule.target(admission);
         let entry = self

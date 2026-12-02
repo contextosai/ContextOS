@@ -108,25 +108,57 @@ impl JsVal {
 
     /// JavaScript `String(value)`.
     pub fn to_js_string(&self) -> String {
+        self.to_js_string_limited(usize::MAX).unwrap_or_default()
+    }
+
+    /// JavaScript `String(value)`, returning `None` if the UTF-16 output length
+    /// exceeds `max_utf16` or traversal exceeds a proportional node budget (preventing
+    /// exponential expansion of shared-`Rc` nested arrays).
+    pub fn to_js_string_limited(&self, max_utf16: usize) -> Option<String> {
+        let mut out = String::new();
+        let mut utf16_len = 0usize;
+        let mut budget = max_utf16.saturating_mul(2).max(1024);
+        self.write_js_string(&mut out, &mut utf16_len, max_utf16, &mut budget)?;
+        Some(out)
+    }
+
+    fn write_js_string(
+        &self,
+        out: &mut String,
+        utf16_len: &mut usize,
+        max_utf16: usize,
+        budget: &mut usize,
+    ) -> Option<()> {
+        *budget = budget.checked_sub(1)?;
+        let push_str = |s: &str, out: &mut String, len: &mut usize| -> Option<()> {
+            let add = s.encode_utf16().count();
+            let next = len.checked_add(add)?;
+            if next > max_utf16 {
+                return None;
+            }
+            *len = next;
+            out.push_str(s);
+            Some(())
+        };
         match self {
-            JsVal::Undefined => "undefined".into(),
-            JsVal::Null => "null".into(),
-            JsVal::Bool(b) => b.to_string(),
-            JsVal::Num(n) => number_to_string(*n),
-            JsVal::Str(s) => s.to_string(),
+            JsVal::Undefined => push_str("undefined", out, utf16_len),
+            JsVal::Null => push_str("null", out, utf16_len),
+            JsVal::Bool(true) => push_str("true", out, utf16_len),
+            JsVal::Bool(false) => push_str("false", out, utf16_len),
+            JsVal::Num(n) => push_str(&number_to_string(*n), out, utf16_len),
+            JsVal::Str(s) => push_str(s, out, utf16_len),
             JsVal::Arr(items) => {
-                let mut out = String::new();
                 for (index, item) in items.iter().enumerate() {
                     if index > 0 {
-                        out.push(',');
+                        push_str(",", out, utf16_len)?;
                     }
                     if !item.is_nullish() {
-                        out.push_str(&item.to_js_string());
+                        item.write_js_string(out, utf16_len, max_utf16, budget)?;
                     }
                 }
-                out
+                Some(())
             }
-            JsVal::Obj(_) => "[object Object]".into(),
+            JsVal::Obj(_) => push_str("[object Object]", out, utf16_len),
         }
     }
 

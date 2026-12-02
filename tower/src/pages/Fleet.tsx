@@ -39,7 +39,7 @@ export function Fleet() {
       confirm: revoke ? target || undefined : undefined,
       submit: revoke ? "Revoke everywhere" : twoPerson ? "Request restore" : "Restore everywhere",
       fields: [
-        { name: "kind", label: "Kind", kind: "select", options: [["agent", "Agent"], ["capability", "Capability"], ["adapter", "Adapter"], ["pack", "Context Pack"], ["principal", "Principal"]], initial: kind },
+        { name: "kind", label: "Kind", kind: "select", options: [["agent", "Agent"], ["capability", "Capability"], ["adapter", "Adapter"], ["pack", "Context Pack"], ["principal", "Principal"], ["user", "User"], ["delegation", "Delegation"]], initial: kind },
         { name: "target", label: "Target (exact id)", required: true, initial: target },
         { name: "reason", label: "Reason", kind: "textarea", required: true },
       ],

@@ -18,12 +18,23 @@ pub(crate) fn verify(
 ) -> Result<(Value, Vec<AuditEntry>), Failure> {
     let loaded = read(entries)?;
     let list = loaded.get("entries").cloned().unwrap_or(loaded);
-    // Entries an audit sink delivered with masked payloads say so; only their
-    // spine (linkage and signature) can be verified.
-    let withheld: Vec<bool> = list
-        .as_array()
-        .map(|l| l.iter().map(|e| e.get("masked").is_some()).collect())
-        .unwrap_or_default();
+    // Entries an audit sink delivered with masked payloads carry `"masked": {...}`;
+    // reject non-object values so `"masked": false` or `null` cannot skip digest checks.
+    let mut withheld = Vec::new();
+    if let Some(items) = list.as_array() {
+        for e in items {
+            match e.get("masked") {
+                None => withheld.push(false),
+                Some(Value::Object(_)) => withheld.push(true),
+                Some(_) => {
+                    return Err(Failure::Rejected(json!({
+                        "verified": false,
+                        "error": "malformed masked metadata on audit entry",
+                    })));
+                }
+            }
+        }
+    }
     let chain: Vec<AuditEntry> = typed(list, "entries")?;
     let mut ring = KeyRing::new();
     let published = read(keys)?;

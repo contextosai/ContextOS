@@ -3352,7 +3352,12 @@ async fn crash_case(behavior: Behavior, guarded: bool, crashes: &[(usize, bool)]
             )
             .await;
             assert!(
-                task["operations"].get("crash_refund").is_none(),
+                task["operations"]
+                    .get(contextos_gateway::task_authorization::charge_key(
+                        &admission.run_id,
+                        "crash_refund"
+                    ))
+                    .is_none(),
                 "DISPATCH-8 {case}: an effect not applied still counts against the task"
             );
         }

@@ -325,15 +325,10 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             out.reason_codes.push(reason.into());
             return Ok(out);
         }
-        // What the child read reaches the parent with its output, unless the parent
-        // rejects an isolated child's output (it is never admitted).
         let isolated = child
             .lineage
             .as_ref()
             .is_some_and(|l| l.effect_policy == "isolate_until_accepted");
-        if decision == CloseDecision::Accept || !isolated {
-            self.flow_return(parent, child).await?;
-        }
         let now = self.now();
         // Lock the child's remaining capacity inside its own ledger, atomically.
         let child_budget = DocKey::new(&child.tenant_id, DocKind::BudgetLedger, &child.budget_ledger_id);
@@ -375,6 +370,11 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         if let Commit::Rejected { reason_codes } = commit {
             out.reason_codes = reason_codes;
             return Ok(out);
+        }
+        // Propagate the child's information-flow labels after its capacity is locked so
+        // no concurrent read on the child can land after the parent snapshots its labels.
+        if decision == CloseDecision::Accept || !isolated {
+            self.flow_return(parent, child).await?;
         }
         if decision == CloseDecision::Accept && !self.child_results_conform(child).await? {
             // The capacity stays locked: the parent can still reject the child.

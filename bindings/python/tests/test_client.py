@@ -221,9 +221,10 @@ def main() -> None:
             "run_scoped", "support.refund", call["capability_id"], resources=["ord_881"], destinations=["cus_77"],
             amount=(50_000, "INR"))], max_effects=1, amount_total=(50_000, "INR"))
         assert lower["limits"] == {"max_effects": 1, "amount_total": {"minor_units": 50_000, "currency": "INR"}}
-        assert client.amend_task_authorization("run_scoped", 0, lower)["change"] == "narrowed"
+        assert client.amend_task_authorization("run_scoped", 0, lower, generation=scoped_run.executor_generation)["change"] == "narrowed"
         try:
-            client.amend_task_authorization("run_scoped", 1, scoped["task_authorization"])
+            client.amend_task_authorization("run_scoped", 1, scoped["task_authorization"],
+                                            generation=scoped_run.executor_generation)
             raise AssertionError("the executor widened its own task")
         except ContextOSHTTPError as refused:
             assert refused.status == 403, refused

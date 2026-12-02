@@ -317,7 +317,7 @@ fn several_tenants_without_quarantine_releasers_are_warned() {
 
     let named = config("check-quarantine-named.toml", "127.0.0.1:0");
     let named_text = format!(
-        "{}{other_tenant}\n[guards]\nquarantine_releasers = [\"svc_oncall\"]\n",
+        "{}{other_tenant}\n[guards]\nquarantine_releasers = [{{ tenant_id = \"tenant_a\", principal_id = \"svc_oncall\" }}]\n",
         std::fs::read_to_string(&named).unwrap()
     );
     std::fs::write(&named, named_text).unwrap();

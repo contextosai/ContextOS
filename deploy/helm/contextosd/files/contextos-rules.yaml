@@ -8,14 +8,17 @@ groups:
     rules:
       - record: contextos:dispatches:rate15m
         expr: sum(rate(contextos_dispatch_outcomes_total[15m]))
+      # A window with no blocked dispatches is a ratio of 0, not a missing series, so a
+      # spike from a clean baseline still compares; a window with no dispatches at all
+      # records nothing rather than 0/0.
       - record: contextos:dispatches_blocked:ratio_rate15m
         expr: |
-          sum(rate(contextos_dispatch_outcomes_total{status="blocked"}[15m]))
-            / sum(rate(contextos_dispatch_outcomes_total[15m]))
+          (sum(rate(contextos_dispatch_outcomes_total{status="blocked"}[15m])) or vector(0))
+            / (sum(rate(contextos_dispatch_outcomes_total[15m])) > 0)
       - record: contextos:dispatches_blocked:ratio_rate6h
         expr: |
-          sum(rate(contextos_dispatch_outcomes_total{status="blocked"}[6h]))
-            / sum(rate(contextos_dispatch_outcomes_total[6h]))
+          (sum(rate(contextos_dispatch_outcomes_total{status="blocked"}[6h])) or vector(0))
+            / (sum(rate(contextos_dispatch_outcomes_total[6h])) > 0)
 
   - name: contextos.governance
     rules:

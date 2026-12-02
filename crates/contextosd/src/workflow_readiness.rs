@@ -23,7 +23,7 @@
 //! ready configuration still depends on the witness and owner actually answering.
 //! Packs reloaded later are not re-checked; run `--check-config` before shipping one.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use contextos_contract::types::ActionEffect;
 use contextos_gateway::manifest::CapabilityManifest;
@@ -161,7 +161,7 @@ fn consequential(manifest: &CapabilityManifest) -> bool {
 #[allow(clippy::implicit_hasher)]
 pub fn evaluate(
     config: &Config,
-    packs: &HashMap<String, LoadedPack>,
+    packs: &[(String, LoadedPack)],
     manifests: &[CapabilityManifest],
 ) -> Option<Result<Readiness, String>> {
     let readiness = config.readiness.as_ref()?;
@@ -171,7 +171,7 @@ pub fn evaluate(
 fn evaluate_with(
     config: &Config,
     readiness: &ReadinessConfig,
-    packs: &HashMap<String, LoadedPack>,
+    packs: &[(String, LoadedPack)],
     manifests: &[CapabilityManifest],
 ) -> Result<Readiness, String> {
     let mut selected: Vec<&CapabilityManifest> = if readiness.capabilities.is_empty() {
@@ -267,7 +267,7 @@ fn capability_gaps(config: &Config, manifest: &CapabilityManifest, gaps: &mut Ve
 fn deployment_gaps(
     config: &Config,
     readiness: &ReadinessConfig,
-    packs: &HashMap<String, LoadedPack>,
+    packs: &[(String, LoadedPack)],
     found: &mut Readiness,
 ) {
     let deployment = |area, detail: String| Gap {
@@ -296,10 +296,10 @@ fn deployment_gaps(
         ));
     }
     let mut gated: BTreeSet<&str> = BTreeSet::new();
-    let mut refs: Vec<_> = packs.keys().collect();
-    refs.sort();
-    for pack_ref in refs {
-        for name in crate::evidence_admission::gated(packs[pack_ref].compiler.pack()) {
+    let mut refs: Vec<_> = packs.iter().collect();
+    refs.sort_by(|a, b| a.0.cmp(&b.0));
+    for (pack_ref, pack) in refs {
+        for name in crate::evidence_admission::gated(pack.compiler.pack()) {
             gated.insert(name);
             let bound = config.evidence_subjects.iter().any(|s| s.requirement == name);
             if !bound && !readiness.global_evidence.iter().any(|g| g == name) {
@@ -326,7 +326,7 @@ fn deployment_gaps(
 #[allow(clippy::implicit_hasher)]
 pub fn report(
     config: &Config,
-    packs: &HashMap<String, LoadedPack>,
+    packs: &[(String, LoadedPack)],
     manifests: &[CapabilityManifest],
 ) -> Result<Vec<String>, String> {
     let Some(result) = evaluate(config, packs, manifests) else {
@@ -375,7 +375,7 @@ fn refusal(found: &Readiness) -> String {
 #[allow(clippy::implicit_hasher)]
 pub fn enforce(
     config: &Config,
-    packs: &HashMap<String, LoadedPack>,
+    packs: &[(String, LoadedPack)],
     manifests: &[CapabilityManifest],
 ) -> Result<Vec<String>, String> {
     report(config, packs, manifests).map(|lines| {

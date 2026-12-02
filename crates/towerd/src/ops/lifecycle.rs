@@ -13,14 +13,20 @@
 //! States: `proposed` → `approved` → active (`pilot`, `production`, `deprecated`) ⇄
 //! `suspended`, and `retired` from any state, for good. Moving to `approved` needs a
 //! current approved risk review of the agent. Approving a move to `suspended` or
-//! `retired` revokes the agent (`kind = agent`) on every runtime Tower holds a control
-//! key for, so the runtimes refuse its runs and effects; resuming a suspended agent
+//! `retired` revokes the agent (`kind = agent`) on the runtimes it belongs to that Tower
+//! holds a control key for (the sources it was seen on, else those verified to govern
+//! the tenant its key names), so they refuse its runs and effects. When no such runtime
+//! can be identified the approval is refused (`409 lifecycle_unenforceable`) and nothing
+//! changes, rather than reported as enforced with nothing revoked. Resuming a suspended agent
 //! restores only the revocations its suspension placed. Each runtime records the
 //! revocation or restore in its own audit chain, and `lifecycle_not_enforced` reports a
 //! suspended or retired agent some runtime does not revoke.
 //!
 //! Containment is not slowed down by this: an operator can still revoke an agent at
 //! once with the fleet kill switch.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -35,6 +41,7 @@ use serde_json::{Value, json};
 use crate::api::{ApiError, ApiResult, Shared, add_days, apply_revocation, body, caller, caller_any, ok, snapshot};
 use crate::collector::wall_clock;
 use crate::records::{RecordError, array, new_id, object, push_new};
+use crate::source::Source;
 
 const COLLECTION: &str = "lifecycle_requests";
 /// How long a request waits for its decision.
@@ -263,6 +270,22 @@ async fn approve<S: DocumentStore, L: AppendLog>(
         || key.rsplit('/').next().unwrap_or(&key).to_owned(),
         |v| v.activity.agent_id.clone(),
     );
+    let agent_sources: BTreeSet<String> = view.map(|v| v.activity.sources.clone()).unwrap_or_default();
+    let targets = targets(&t, &key, &agent_sources).await;
+    // Fail closed: a stop that would revoke nowhere is refused before anything changes,
+    // rather than recorded as enforced with no revocation behind it.
+    if stopped(&to) && !stopped(&from) && targets.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "lifecycle_unenforceable",
+            format!(
+                "No runtime Tower holds a control key for can be tied to {key}: it has not been seen on a \
+                 controlled source, and its key names no tenant a controlled source has been verified to govern. \
+                 Add the runtime's control key or wait for its chain to sync, or revoke the agent there with the \
+                 kill switch, then request the change again."
+            ),
+        ));
+    }
     let now = wall_clock();
     let decided = decide(&t, &id, &by, "approved", &now).await?;
     // The stage changes only from the stage the request was made in, so two approved
@@ -307,7 +330,7 @@ async fn approve<S: DocumentStore, L: AppendLog>(
             .await;
         return Err(e.into());
     }
-    let results = enforce(&t, &agent_id, &key, &from, &to, &id).await;
+    let results = enforce(&t, &agent_id, &key, targets, &from, &to, &id).await;
     let done = wall_clock();
     let record = t
         .records
@@ -331,31 +354,60 @@ async fn approve<S: DocumentStore, L: AppendLog>(
     ok(record)
 }
 
-/// Revokes the agent on every controllable runtime when it stops, and restores the
-/// suspension's own revocations when a suspended agent resumes. One result per source.
+/// The controllable runtimes an agent belongs to: the sources it was seen on, else
+/// (never seen) the sources verified to govern the tenant its `tenant/agent_id` key
+/// names. A URN key never seen anywhere, or a tenant no controlled source has been
+/// verified to govern yet, yields none; the caller refuses to stop the agent then.
+async fn targets<S: DocumentStore, L: AppendLog>(
+    t: &crate::Tower<S, L>,
+    key: &str,
+    agent_sources: &BTreeSet<String>,
+) -> Vec<Arc<Source>> {
+    let key_tenant = (!key.starts_with("urn:"))
+        .then(|| key.split_once('/').map(|(tenant, _)| tenant))
+        .flatten();
+    let fleet = t.fleet.read().await;
+    t.sources
+        .active()
+        .into_iter()
+        .filter(|s| s.can_control())
+        .filter(|s| {
+            if agent_sources.is_empty() {
+                key_tenant.is_some_and(|tenant| {
+                    fleet.sources.get(s.id()).and_then(|st| st.tenant_id.as_deref()) == Some(tenant)
+                })
+            } else {
+                agent_sources.contains(s.id())
+            }
+        })
+        .collect()
+}
+
+/// Revokes the agent on `targets` when it stops, and restores the suspension's own
+/// revocations there when a suspended agent resumes.
 async fn enforce<S: DocumentStore, L: AppendLog>(
     t: &crate::Tower<S, L>,
     agent_id: &str,
     key: &str,
+    targets: Vec<Arc<Source>>,
     from: &str,
     to: &str,
     request: &str,
 ) -> Vec<Value> {
-    let targets: Vec<_> = t.sources.active().into_iter().filter(|s| s.can_control()).collect();
     if stopped(to) && !stopped(from) {
         let reason = format!("{SUSPENSION_MARK} {key} moved to {to} (lifecycle request {request})");
         return apply_revocation(&targets, true, "agent", agent_id, &reason).await;
     }
     if from == "suspended" && !stopped(to) {
-        // Only where the agent's revocation is the suspension's own: a revocation an
-        // operator placed for another reason stays until restored on its own terms.
+        // Only where the agent's revocation is this specific agent's suspension.
+        let own_mark = format!("{SUSPENSION_MARK} {key} ");
         let fleet = t.fleet.read().await;
         let (own, other): (Vec<_>, Vec<_>) = targets.into_iter().partition(|s| {
             fleet
                 .sources
                 .get(s.id())
                 .and_then(|state| state.revocations.get(&format!("agent:{agent_id}")))
-                .is_some_and(|r| r.reason.contains(SUSPENSION_MARK))
+                .is_some_and(|r| r.reason.contains(&own_mark))
         });
         drop(fleet);
         let reason = format!("{key} resumed as {to} (lifecycle request {request})");

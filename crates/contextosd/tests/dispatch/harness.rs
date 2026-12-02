@@ -448,10 +448,27 @@ pub(crate) async fn stored_policy_refs(w: &World, run_id: &str) -> usize {
     admission.binding_policy_refs().len()
 }
 
+/// Amends as `key`, sending the run's current executor generation when `key` can read
+/// the run (an executor); an `authorize` principal sends none.
 pub(crate) async fn amend(w: &World, key: &str, run_id: &str, expected: u64, task: &Value) -> (u16, Value) {
-    let response = reqwest::Client::new()
-        .put(format!("{}/v1/runs/{run_id}/task-authorization", w.base))
+    let status = reqwest::Client::new()
+        .get(format!("{}/v1/runs/{run_id}", w.base))
         .bearer_auth(key)
+        .send()
+        .await
+        .unwrap();
+    let generation = if status.status().is_success() {
+        status.json::<Value>().await.unwrap()["executor_generation"].as_u64()
+    } else {
+        None
+    };
+    let mut request = reqwest::Client::new()
+        .put(format!("{}/v1/runs/{run_id}/task-authorization", w.base))
+        .bearer_auth(key);
+    if let Some(generation) = generation {
+        request = request.header("contextos-executor-generation", generation.to_string());
+    }
+    let response = request
         .json(&json!({"expected_revision": expected, "task_authorization": task}))
         .send()
         .await

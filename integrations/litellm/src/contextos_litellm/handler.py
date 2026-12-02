@@ -70,17 +70,23 @@ def _refuse(status: int, code: str, message: str) -> HTTPException:
 
 def _request_headers(data: Mapping[str, Any]) -> Dict[str, str]:
     """The client's request headers, lower-cased, as LiteLLM recorded them."""
-    sources = [(data.get("proxy_server_request") or {}).get("headers")]
-    sources += [(data.get(field) or {}).get("headers") for field in _METADATA_FIELDS
+    psr = data.get("proxy_server_request")
+    sources = [psr.get("headers") if isinstance(psr, Mapping) else None]
+    sources += [data[field].get("headers") for field in _METADATA_FIELDS
                 if isinstance(data.get(field), Mapping)]
     for headers in sources:
-        if isinstance(headers, Mapping):
+        if isinstance(headers, Mapping) and headers:
             return {str(k).lower(): str(v) for k, v in headers.items()}
     return {}
 
 
 def _valid(value: str) -> bool:
-    return 0 < len(value) <= _MAX_HEADER and value.isprintable() and value.strip() == value
+    return (
+        0 < len(value) <= _MAX_HEADER
+        and value not in (".", "..")
+        and value.isprintable()
+        and value.strip() == value
+    )
 
 
 def _nonce_from(container: Any) -> Optional[str]:
@@ -183,7 +189,9 @@ class ContextOSMetering(CustomLogger):
         nonce = self._remember(claim)
         field = next((f for f in _METADATA_FIELDS if isinstance(data.get(f), dict) and "headers" in data[f]),
                      None) or next((f for f in _METADATA_FIELDS if isinstance(data.get(f), dict)), "metadata")
-        data.setdefault(field, {})[METADATA_KEY] = nonce
+        if not isinstance(data.get(field), dict):
+            data[field] = {}
+        data[field][METADATA_KEY] = nonce
         kind = str(getattr(call_type, "value", call_type))
         if self.settings.cap_output_tokens:
             _cap_output(data, kind, claim.tokens)
@@ -214,7 +222,8 @@ class ContextOSMetering(CustomLogger):
                 # model it has no price for at 0, so a zero cost counts as unknown; an
                 # agent calling a free model reserves no cost, and is charged none.
                 cost_cents=claim.cost_cents if not cost else cost_cents(cost),
-                model=served if isinstance(served, str) and _valid(served) else claim.model))
+                model=served if isinstance(served, str) and _valid(served) else claim.model,
+                input_tokens=tokens[0], output_tokens=tokens[1]))
         except Exception:  # logging hooks must never fail the proxy
             self.stats["settle_failed"] += 1
             log.exception("contextos_settle_failed run_id=%s reservation_id=%s", claim.run_id, claim.reservation_id)
@@ -238,8 +247,8 @@ class ContextOSMetering(CustomLogger):
         return None
 
     async def aclose(self, timeout: float = 30.0) -> bool:
-        """Delivers queued settlements, then closes the HTTP client; True if all were sent."""
-        drained = await self.settler.drain(timeout)
+        """Delivers queued settlements, cancels workers, then closes the HTTP client; True if all were sent."""
+        drained = await self.settler.aclose(timeout)
         await self.client.aclose()
         return drained
 

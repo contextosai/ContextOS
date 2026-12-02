@@ -82,6 +82,14 @@ where
             "The stored admission is unreadable.",
         )
     })?;
+    if !caller.has("authorize") {
+        if admission.admitted_by != caller.principal_id {
+            return Err(ApiError::new(StatusCode::NOT_FOUND, "run_not_found", "No such run."));
+        }
+        // The executor that holds the run, not one it was taken over from: a stale
+        // executor's amendment would change the task under its successor's approvals.
+        crate::app::require_owner(gateway, &admission, &headers).await?;
+    }
     let conflict = |current: u64| {
         ApiError::new(
             StatusCode::CONFLICT,
@@ -116,7 +124,11 @@ where
     let current = admission.task_authorizations.get(inherited).cloned();
     let change = task.change_from(current.as_ref());
     if change == Change::Widened {
-        if !caller.has("authorize") || caller.has("dispatch") || caller.has("admit") {
+        if !caller.has("authorize")
+            || caller.has("dispatch")
+            || caller.has("admit")
+            || caller.principal_id == admission.admitted_by
+        {
             return Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 "task_widening_forbidden",

@@ -434,10 +434,28 @@ mod tests {
 #[serde(deny_unknown_fields)]
 pub struct KillSwitchConfig {
     /// Principals that may revoke and restore `global` (every tenant of this runtime at
-    /// once) through `POST /v1/revocations`; each also needs the `control` scope. Empty:
-    /// no one, and the global kill switch is off.
+    /// once) through `POST /v1/revocations`, each named with its tenant; each also needs
+    /// the `control` scope. Empty: no one, and the global kill switch is off.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub global_principals: Vec<String>,
+    pub global_principals: Vec<TenantPrincipal>,
+}
+
+/// A principal in one tenant. Principal ids come from each tenant's own credentials or
+/// identity provider, so a runtime-wide privilege names the tenant too: the same id in
+/// another tenant is someone else.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TenantPrincipal {
+    /// The tenant the principal authenticates in.
+    pub tenant_id: String,
+    /// The principal id, as its API key or token names it.
+    pub principal_id: String,
+}
+
+impl TenantPrincipal {
+    pub fn is(&self, tenant_id: &str, principal_id: &str) -> bool {
+        self.tenant_id == tenant_id && self.principal_id == principal_id
+    }
 }
 
 /// `[pack_signing]`: the keys trusted to sign packs.

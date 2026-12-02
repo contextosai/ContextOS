@@ -53,6 +53,19 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `result_projection` | `"flat"` \| `"mcp_result_v1"` | unset | MCP only: how a tool result becomes the tool output. `flat` (the default) is the original mapping; `mcp_result_v1` preserves structured content losslessly. |
 | `token_env` | string | unset | Environment variable holding the provider credential issued by your broker. |
 
+### `[adapters.oauth]`
+
+OAuth 2.0 client credentials for one adapter's provider.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `client_id` | string | required | OAuth client id. |
+| `client_secret_env` | string | required | Environment variable holding the client secret. |
+| `refresh_before_seconds` | integer | `60` | Replace a cached token this long before it expires. |
+| `resource` | string | unset | RFC 8707 resource the token is for; defaults to the adapter's endpoint. |
+| `scope` | string | unset | Scope to request, if the server needs one. |
+| `token_url` | string | required | Token endpoint of the authorization server. |
+
 ## `[[api_keys]]`
 
 | Key | Type | Default | Description |
@@ -71,6 +84,18 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `kms` | table | unset | Sign with a key held in a KMS instead (the runtime then never holds it). |
 | `retired_keys` | array of tables | `[]` | Public keys of retired signing keys. Entries they signed stay verifiable after a rotation: verifiers trust them, and `GET /v1/audit/keys` publishes them, but nothing signs with them. |
 | `signing_seed_env` | string | `""` | Environment variable holding the 32-byte ed25519 seed as hex (development, or a secret store that only hands out seeds). Unused when `kms` is set. |
+
+### `[audit.kms]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `key_name` | string | required | The Transit key name (an `ed25519` key). |
+| `key_version` | integer | required | The Transit key version that signs (pinned: a rotation inside Vault does not silently change what this `key_id` means). |
+| `kind` | string | required | `vault_transit`. |
+| `mount` | string | `"transit"` | Transit mount path (default `transit`). |
+| `public_key` | string | required | The expected Ed25519 public key (base64url, unpadded) of that version. Startup fails if the KMS reports another, so a hijacked endpoint cannot substitute its own. |
+| `token_env` | string | required | Environment variable holding the Vault token. |
+| `url` | string | required | Base URL, e.g. `https://vault.internal:8200` (HTTPS outside development). |
 
 ### `[[audit.retired_keys]]`
 
@@ -176,6 +201,16 @@ A trusted principal and the Ed25519 key its attestations are signed with.
 | `unit` | string | required | Unit of `limit` and the amounts, such as `INR_minor`. |
 | `window_seconds` | integer | unset | The limit applies per window of this many seconds (60 to 31 days); each window's ledger starts empty. |
 
+### `[guarantees.amount_table]`
+
+Estimated amounts by an argument's value.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `default` | integer | unset | The estimate for a value not in `prices`; without one such a call is refused (`shared_guarantee_amount_invalid`). |
+| `key_pointer` | string | required | JSON Pointer to the argument whose value (a string, or a number as text) is looked up in `prices`. |
+| `prices` | table of any | required |  |
+
 ## `[guards]`
 
 Guards on agent behaviour.
@@ -200,7 +235,7 @@ Guards on agent behaviour.
 | `models` | table | unset | Which models runs may use, for every agent and per agent: checked against a run's pinned `model_profile` at admission and the model a metering gateway reports when it claims a call (see `contextos_gateway::model_allowlist`). Unset: any model. |
 | `pack_intents` | `"required"` \| `"observe"` \| `"off"` | unset | Whether a run's intent must be one its Context Pack's rules name (`required`, `observe`, `off`; see `pack_intents`). Unset: `required` with the `contextos.enterprise` profile, `observe` otherwise. |
 | `quarantine_drifted_tools` | boolean | `true` | Keep a capability whose pinned upstream tool drifted refused until it is re-pinned or an operator releases it, even if the tool changes back (see `contextos_gateway::upstream_quarantine`). `false` serves it again as soon as it matches its pin. |
-| `quarantine_releasers` | array of string | unset | Principals (each also needing `control`) that may release a quarantine through `POST /v1/upstream/quarantine/release`. A quarantine protects every tenant of the runtime, so a deployment serving more than one tenant should name its own operators here. Empty: any `control` principal (a single-tenant deployment). |
+| `quarantine_releasers` | array of tables | unset | Principals, each named with its tenant and also needing `control`, that may release a quarantine through `POST /v1/upstream/quarantine/release`. A quarantine protects every tenant of the runtime, so a deployment serving more than one tenant should name its own operators here. Empty: any `control` principal (a single-tenant deployment). |
 | `refuse_repeated_effects` | boolean | `true` | Refuse a new operation whose effect is identical (same capability and arguments) to one the run already applied, unless the capability is `repeatable`: `effect_repeated`. On by default. |
 | `release_evaluations` | table | unset | Evaluation suites an agent release must have passed before its runs are admitted (see `contextos_gateway::release_evaluations`). Unset: off. |
 | `require_completion_contracts` | boolean | unset | Refuse to start with an effectful MCP capability that declares no `recovery.completion`, so a finished result is confirmed by the state the tool reports, not by the absence of `isError`. Unset: on in production, off in development. (Effectful HTTP capabilities always need one.) |
@@ -212,6 +247,76 @@ Guards on agent behaviour.
 | `trust_supplied_memory` | boolean | `false` | Admit recalled memory (`deps.promoted_memory`) that no memory-governance service can verify. Without `[providers.memory]`, production refuses such memory unless this is set; with it, every item is verified against promoted state regardless. |
 | `usage_ceilings` | array of tables | unset | Model tokens or spend per agent or tenant per window, shared by every run (see `contextos_gateway::usage_ceilings`). Empty: none. |
 | `user_binding` | `"required"` \| `"observe"` \| `"off"` | unset | Whether a run's declared user must be the user its caller's delegated token acts for (`required`, `observe`, `off`; see `user_binding`). Unset: `observe`. |
+
+### `[guards.action_monitor]`
+
+`[guards.action_monitor]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `ask_at` | number | `0.5` | Suspicion at which a call needs an approval. |
+| `deny_at` | number | `0.9` | Suspicion at which a call is denied. |
+| `on_unavailable` | `"allow"` \| `"deny"` \| `"ask"` | `"ask"` | What an unreachable monitor or malformed answer means. |
+| `run_budget` | number | unset | Summed suspicion of a run's calls past which every further call needs an approval. Unset: no run budget. |
+
+### `[guards.approval_review]`
+
+`[guards.approval_review]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `amount_at_least` | array of tables | `[]` | Applies to actions whose bound amount reaches the threshold for its currency (and to amounts in a currency without one). |
+| `capabilities` | array of string | `[]` | Applies to every approval of these capabilities. |
+| `min_review_seconds` | integer | required | Seconds between the request and an approved decision, at least. |
+
+#### `[[guards.approval_review.amount_at_least]]`
+
+An amount at or above which approvals need step-up, in one currency.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `currency` | string | required | ISO 4217 code, as the action's bound `amount.currency`. |
+| `minor_units` | integer | required |  |
+
+### `[guards.approval_step_up]`
+
+`[guards.approval_step_up]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `acr_values` | array of string | `[]` | Accepted `acr` values (any one). |
+| `amount_at_least` | array of tables | `[]` | Applies to actions whose bound amount reaches the threshold for its currency, and to any bound amount in a currency without one (or without a currency). |
+| `amr_values` | array of string | `[]` | Accepted `amr` methods (any one present), for example `mfa`, `hwk`, `otp`. |
+| `capabilities` | array of string | `[]` | Applies to every approval of these capabilities. |
+| `max_age_seconds` | integer | `300` | How long before the decision the approver may have authenticated. |
+
+#### `[[guards.approval_step_up.amount_at_least]]`
+
+An amount at or above which approvals need step-up, in one currency.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `currency` | string | required | ISO 4217 code, as the action's bound `amount.currency`. |
+| `minor_units` | integer | required |  |
+
+### `[guards.approval_timeout]`
+
+`[guards.approval_timeout]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `capabilities` | array of string | `[]` | Applies to approvals of these capabilities; every approval when empty. |
+| `on_timeout` | `"escalate"` \| `"deny"` | `"escalate"` | What a timed-out request becomes. |
+| `timeout_seconds` | integer | required | Seconds after the gateway asked for an approval with no redemption, 60 to 604800 (seven days). |
+
+### `[guards.break_glass]`
+
+`[guards.break_glass]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `lifts` | array of `"change_windows"` \| `"circuit_breakers"` | `["change_windows","circuit_breakers"]` | What a grant may lift. |
+| `max_ttl_seconds` | integer | `3600` | The longest a grant may last, 60 to 3600 seconds. |
 
 ### `[[guards.change_windows]]`
 
@@ -244,6 +349,116 @@ One `[[guards.circuit_breakers]]` rule.
 | `trip` | `"refuse"` \| `"revoke"` | `"refuse"` | What a trip does besides refusing. |
 | `window_seconds` | integer | `60` |  |
 
+### `[guards.environments]`
+
+`[guards.environments]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `current` | string | required | The environment this gateway serves. |
+| `mode` | `"required"` \| `"observe"` | `"required"` | Whether a mismatch refuses the call or is only audited. |
+| `targets` | array of tables | `[]` |  |
+
+#### `[[guards.environments.targets]]`
+
+How to tell the target environment of some capabilities' calls.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `capabilities` | array of string | required |  |
+| `environment` | string | unset | Every call of these capabilities targets this environment. |
+| `pointer` | string | unset | A JSON Pointer into the arguments whose string value names the target. |
+| `prefixes` | table of any | unset | Value prefix to environment; the longest matching prefix wins. |
+| `unmatched` | `"refuse"` \| `"allow"` | `"refuse"` | What a pointer value that matches no prefix means. |
+
+### `[guards.evaluator_calibration]`
+
+`[guards.evaluator_calibration]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `min_per_class` | integer | required | Fewest labels in each class a record must hold. |
+| `min_tnr` | number | required | Smallest share of human `fail` labels the evaluator must also fail. |
+| `min_tpr` | number | required | Smallest share of human `pass` labels the evaluator must also pass. |
+| `records` | array of string | required | Calibration record files (`ctx calibrate` output), one per evaluator release. |
+
+### `[guards.information_flow]`
+
+`[guards.information_flow]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `boundaries` | array of tables | unset | Where regulated data categories may go (see `categories`). |
+| `classified_egress` | `"allow"` \| `"deny"` \| `"ask"` | `"deny"` | An egress call carrying data above its capability's `egress_ceiling`. |
+| `initial_categories` | array of `"pii"` \| `"phi"` \| `"pci"` \| `"secrets"` | unset | Categories every run starts with (for requests that carry such data). |
+| `initial_classification` | `"PUBLIC"` \| `"INTERNAL"` \| `"CONFIDENTIAL"` \| `"RESTRICTED"` | `"PUBLIC"` | Data sensitivity; `Ord` is the rank. |
+| `initial_integrity` | `"trusted"` \| `"untrusted"` | `"trusted"` | Labels every run starts with; raise them for runs whose request itself carries untrusted text or sensitive data. |
+| `mode` | `"enforce"` \| `"observe"` | `"enforce"` | `enforce` composes the guard's outcome; `observe` only audits what it would do. |
+| `rule_of_two` | boolean | `true` | Untrusted input, `CONFIDENTIAL`+ data and egress or an external effect together need at least an approval. |
+| `untrusted_effects` | `"allow"` \| `"deny"` \| `"ask"` | `"ask"` | An effectful call in a run that has read untrusted output. |
+
+#### `[[guards.information_flow.boundaries]]`
+
+One `[[guards.information_flow.boundaries]]` entry.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `capabilities` | array of string | unset | Egress capabilities cleared for them. |
+| `categories` | array of `"pii"` \| `"phi"` \| `"pci"` \| `"secrets"` | required | The categories this boundary keeps in. |
+| `regions` | array of string | unset | Destination regions cleared for them (a capability's `flow.egress_region`). |
+| `vendors` | array of string | unset | Destination vendors cleared for them (a capability's `flow.egress_vendor`). |
+| `verdict` | `"allow"` \| `"deny"` \| `"ask"` | `"deny"` | What a call through an uncleared capability gets: `deny` (default) or `ask`. |
+
+### `[guards.models]`
+
+`[guards.models]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `agents` | table of any | unset | Agent id to the models that agent may use (also on `allowed`). |
+| `allowed` | array of string | required | Models any agent may use. |
+
+### `[[guards.quarantine_releasers]]`
+
+A principal in one tenant. Principal ids come from each tenant's own credentials or identity provider, so a runtime-wide privilege names the tenant too: the same id in another tenant is someone else.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `principal_id` | string | required | The principal id, as its API key or token names it. |
+| `tenant_id` | string | required | The tenant the principal authenticates in. |
+
+### `[guards.release_evaluations]`
+
+`[guards.release_evaluations]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `rules` | array of tables | required |  |
+
+#### `[[guards.release_evaluations.rules]]`
+
+One `[[guards.release_evaluations.rules]]` entry.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `agents` | array of string | required | Agent ids the rule covers, or `"*"` for every agent. |
+| `min_cases` | integer | unset | A pass counts only with at least this many cases. 0: any. |
+| `suite_versions` | table of any | unset | Suite versions that count, by suite id; a suite not listed counts at any version. |
+| `suites` | array of string | required | Suite ids that must have passed on the release. |
+
+### `[guards.risk_tiers]`
+
+`[guards.risk_tiers]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `capabilities` | table of any | unset | Capability id to tier, beside (and never below) the manifests' own tiers. |
+| `high` | `"allow"` \| `"refuse"` \| `"approval"` | `"approval"` | What a tier needs. |
+| `limited` | `"allow"` \| `"refuse"` \| `"approval"` | `"allow"` | What a tier needs. |
+| `low` | `"allow"` \| `"refuse"` \| `"approval"` | `"allow"` | What a tier needs. |
+| `mode` | `"enforce"` \| `"observe"` | `"enforce"` |  |
+| `unclassified` | `"low"` \| `"limited"` \| `"high"` \| `"prohibited"` | `"high"` | The tier of a capability neither its manifest nor `capabilities` classifies. |
+
 ### `[[guards.usage_ceilings]]`
 
 One `[[guards.usage_ceilings]]` entry.
@@ -257,13 +472,29 @@ One `[[guards.usage_ceilings]]` entry.
 | `resource` | `"tokens"` \| `"cost_cents"` | required |  |
 | `window_seconds` | integer | required | 60 seconds to 31 days. |
 
+## `[identity]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `gateway_principal_id` | string | required | Principal id the gateway uses for its own observations. |
+| `trust_domain` | string | required | Trust domain of agent principals admitted by this deployment. |
+
 ## `[kill_switch]`
 
 `[kill_switch]`.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `global_principals` | array of string | unset | Principals that may revoke and restore `global` (every tenant of this runtime at once) through `POST /v1/revocations`; each also needs the `control` scope. Empty: no one, and the global kill switch is off. |
+| `global_principals` | array of tables | unset | Principals that may revoke and restore `global` (every tenant of this runtime at once) through `POST /v1/revocations`, each named with its tenant; each also needs the `control` scope. Empty: no one, and the global kill switch is off. |
+
+### `[[kill_switch.global_principals]]`
+
+A principal in one tenant. Principal ids come from each tenant's own credentials or identity provider, so a runtime-wide privilege names the tenant too: the same id in another tenant is someone else.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `principal_id` | string | required | The principal id, as its API key or token names it. |
+| `tenant_id` | string | required | The tenant the principal authenticates in. |
 
 ## `[limits]`
 
@@ -313,6 +544,34 @@ One `[[guards.usage_ceilings]]` entry.
 | `tenant_map` | table of any | see below | Maps `tenant_claim` values (for example Keycloak organization aliases) to tenant ids. Empty: the claim value itself is the tenant id. |
 | `tenants` | array of string | required | Tenants this issuer may assert. A token naming any other tenant is rejected. |
 
+### `[oidc.delegation]`
+
+`[oidc.delegation]`: how a delegated token names its actor and user.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `actor_agent_claim` | string | unset | Field of the actor object naming the agent, mapped through the issuer's `agents` table (Keycloak: `client_id`). Unset: the issuer's `agent_claim`. |
+| `actor_claim` | string | `"act"` | Claim path of the actor object (its `sub` is the caller). |
+| `max_chain` | integer | `4` | Actors a token may chain, current one included (1 to 16). A token with a longer chain is rejected. |
+| `user_roles_claim` | string | unset | Claim path listing the user's roles (Keycloak: `realm_access.roles`). Set, a run may declare only a role the user holds. |
+
+## `[pack_signing]`
+
+`[pack_signing]`: the keys trusted to sign packs.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `trusted_keys` | array of tables | required | `[[pack_signing.trusted_keys]] kid = "…", public_key = "<base64url ed25519>"`. |
+
+### `[[pack_signing.trusted_keys]]`
+
+One key trusted to sign packs.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `kid` | string | required |  |
+| `public_key` | string | required | The Ed25519 public key, base64url without padding (`ctx pack-sign --public-key`). |
+
 ## `[privacy]`
 
 `[privacy]`: where run requests name their data subjects.
@@ -322,6 +581,111 @@ One `[[guards.usage_ceilings]]` entry.
 | `match_unkeyed_subjects` | boolean | unset | With a subject key set on a deployment that already indexed runs: also match their unkeyed digests in lookups, holds and erasure (holds then keep those digests in the store, never in the audit chain). Turn it off once those runs are erased or past retention. |
 | `subject_key_env` | string | unset | Environment variable holding a 32-byte hex key: subjects are then digested with HMAC-SHA256 under it (`hmac-sha256:…`), so a digest cannot be recomputed from a guessed identifier without the key. Unset: plain SHA-256 (`sha256:…`), a pseudonym that low-entropy identifiers do not protect. Set it before the first indexed run. |
 | `subject_pointers` | array of string | unset | JSON pointers into a run's request to the identifiers of the people it is about (for example `/input/context/customer_id`). Runs are indexed under a digest of each, for deletion requests and legal holds by subject. Empty: no subject index. |
+
+## `[providers]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `action_monitor` | table | unset | Action monitor; scores every effectful or data-sending call before it is sent, and `[guards.action_monitor]` sets the response. |
+| `approvals` | table | required | Approvals service: human approval requests and decisions. |
+| `authority` | table | required | Authority service: who may act for whom. |
+| `boundary` | table | unset | Execution-boundary controller; when set, run start, resume and every dispatch require the kernel to find the run's boundary active. |
+| `constraints` | table | required | Constraints service: verified observations for the controls a pack requires. |
+| `data_flow` | table | unset | Data-governance service; when set, data sent to destinations must pass the kernel's data-flow policy evaluation. |
+| `idempotency` | table | unset | Provider idempotency status service, for reconciling unknown outcomes. |
+| `memory` | table | unset | Memory-governance service; enables governed memory lifecycle operations. |
+| `resource_identity` | table | unset | Resource identity service; maps identifiers to canonical ids for guarantees with `resource_canonicalizer = "provider"`. |
+| `result_screening` | table | unset | Result-screening service; judges every confirmed effect's output before the agent sees it. |
+
+### `[providers.action_monitor]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+### `[providers.approvals]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+### `[providers.authority]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+### `[providers.boundary]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+### `[providers.constraints]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+### `[providers.data_flow]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+### `[providers.idempotency]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+### `[providers.memory]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+### `[providers.resource_identity]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+### `[providers.result_screening]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `timeout_ms` | integer | `2000` | Time a call may take before it counts as failed. |
+| `token_env` | string | unset | Environment variable holding this service's bearer credential. |
+| `url` | string | required | Base URL of the service. |
+
+## `[readiness]`
+
+`[readiness]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `capabilities` | array of string | `[]` | The capabilities held to the profile. Unset: every capability whose `action_risk.effect` is `external_state` or `physical_world`. |
+| `global_evidence` | array of string | `[]` | Evidence requirements that are deliberately not about one subject (a program or a deployment state), so they need no `[[evidence_subjects]]` binding. |
+| `mode` | `"required"` \| `"report"` | `"required"` | `required` (default) refuses a configuration with gaps; `report` warns. |
 
 ## `[[result_schemas]]`
 
@@ -351,6 +715,20 @@ One registered result schema.
 | `public_url` | string | unset | The URL clients reach this server at, for OAuth protected resource metadata (see `protected_resource`). Unset: no metadata is published. |
 | `request_timeout_ms` | integer | `15000` | Time a request may take before the server answers 504. |
 | `tls` | table | unset | Serve HTTPS (and require client certificates, with `client_ca_path`) without a terminating proxy (see `tls_server`). Unset: plain HTTP behind your proxy. |
+
+### `[server.tls]`
+
+`[server.tls]`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `cert_path` | string | required | PEM file with the server certificate, then its intermediates. |
+| `client_ca_path` | string | unset | PEM file of the CAs that issue client certificates. Set: every client must present one (mutual TLS). Unset: clients are not asked for a certificate. |
+| `header_timeout_secs` | integer | `30` | Seconds a connection may sit with no request in progress, and an HTTP/1.1 client may take to send a request's headers, before it is closed (at least 1). |
+| `key_path` | string | required | PEM file with the server's private key (PKCS#8, PKCS#1 or SEC1). |
+| `max_connections` | integer | `10000` | Most connections open at once (at least 1); further clients wait to be accepted. |
+| `reload_secs` | integer | `60` | How often to check the files for a rotated certificate; 0 never reloads. |
+| `spiffe_agents` | table of any | unset | SPIFFE IDs of client certificates to the agent each may admit runs as (see `svid`). Needs `client_ca_path`; set, a caller's agents are narrowed to its certificate's. |
 
 ## `[store]`
 

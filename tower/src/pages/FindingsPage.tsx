@@ -8,6 +8,7 @@ import { Badge, Card, Empty, ErrorNote, PageHead, SeverityBadge } from "../compo
 export function FindingsPage() {
   const [params, setParams] = useSearchParams();
   const severity = params.get("severity") ?? "";
+  const ruleFilter = params.get("rule") ?? "";
   const waived = params.get("waived") === "1";
   const { data, error } = useQuery({
     queryKey: ["findings", waived],
@@ -18,10 +19,11 @@ export function FindingsPage() {
     const out = new Map<string, Finding[]>();
     for (const f of data?.findings ?? []) {
       if (severity && f.severity !== severity) continue;
+      if (ruleFilter && f.rule !== ruleFilter) continue;
       out.set(f.rule, [...(out.get(f.rule) ?? []), f]);
     }
     return [...out.entries()].sort((a, b) => order(a[1][0]!.severity) - order(b[1][0]!.severity) || b[1].length - a[1].length);
-  }, [data, severity]);
+  }, [data, severity, ruleFilter]);
 
   return (
     <div className="stack">
@@ -30,13 +32,18 @@ export function FindingsPage() {
       <div className="row wrap">
         <div className="seg">
           {["", "critical", "high", "medium", "low"].map((s) => (
-            <button key={s} className={severity === s ? "on" : ""} onClick={() => setParams({ ...(s ? { severity: s } : {}), ...(waived ? { waived: "1" } : {}) })}>
+            <button key={s} className={severity === s ? "on" : ""} onClick={() => setParams({ ...(s ? { severity: s } : {}), ...(ruleFilter ? { rule: ruleFilter } : {}), ...(waived ? { waived: "1" } : {}) })}>
               {s || "All"}
             </button>
           ))}
         </div>
+        {ruleFilter && (
+          <button className="small" onClick={() => setParams({ ...(severity ? { severity } : {}), ...(waived ? { waived: "1" } : {}) })}>
+            Rule: {ruleFilter} ×
+          </button>
+        )}
         <label className="row small muted">
-          <input type="checkbox" checked={waived} onChange={(e) => setParams({ ...(severity ? { severity } : {}), ...(e.target.checked ? { waived: "1" } : {}) })} /> Include waived
+          <input type="checkbox" checked={waived} onChange={(e) => setParams({ ...(severity ? { severity } : {}), ...(ruleFilter ? { rule: ruleFilter } : {}), ...(e.target.checked ? { waived: "1" } : {}) })} /> Include waived
         </label>
       </div>
       {groups.length === 0 && (
@@ -64,7 +71,7 @@ export function FindingsPage() {
               {list.map((f) => (
                 <tr key={f.id}>
                   <td className="mono small" style={{ width: "30%" }}>
-                    {f.agent ? <Link to={`/agents/${encodeURIComponent(f.agent)}`}>{f.agent}</Link> : <Link to="/fleet">{f.source}</Link>}
+                    {f.agent ? <Link to={`/agents/${encodeURIComponent(f.agent)}`}>{f.agent}</Link> : <Link to="/fleet">{f.source ?? "fleet"}</Link>}
                   </td>
                   <td className="small">{f.detail}</td>
                   <td className="nowrap">{f.waiver && <Badge tone="info">waived</Badge>}</td>

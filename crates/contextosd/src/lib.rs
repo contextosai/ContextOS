@@ -62,7 +62,6 @@ pub mod usage_api;
 pub mod user_binding;
 pub mod workflow_readiness;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use contextos_audit::{AuditSigner, AuditWriter, KeyRing};
@@ -187,8 +186,8 @@ pub fn deployment_summary(config: &Config) -> Value {
     })
 }
 
-/// Reads and validates the configured context packs, keyed by pack reference.
-pub fn load_packs(config: &Config) -> Result<HashMap<String, LoadedPack>, String> {
+/// Reads and validates the configured context packs, each with its reference.
+pub fn load_packs(config: &Config) -> Result<pack_registry::LoadedPacks, String> {
     pack_registry::load_all(&pack_registry::PackSources::of(config))
 }
 
@@ -206,7 +205,7 @@ pub fn build_state<S, L>(
     store: Arc<S>,
     log: L,
     signer: AuditSigner,
-    packs: HashMap<String, LoadedPack>,
+    packs: impl IntoIterator<Item = (String, LoadedPack)>,
     dispatch: Option<runtime::DispatchSetup>,
 ) -> Result<Arc<AppState<S, L>>, String>
 where
@@ -214,6 +213,7 @@ where
     L: contextos_store::AppendLog + 'static,
 {
     guarantees_need_dispatch(config, dispatch.is_some())?;
+    let packs: pack_registry::LoadedPacks = packs.into_iter().collect();
     let mut keys = KeyRing::new();
     keys.insert(signer.kid(), signer.verifying_key());
     for retired in &config.audit.retired_keys {
@@ -257,7 +257,7 @@ where
                 audit.clone(),
                 metrics.clone(),
                 audit_sinks::sinks(config)?,
-                packs.values().map(|p| p.tenant_id.clone()).collect(),
+                packs.iter().map(|(_, p)| p.tenant_id.clone()).collect(),
                 development,
             ),
             leader.clone(),
@@ -276,7 +276,7 @@ where
                 leader.clone(),
                 config.retention.clone(),
             ));
-            let tenants: Vec<String> = packs.values().map(|p| p.tenant_id.clone()).collect();
+            let tenants: Vec<String> = packs.iter().map(|(_, p)| p.tenant_id.clone()).collect();
             runtime.spawn(notifications::run(
                 notifications::Dispatcher::new(
                     store.clone(),

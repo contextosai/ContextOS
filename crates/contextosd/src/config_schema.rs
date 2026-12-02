@@ -65,11 +65,18 @@ struct Doc<'a> {
 
 impl<'a> Doc<'a> {
     fn resolve(&self, schema: &'a Value) -> &'a Value {
-        schema["$ref"]
+        let s = schema["$ref"]
             .as_str()
             .and_then(|r| r.strip_prefix("#/$defs/"))
             .and_then(|name| self.defs.get(name))
-            .unwrap_or(schema)
+            .unwrap_or(schema);
+        if let Some(any_of) = s["anyOf"].as_array() {
+            let non_null: Vec<&Value> = any_of.iter().filter(|v| v["type"] != "null").collect();
+            if non_null.len() == 1 {
+                return self.resolve(non_null[0]);
+            }
+        }
+        s
     }
 
     /// String values a schema allows, if it is a string enumeration.

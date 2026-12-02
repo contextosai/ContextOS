@@ -43,6 +43,7 @@ class _Async:
 
     async def _call(self, function, *args: Any, **kwargs: Any) -> Any:
         args = tuple(a._target if isinstance(a, AsyncRun) else a for a in args)
+        kwargs = {k: (v._target if isinstance(v, AsyncRun) else v) for k, v in kwargs.items()}
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(self._executor, functools.partial(function, *args, **kwargs))
         if isinstance(result, Run):
@@ -65,8 +66,12 @@ class AsyncClient(_Async):
     """``Client`` for asyncio; see the module docstring."""
 
     def __init__(self, base_url: str, token: str, timeout: float = 30.0, max_retries: int = 3,
-                 executor: Optional[Executor] = None, *, allow_http: bool = False):
-        super().__init__(Client(base_url, token, timeout, max_retries, allow_http=allow_http), executor)
+                 executor: Optional[Executor] = None, *, allow_http: bool = False,
+                 check_server: bool = True):
+        super().__init__(
+            Client(base_url, token, timeout, max_retries, allow_http=allow_http, check_server=check_server),
+            executor,
+        )
 
     def __repr__(self) -> str:
         return f"Async{self._target!r}"
@@ -102,6 +107,9 @@ class AsyncRun(_Async):
 
     async def check_tool_call(self, capability_id: str, args: dict, **options: Any) -> dict:
         return await self._call(self._target.check_tool_call, capability_id, args, **options)
+
+    def envelope(self, *args: Any, **kwargs: Any) -> dict:
+        return self._target.envelope(*args, **kwargs)
 
     def metering_headers(self, reservation_id: str) -> dict:
         return self._target.metering_headers(reservation_id)

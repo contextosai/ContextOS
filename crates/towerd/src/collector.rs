@@ -146,6 +146,22 @@ pub async fn sync_pinned(
             *pin = None;
         }
         let more = page.next.is_some();
+        let last_entry = page.entries.last().cloned();
+        if pin.is_none()
+            && let (Some(pins), Some(last)) = (pins, last_entry.as_ref())
+        {
+            let next = Pin {
+                sequence: last.sequence,
+                record_hash: last.record_hash.clone(),
+            };
+            // Fold nothing the pin does not cover: the page is retried whole on the
+            // next pass, so the fleet and the anchor checkpoints save never diverge.
+            if let Err(error) = pins.advance(&id, &next).await {
+                tracing::warn!(source = %id, %error, "could not pin the verified anchor");
+                fleet.write().await.source(&id).last_error = Some(format!("pin: {error}"));
+                return true;
+            }
+        }
         {
             let mut f = fleet.write().await;
             for entry in &page.entries {
@@ -155,20 +171,9 @@ pub async fn sync_pinned(
             state.head = page.head.unwrap_or(state.head);
             state.last_sync = Some(now());
             state.last_error = None;
-            state.anchor = page.entries.last().cloned();
+            state.anchor.clone_from(&last_entry);
         }
-        *anchor = page.entries.last().cloned();
-        if pin.is_none()
-            && let (Some(pins), Some(last)) = (pins, anchor.as_ref())
-        {
-            let next = Pin {
-                sequence: last.sequence,
-                record_hash: last.record_hash.clone(),
-            };
-            if let Err(error) = pins.advance(&id, &next).await {
-                tracing::warn!(source = %id, %error, "could not pin the verified anchor");
-            }
-        }
+        *anchor = last_entry;
         if !more {
             // The last page, and the pinned entry not among what was read: truncated.
             if let Some(p) = pin.as_ref()

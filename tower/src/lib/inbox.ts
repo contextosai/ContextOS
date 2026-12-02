@@ -40,9 +40,10 @@ export function facets(items: InboxItem[]): Facets {
 }
 
 /** Whether `principal` may resolve the item: the server refuses the agent's owner
- *  (and its declarer, which only the server knows), and runtimes Tower holds no
+ *  (and its declarer, which only the server knows), items it has not attributed to
+ *  an agent (separation of duties cannot be checked), and runtimes Tower holds no
  *  control key for. */
 export function resolvable(item: InboxItem, principal: string | undefined): boolean {
-  if (!item.can_resolve || !principal) return false;
+  if (!item.can_resolve || !item.agent || !principal) return false;
   return principal !== item.owner;
 }

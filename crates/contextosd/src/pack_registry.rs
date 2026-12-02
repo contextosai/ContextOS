@@ -6,7 +6,10 @@
 //! configuration system is how a deployment publishes packs; the server re-reads its
 //! sources every `pack_reload_secs` and on `POST /v1/packs/reload`.
 //!
-//! A reload only adds. A pack reference names one content, because runs, decision
+//! Packs are keyed by tenant and reference: each tenant names its own packs, so two
+//! tenants may publish the same reference with different content.
+//!
+//! A reload only adds. A pack reference names one content in its tenant, because runs, decision
 //! records and replay cases cite it: the first load of a reference records
 //! `pack_loaded` in its tenant's audit chain and binds the reference to the content's
 //! sha256 in the store (see [`crate::pack_binding`]), before the pack serves traffic.
@@ -42,11 +45,15 @@ const MAX_FILES: usize = 4096;
 /// Pack files larger than this are refused without being read.
 const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
-type Packs = HashMap<String, Arc<LoadedPack>>;
-/// A source file and what reading it gave.
+/// A loaded pack's key: its tenant and its reference.
+type PackKey = (String, String);
+type Packs = HashMap<PackKey, Arc<LoadedPack>>;
+/// The packs read at startup, each with its reference.
+pub type LoadedPacks = Vec<(String, LoadedPack)>;
+/// A source file, how responses and the audit chain name it, and what reading it gave.
 /// The pack carries its signer when its signature verified; a refused signature is the
 /// third element, so the refusal can name the pack.
-type ReadPack = (PathBuf, Result<(String, LoadedPack, Option<String>), String>);
+type ReadPack = (PathBuf, String, Result<(String, LoadedPack, Option<String>), String>);
 /// A pack a reload may add once it is bound: its reference, the pack and its source.
 type Candidate = (String, LoadedPack, String);
 
@@ -72,14 +79,25 @@ impl PackSources {
         }
     }
 
-    /// Every source file: the named files, then each directory's JSON files in order.
-    fn paths(&self) -> Result<Vec<PathBuf>, String> {
-        let mut paths = self.files.clone();
+    /// Every source file with the name it is reported under: the named files (by file
+    /// name), then each directory's JSON files in order (relative to the directory). The
+    /// server's own paths stay in its logs, out of API answers and tenants' audit chains.
+    fn paths(&self) -> Result<Vec<(PathBuf, String)>, String> {
+        let file_name = |p: &Path| {
+            p.file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+        };
+        let mut paths: Vec<(PathBuf, String)> = self.files.iter().map(|p| (p.clone(), file_name(p))).collect();
         for dir in &self.dirs {
             let mut found = Vec::new();
             walk(dir, &mut found)?;
             found.sort();
-            paths.extend(found);
+            paths.extend(found.into_iter().map(|p| {
+                let name = p
+                    .strip_prefix(dir)
+                    .map_or_else(|_| file_name(&p), |r| r.to_string_lossy().into_owned());
+                (p, name)
+            }));
         }
         Ok(paths)
     }
@@ -141,25 +159,30 @@ fn read_pack(
 }
 
 /// Reads every source for startup: any invalid file, or one reference with two
-/// contents, is an error.
-pub fn load_all(sources: &PackSources) -> Result<HashMap<String, LoadedPack>, String> {
-    let mut packs: HashMap<String, LoadedPack> = HashMap::new();
-    for path in sources.paths()? {
+/// contents in a tenant, is an error.
+pub fn load_all(sources: &PackSources) -> Result<LoadedPacks, String> {
+    let mut packs: HashMap<PackKey, LoadedPack> = HashMap::new();
+    for (path, _) in sources.paths()? {
         let trusted = sources.trusted_keys.as_deref().map(Vec::as_slice);
         let (pack_ref, pack, refused) = read_pack(&path, trusted).map_err(|e| format!("{}: {e}", path.display()))?;
         if let Some(refused) = refused {
             return Err(format!("{}: {refused}", path.display()));
         }
-        if let Some(loaded) = packs.get(&pack_ref)
+        let key = (pack.tenant_id.clone(), pack_ref);
+        if let Some(loaded) = packs.get(&key)
             && loaded.sha256 != pack.sha256
         {
             return Err(format!(
-                "{}: {pack_ref} is also loaded with other content",
-                path.display()
+                "{}: {} is also loaded with other content for tenant {}",
+                path.display(),
+                key.1,
+                key.0
             ));
         }
-        packs.insert(pack_ref, pack);
+        packs.insert(key, pack);
     }
+    let mut packs: LoadedPacks = packs.into_iter().map(|((_, r), p)| (r, p)).collect();
+    packs.sort_by(|a, b| (&a.1.tenant_id, &a.0).cmp(&(&b.1.tenant_id, &b.0)));
     Ok(packs)
 }
 
@@ -168,12 +191,14 @@ pub struct AddedPack {
     pub pack_ref: String,
     pub tenant_id: String,
     pub sha256: String,
-    pub path: String,
+    /// The source file, relative to its pack directory (or its file name).
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RefusedPack {
-    pub path: String,
+    /// The source file, relative to its pack directory (or its file name).
+    pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pack_ref: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -202,7 +227,7 @@ pub struct PackRegistry {
 
 impl std::fmt::Debug for PackRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut refs: Vec<String> = self.snapshot().keys().cloned().collect();
+        let mut refs: Vec<String> = self.snapshot().keys().map(|(t, r)| format!("{t}/{r}")).collect();
         refs.sort_unstable();
         f.debug_struct("PackRegistry")
             .field("packs", &refs)
@@ -211,9 +236,12 @@ impl std::fmt::Debug for PackRegistry {
 }
 
 impl PackRegistry {
-    pub fn new(packs: HashMap<String, LoadedPack>, sources: PackSources) -> Self {
-        let tenants = packs.values().map(|p| p.tenant_id.clone()).collect();
-        let packs = packs.into_iter().map(|(r, p)| (r, Arc::new(p))).collect();
+    pub fn new(packs: LoadedPacks, sources: PackSources) -> Self {
+        let tenants = packs.iter().map(|(_, p)| p.tenant_id.clone()).collect();
+        let packs = packs
+            .into_iter()
+            .map(|(r, p)| ((p.tenant_id.clone(), r), Arc::new(p)))
+            .collect();
         Self {
             packs: RwLock::new(Arc::new(packs)),
             tenants,
@@ -229,8 +257,23 @@ impl PackRegistry {
             .clone()
     }
 
-    pub fn get(&self, pack_ref: &str) -> Option<Arc<LoadedPack>> {
-        self.snapshot().get(pack_ref).cloned()
+    /// The tenant's pack with this reference.
+    pub fn get(&self, tenant_id: &str, pack_ref: &str) -> Option<Arc<LoadedPack>> {
+        self.snapshot()
+            .get(&(tenant_id.to_owned(), pack_ref.to_owned()))
+            .cloned()
+    }
+
+    /// The tenant's loaded packs by reference, in order.
+    pub fn of_tenant(&self, tenant_id: &str) -> Vec<(String, Arc<LoadedPack>)> {
+        let mut packs: Vec<(String, Arc<LoadedPack>)> = self
+            .snapshot()
+            .iter()
+            .filter(|((t, _), _)| t == tenant_id)
+            .map(|((_, r), p)| (r.clone(), p.clone()))
+            .collect();
+        packs.sort_by(|a, b| a.0.cmp(&b.0));
+        packs
     }
 
     /// Tenants with a pack at startup, the only ones a reload may add packs for.
@@ -244,13 +287,13 @@ impl PackRegistry {
         let mut report = ReloadReport::default();
         let mut candidates: Vec<Candidate> = Vec::new();
         let loaded = self.snapshot();
-        for (path, result) in read {
-            let path_text = path.display().to_string();
+        for (path, source, result) in read {
             let (pack_ref, pack, signature_refused) = match result {
                 Ok(found) => found,
                 Err(detail) => {
+                    tracing::warn!(path = %path.display(), %detail, "context pack file refused");
                     report.refused.push(RefusedPack {
-                        path: path_text,
+                        source,
                         pack_ref: None,
                         tenant_id: None,
                         reason: "invalid",
@@ -260,7 +303,7 @@ impl PackRegistry {
                 }
             };
             let refuse = |reason, detail: String| RefusedPack {
-                path: path_text.clone(),
+                source: source.clone(),
                 pack_ref: Some(pack_ref.clone()),
                 tenant_id: Some(pack.tenant_id.clone()),
                 reason,
@@ -270,10 +313,13 @@ impl PackRegistry {
                 report.refused.push(refuse("signature_refused", detail));
                 continue;
             }
-            let seen = loaded
-                .get(&pack_ref)
-                .map(|p| p.sha256.clone())
-                .or_else(|| candidates.iter().find(|c| c.0 == pack_ref).map(|c| c.1.sha256.clone()));
+            let key = (pack.tenant_id.clone(), pack_ref.clone());
+            let seen = loaded.get(&key).map(|p| p.sha256.clone()).or_else(|| {
+                candidates
+                    .iter()
+                    .find(|c| c.0 == pack_ref && c.1.tenant_id == pack.tenant_id)
+                    .map(|c| c.1.sha256.clone())
+            });
             match seen {
                 Some(sha256) if sha256 == pack.sha256 => report.unchanged += 1,
                 Some(sha256) => report.refused.push(refuse(
@@ -284,7 +330,7 @@ impl PackRegistry {
                     "tenant_not_configured",
                     format!("no startup pack is for tenant {}", pack.tenant_id),
                 )),
-                None => candidates.push((pack_ref, pack, path_text)),
+                None => candidates.push((pack_ref, pack, source)),
             }
         }
         (report, candidates)
@@ -297,7 +343,7 @@ impl PackRegistry {
         }
         let mut next: Packs = (*self.snapshot()).clone();
         for (pack_ref, pack) in bound {
-            next.insert(pack_ref, Arc::new(pack));
+            next.insert((pack.tenant_id.clone(), pack_ref), Arc::new(pack));
         }
         *self.packs.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(next);
     }
@@ -323,9 +369,9 @@ where
         .packs
         .snapshot()
         .iter()
-        .map(|(r, p)| (r.clone(), p.clone()))
+        .map(|((_, r), p)| (r.clone(), p.clone()))
         .collect();
-    packs.sort_by(|a, b| a.0.cmp(&b.0));
+    packs.sort_by(|a, b| (&a.1.tenant_id, &a.0).cmp(&(&b.1.tenant_id, &b.0)));
     let now = now(state);
     for (pack_ref, pack) in packs {
         let identity = PackIdentity {
@@ -359,9 +405,9 @@ where
         sources.paths().map(|paths| {
             paths
                 .into_iter()
-                .map(|p| {
+                .map(|(p, source)| {
                     let r = read_pack(&p, sources.trusted_keys.as_deref().map(Vec::as_slice));
-                    (p, r)
+                    (p, source, r)
                 })
                 .collect::<Vec<_>>()
         })
@@ -371,12 +417,12 @@ where
     let (mut report, candidates) = registry.classify(read);
     let now = now(state);
     let mut bound = Vec::new();
-    for (pack_ref, pack, path) in candidates {
+    for (pack_ref, pack, source) in candidates {
         let identity = PackIdentity {
             pack_ref: &pack_ref,
             tenant_id: &pack.tenant_id,
             sha256: &pack.sha256,
-            source: &path,
+            source: &source,
             signed_by: pack.signed_by.as_deref(),
         };
         match bind(state.store.as_ref(), &state.audit, identity, &now).await {
@@ -386,12 +432,12 @@ where
                     pack_ref: pack_ref.clone(),
                     tenant_id: pack.tenant_id.clone(),
                     sha256: pack.sha256.clone(),
-                    path,
+                    source,
                 });
                 bound.push((pack_ref, pack));
             }
             Err(error) => report.refused.push(RefusedPack {
-                path,
+                source,
                 pack_ref: Some(pack_ref.clone()),
                 tenant_id: Some(pack.tenant_id.clone()),
                 reason: match error {
@@ -404,7 +450,7 @@ where
     }
     registry.add(bound);
     for refused in &report.refused {
-        tracing::warn!(path = %refused.path, reason = refused.reason, detail = %refused.detail, "context pack refused");
+        tracing::warn!(source = %refused.source, reason = refused.reason, detail = %refused.detail, "context pack refused");
     }
     Ok(report)
 }

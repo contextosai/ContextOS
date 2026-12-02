@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "./tower.css";
-import { ApiError, useToken } from "./lib/api";
+import { ApiError, session, useToken } from "./lib/api";
 import { Shell } from "./components/Shell";
 import { SignIn } from "./pages/SignIn";
 import { Posture } from "./pages/Posture";
@@ -34,6 +34,10 @@ const client = new QueryClient({
       retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
     },
   },
+});
+
+session.subscribe(() => {
+  if (!session.token()) client.clear();
 });
 
 const router = createBrowserRouter(

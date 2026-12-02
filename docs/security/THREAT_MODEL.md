@@ -35,6 +35,8 @@ budgets, and the integrity of the evidence record.
 | T14 | Credential exposure to the model | credentials come from a broker per call, never from model-visible state; `Debug` redacts; OAuth client-credentials tokens are requested for the provider as their RFC 8707 resource, cached in memory only, and never logged; caller tokens are never forwarded | adapter tests, `oauth.rs` tests |
 | T15 | Denial of service | global in-flight cap with load shedding, per-tenant request-rate and concurrent-dispatch limits after authentication, body limits, request timeouts, JsonLogic step/depth limits, canonicalization limits, bounded retries with backoff | ingress/jsonlogic tests |
 | T16 | Supply chain | rustls only, cargo-deny (advisories, licenses, sources), lockfile, distroless non-root image | CI |
+| T17 | Panics on hostile input | kernel validators are total; a panic is caught per request (servers) and per call (bindings), which release builds keep by unwinding; property fuzzing | `fuzz.rs` |
+| T18 | Forged or misdirected caller tokens | JWTs verified against the issuer's published asymmetric keys only (no `HS*`/`none`, key-declared algorithm enforced); exact `iss`/`aud`; `exp`/`nbf` with bounded leeway; each issuer may assert only its configured tenants; unknown `kid` refresh rate-limited; HTTPS-only, no-redirect, size-limited JWKS fetch | `oidc.rs` tests (audience, issuer, expiry, foreign tenant, wrong key, algorithm confusion, tampering) |
 | T19 | Unknown effects resolved by guesswork, or resolution used to rewrite history | reconciliation records only definitive facts through the kernel, which refuses misbound or conflicting facts; provider queries never re-invoke the tool; operator assertions need the `reconcile` scope and cited evidence and are audited with the principal, and one that returns a hold (`not_applied`, `partial`) must come from a principal other than the run's admitter (`reconcile_not_independent`); held budgets settle without extra charge | `task_effects_are_reconciled_by_querying_the_provider`, `lost_responses_need_an_operator_with_evidence`, `long_running_mcp_tasks_are_reconciled`, `only_an_independent_principal_asserts_that_an_effect_did_not_apply` |
 | T20 | Tool input requests used to rewrite an approved action, harvest secrets, or replay answers | continuation must bind to the same action digest and is re-authorized end to end; answers validated against the pending request's keys and schema; requests are single-use (superseded by the new attempt); password-like fields and non-form requests (e.g. sampling) refused; answers audited by digest with the responder | `input.rs` tests, `tools_that_need_input_continue_the_same_operation` |
 | T21 | Delegation used to widen authority, escape the budget or keep spending after reporting | only the parent's current executor may delegate; a replayed delegation never compensates a reservation it did not create; closing a child ends its run; envelope bound to parent (tenant, trace, issuer, subject, claim hash); capabilities, ceiling, expiry and sub-budget must not exceed the parent; sub-budget reserved from the parent first; child surface narrowed, `read_only` gets no effects; kernel requires a narrowing grant chain and verified run links to the root; closing locks remaining capacity atomically before settling | `delegated_children_*`, `closed_children_cannot_spend`, `delegations_cannot_widen_the_parent` |
@@ -93,8 +95,6 @@ budgets, and the integrity of the evidence record.
 | T74 | Importing an OPA or Cerbos policy silently drops a deny rule, derived role or CEL function and widens what an agent may do | `ctx import-policy` translates only a documented, deterministic subset of OPA JSON decision tables and Cerbos `api.cerbos.dev/v1` `resourcePolicy` documents with `deny_unknown_fields`, refuses raw Rego, fail-open `default_allow: true`, derived roles, schemas, variables and arbitrary CEL function calls, places deny rules at higher priority than allow rules with a default-deny fallback bundle, and validates the generated pack against `context-pack.v2` and `ContextPackCompiler` before emitting | `cerbos_resource_policy_translates_and_compiles_with_deny_precedence`, `cerbos_refuses_unsupported_cel_functions_and_derived_roles`, `opa_decision_table_translates_and_refuses_default_allow` |
 | T75 | A custom framework adapter passes a self-reported checklist while silently retrying refusals, double-applying duplicates or retrying lost responses before reconciliation | `ctx adapter-check` verifies the signed, hash-chained audit export offline against published keys first (refusing any tampered export) and checks all four mandatory scenarios (`refusal`, `approval_pause`, `duplicate_delivery`, `lost_response`) directly from signed audit sequences, failing CI on any missing scenario or violated invariant | `all_four_scenarios_pass_on_conformant_audit_chain`, `blind_retry_before_reconciliation_fails_lost_response` |
 | T76 | A persisted Tower collector checkpoint is corrupted, or rewritten to point past entries Tower never verified, or a live compliance view is read as a certification | Tower persists fleet checkpoints with a schema version and canonical SHA-256 digest; a corrupt or unreadable checkpoint is discarded and the fleet rebuilt from genesis. The digest is not keyed: it detects corruption, not an editor with write access to Tower's store, which is trusted for the checkpoint's aggregates as it already is for pins and records. Every restored anchor must sit at or behind its pin (and match it when on it), or the checkpoint is refused; the collector then re-links the anchor to the pinned chain entry by signed entry, so an anchor that is not a real entry of that chain breaks the source, and resuming checks `head >= anchor.sequence` to catch truncation. Sources removed from the console are dropped from the fleet model when sources converge. Live compliance views and journalled exports (`POST /api/compliance/report`, `compliance_report_exported`) always set `certification: false` and report explicit gaps and unmediated-call disclaimers | `checkpoint_round_trips_fleet_and_rejects_tampered_digest`, `live_compliance_counts_verified_events_and_never_claims_certification` |
-| T18 | Forged or misdirected caller tokens | JWTs verified against the issuer's published asymmetric keys only (no `HS*`/`none`, key-declared algorithm enforced); exact `iss`/`aud`; `exp`/`nbf` with bounded leeway; each issuer may assert only its configured tenants; unknown `kid` refresh rate-limited; HTTPS-only, no-redirect, size-limited JWKS fetch | `oidc.rs` tests (audience, issuer, expiry, foreign tenant, wrong key, algorithm confusion, tampering) |
-| T17 | Panics on hostile input | kernel validators are total; a panic is caught per request (servers) and per call (bindings), which release builds keep by unwinding; property fuzzing | `fuzz.rs` |
 
 ## Review log
 
@@ -115,8 +115,11 @@ for conservation and replay protection; it is not erased with run content.
 | Crash, timeout, partial effect or failed audit/write silently restores capacity | Unknown/partial holds never expire; immutable recovery link; signed settlement before CAS; repair from protected operation evidence | injected store/audit failures, pending/partial and terminal HTTP recovery tests |
 
 An orphaned started dispatch without a recorded observation remains conservatively
-held. A confirmed assertion may commit the full exposure; externally fenced absence
-recovery is not implemented. Deleting protected state, deploying a replica without
+held. A confirmed assertion may commit the full exposure; releasing a started dispatch
+as absent requires an independent `attest`-scoped principal calling
+`POST /v1/runs/{run_id}/operations/{operation_id}/attest-absence` after the dispatch
+stall window (`DISPATCH_STALL_SECONDS`) and with executor-generation advancement
+(see the 2026-11-26 review entry below). Deleting protected state, deploying a replica without
 the guarantee, bypassing the gateway, unaccounted prior spend and upstream identifier
 aliases are outside this numeric guarantee. There is no claim of universal safety,
 external outcome proof or regulatory certification.
@@ -290,13 +293,13 @@ external outcome proof or regulatory certification.
   at compile time, not on the arguments the agent later sends. Without a task
   authorization, a call larger than the stated amount is held only by broker grants.
   Admit effectful runs with a `task_authorization` (`[guards] require_task_authorization`).
-- **Evidence gates trust the caller's labels.** A requirement is satisfied by a truthy
-  key in the request's `context`, or by an evidence entry the caller labels `verified`
-  and `current`; the compiler checks the labels, budget and conflicts, not the
-  evidence itself (it is pure and parity-locked with the spec's reference). The
-  admitting caller can therefore open its own gate. Have a service you trust build
-  the run request's context and evidence, and treat `evidence_gate_open` as a check on
-  the agent's reasoning, not on its honesty.
+- **Evidence gates trust the caller's labels under `[guards] evidence = "caller"`.** Under
+  caller mode, a requirement is satisfied by a truthy key in the request's `context`, or
+  by an evidence entry the caller labels `verified` and `current`, so the admitting caller
+  can open its own gate. Enable `[guards] evidence = "strict"` (required under
+  `contextos.enterprise`) so the gateway refuses request-context evidence and sets each
+  entry's integrity and freshness from signed attestations issued by `[[evidence_issuers]]`
+  and bound via `[[evidence_subjects]]` (T37).
 - **Limits bind only what manifests point at.** A task scope's `amount_ceiling` and
   `resource_ids`, and a task's `amount_total`, read the action's amount and resources
   from the capability's `amount` and `resource_pointers`. An effectful capability that
@@ -311,10 +314,10 @@ external outcome proof or regulatory certification.
   scopes it is given. Deriving them from the principal's instruction, and confirming
   them with the principal, is the deployment's job; `confirmation_ref` records that
   evidence. Scope ceilings apply per action; totals need the task's `limits`.
-- **Task limits fail closed on unknown outcomes.** An effect whose outcome was unknown
-  or partial keeps its charge even when reconciliation later finds it was not applied,
-  so a task with many lost responses may stop short of its limits. The limits track at
-  most 4096 effects per task (`task_limits_saturated`).
+- **Task limits fail closed on unknown outcomes.** An effect whose outcome is unresolved
+  (`unknown`) or `partial` keeps its charge until reconciliation settles it as
+  `not_applied`, so a task with many unreconciled lost responses may stop short of its
+  limits. The limits track at most 4096 effects per task (`task_limits_saturated`).
 - **Task corrections take effect for later decisions.** An action authorized before
   an amendment commits may still dispatch under the previous authorization, like a
   revocation racing a dispatch. Amending a parent run does not change the copies its

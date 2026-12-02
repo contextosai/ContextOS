@@ -128,9 +128,14 @@ fn parse_opa(raw: Value) -> Result<(String, Vec<ImportedRule>), String> {
             }
         }
         for cond in &rule.conditions {
-            if !cond.field.starts_with("request.context.") && !cond.field.starts_with("user.") {
+            let valid_field = cond
+                .field
+                .strip_prefix("request.context.")
+                .or_else(|| cond.field.strip_prefix("user."))
+                .is_some_and(|rest| !rest.is_empty() && rest.split('.').all(|seg| !seg.is_empty()));
+            if !valid_field {
                 return Err(format!(
-                    "OPA rule `{}`: unsupported condition field `{}` (must start with `request.context.` or `user.`)",
+                    "OPA rule `{}`: unsupported condition field `{}` (must start with `request.context.` or `user.` followed by non-empty path segments)",
                     rule.id, cond.field
                 ));
             }

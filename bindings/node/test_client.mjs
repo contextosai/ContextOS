@@ -134,8 +134,9 @@ try {
     resources: ["ord_881"], destinations: ["cus_77"], amount: [50_000, "INR"],
   })], { maxEffects: 1, amountTotal: { minorUnits: 50_000, currency: "INR" } });
   assert.deepEqual(lower.limits, { max_effects: 1, amount_total: { minor_units: 50_000, currency: "INR" } });
-  assert.equal((await client.amendTaskAuthorization("run_scoped", 0, lower)).change, "narrowed");
-  await assert.rejects(client.amendTaskAuthorization("run_scoped", 1, scoped.task_authorization), (error) =>
+  assert.equal((await client.amendTaskAuthorization("run_scoped", 0, lower, { generation: scopedRun.executorGeneration })).change, "narrowed");
+  await assert.rejects(client.amendTaskAuthorization("run_scoped", 1, scoped.task_authorization,
+    { generation: scopedRun.executorGeneration }), (error) =>
     error instanceof ContextOSHTTPError && error.status === 403);
 
   const refund = governedTool(run, call.capability_id, {

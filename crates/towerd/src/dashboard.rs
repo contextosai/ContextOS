@@ -33,7 +33,6 @@ pub fn approvals_backlog(fleet: &Fleet) -> Vec<Value> {
         .filter(|r| r["waiting"].as_u64() > Some(0))
         .collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r["waiting"].as_u64().unwrap_or(0)));
-    rows.truncate(TOP);
     rows
 }
 
@@ -79,14 +78,19 @@ pub fn dashboard(fleet: &Fleet, findings: &[Finding], waivers: &Value, now: &str
                 "behind": s.head.saturating_sub(s.verified_to), "broken": s.broken.is_some(), "last_sync": s.last_sync})
         })
         .collect();
-    let backlog = approvals_backlog(fleet);
+    let mut backlog = approvals_backlog(fleet);
+    let backlog_waiting: u64 = backlog
+        .iter()
+        .filter_map(|r| r["waiting"].as_u64())
+        .fold(0u64, u64::saturating_add);
+    backlog.truncate(TOP);
     json!({
         "generated_at": now,
-        "held_effects": {"total": held.iter().map(|(_, n)| n).sum::<u64>(),
+        "held_effects": {"total": held.iter().map(|(_, n)| *n).fold(0u64, u64::saturating_add),
             "agents": held.iter().take(TOP).map(|(k, n)| json!({"agent": k, "held": n})).collect::<Vec<_>>()},
-        "denials": {"total": denials.iter().map(|(_, n)| n).sum::<u64>(),
+        "denials": {"total": denials.iter().map(|(_, n)| *n).fold(0u64, u64::saturating_add),
             "by_reason": denials.iter().take(TOP).map(|(r, n)| json!({"reason": r, "count": n})).collect::<Vec<_>>()},
-        "approvals_backlog": {"waiting": backlog.iter().filter_map(|r| r["waiting"].as_u64()).sum::<u64>(), "by_capability": backlog},
+        "approvals_backlog": {"waiting": backlog_waiting, "by_capability": backlog},
         "waivers": {"active": active_waivers.len()},
         "policy_drift": drift,
         "break_glass_unreviewed": open.iter().filter(|f| f.rule == "break_glass_unreviewed").count(),
@@ -103,7 +107,12 @@ pub fn dashboard(fleet: &Fleet, findings: &[Finding], waivers: &Value, now: &str
 pub fn utilisation(source: &str, guarantee: &Value, holds: &Value) -> Value {
     let limit = guarantee["limit"].as_u64().unwrap_or(0);
     let rows = holds["resources"].as_array().cloned().unwrap_or_default();
-    let used = |r: &Value| r["committed"].as_u64().unwrap_or(0) + r["held"].as_u64().unwrap_or(0);
+    let used = |r: &Value| {
+        r["committed"]
+            .as_u64()
+            .unwrap_or(0)
+            .saturating_add(r["held"].as_u64().unwrap_or(0))
+    };
     let fullest = rows.iter().map(used).max().unwrap_or(0);
     let share = fullest
         .min(limit)

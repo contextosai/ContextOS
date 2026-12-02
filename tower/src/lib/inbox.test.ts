@@ -58,6 +58,7 @@ describe("resolvable", () => {
     expect(resolvable(item({}), "risk-a")).toBe(true);
     expect(resolvable(item({ owner: "risk-a" }), "risk-a")).toBe(false);
     expect(resolvable(item({ can_resolve: false }), "risk-a")).toBe(false);
+    expect(resolvable(item({ agent: null }), "risk-a")).toBe(false);
     expect(resolvable(item({}), undefined)).toBe(false);
   });
 });

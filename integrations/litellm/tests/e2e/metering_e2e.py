@@ -281,7 +281,8 @@ def run_checks(base):
     assert kinds.count("usage_claimed") == 7, kinds
     metered = [e["payload"] for e in entries if e["kind"] == "usage_settled" and e["payload"]["verified"]]
     assert len(metered) == 6 and {m["reporter"] for m in metered} == {"svc_llm_gateway"}, metered
-    assert metered[0]["model"] and metered[0]["measured"] == {"tokens": 150, "cost_units": 100}, metered[0]
+    assert metered[0]["model"] and metered[0]["measured"] == {"tokens": 150, "cost_units": 100,
+                                                               "input_tokens": 120, "output_tokens": 30}, metered[0]
     assert run.complete()["status"] == "completed"
     print(f"ok: LiteLLM metering ({ledger()['used']['tokens']} tokens charged, {len(SEEN)} provider calls)")
 

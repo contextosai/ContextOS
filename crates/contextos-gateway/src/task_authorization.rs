@@ -116,6 +116,25 @@ pub fn exposure_key(tenant_id: &str, origin_run_id: &str) -> DocKey {
     DocKey::new(tenant_id, DocKind::TaskExposure, origin_run_id)
 }
 
+/// Scopes an `operation_id` to its `run_id` inside a shared `TaskExposure` document,
+/// because distinct runs in one delegation tree may pick the same `operation_id`.
+#[must_use]
+pub fn charge_key(run_id: &str, operation_id: &str) -> String {
+    format!("{run_id}/{operation_id}")
+}
+
+/// The exposure documents of the run's task authorizations that have limits.
+#[must_use]
+pub(crate) fn limit_keys(admission: &crate::admission::RunAdmission) -> Vec<DocKey> {
+    admission
+        .task_authorizations
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| task.limits.is_some())
+        .map(|(index, _)| exposure_key(&admission.tenant_id, admission.task_authorization_origin(index)))
+        .collect()
+}
+
 /// The outcome of charging an effect to a task's limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Charge {

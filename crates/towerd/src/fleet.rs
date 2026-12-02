@@ -246,6 +246,7 @@ pub struct Fleet {
     max_fleet_agents: usize,
     /// Agents created per `(source, tenant)`, for the per-tenant bound.
     pub(crate) agents_per_tenant: HashMap<(String, String), usize>,
+    pub escalated: crate::escalated::EscalatedRuns,
 }
 
 const MAX_CHANGES: usize = 2_000;
@@ -319,6 +320,7 @@ impl Fleet {
             max_agents: MAX_AGENTS,
             max_fleet_agents: MAX_FLEET_AGENTS,
             agents_per_tenant: HashMap::new(),
+            escalated: crate::escalated::EscalatedRuns::default(),
         }
     }
 
@@ -346,9 +348,7 @@ impl Fleet {
     }
 
     fn agent_of(&self, source: &str, run_id: &str) -> Option<AgentKey> {
-        self.runs
-            .get(&(source.to_owned(), run_id.to_owned()))
-            .map(|r| r.agent.clone())
+        self.run(source, run_id).map(|r| r.agent.clone())
     }
 
     fn agent(&mut self, key: &str) -> Option<&mut AgentActivity> {
@@ -592,6 +592,7 @@ impl Fleet {
                 }
             }
             "escalation_opened" => {
+                crate::escalated::note(self, source, entry);
                 if let Some(a) = agent.as_deref().and_then(|k| self.agents.get_mut(k)) {
                     a.escalations += 1;
                     if let Some(c) = s(&p["capability_id"]) {
@@ -679,7 +680,11 @@ impl Fleet {
                 }
             }
             "conformance_assessed" => {
-                self.source(source)
+                let state = self.source(source);
+                if state.conformance.len() >= 256 {
+                    state.conformance.remove(0);
+                }
+                state
                     .conformance
                     .push(json!({"workflow_id": p["workflow_id"], "outcome": p["outcome"],
                     "at": at, "sequence": entry.sequence}));

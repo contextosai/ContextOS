@@ -98,13 +98,19 @@ mod otlp {
             let inner = self.inner.clone();
             self.runtime
                 .spawn(async move {
-                    let response = inner.execute(reqwest::Request::try_from(request)?).await?;
+                    let mut response = inner.execute(reqwest::Request::try_from(request)?).await?;
                     let (status, headers) = (response.status(), response.headers().clone());
                     if response.content_length().is_some_and(|n| n > MAX_RESPONSE_BYTES as u64) {
                         return Err("otlp response too large".into());
                     }
-                    let body = response.bytes().await?;
-                    let mut out = Response::builder().status(status).body(body)?;
+                    let mut buf = Vec::new();
+                    while let Some(chunk) = response.chunk().await? {
+                        if buf.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+                            return Err("otlp response too large".into());
+                        }
+                        buf.extend_from_slice(&chunk);
+                    }
+                    let mut out = Response::builder().status(status).body(Bytes::from(buf))?;
                     *out.headers_mut() = headers;
                     Ok(out)
                 })

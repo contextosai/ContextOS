@@ -220,3 +220,44 @@ async fn a_resume_leaves_an_operators_own_revocation_in_force() {
     let r = agent_revoked(&still).expect("the operator's revocation stays");
     assert!(r["reason"].as_str().unwrap().contains("incident 42"), "{r}");
 }
+
+#[tokio::test]
+async fn a_stop_that_would_revoke_nowhere_is_refused_and_changes_nothing() {
+    let rt = runtime(&admitted()).await;
+    let (base, tower) = tower(&rt, "").await;
+    sync(&tower).await;
+    // Never seen, and its key names a tenant no controlled source governs.
+    let ghost = "tenant_elsewhere%2Fagt_ghost";
+    let (status, body) = call(
+        &base,
+        "PUT",
+        &format!("/api/agents/{ghost}/declaration"),
+        "owner",
+        Some(declaration("proposed")),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, asked) = call(
+        &base,
+        "POST",
+        &format!("/api/agents/{ghost}/lifecycle"),
+        "owner",
+        Some(json!({"to": "retired", "reason": "never went live"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{asked}");
+    let id = asked["id"].as_str().unwrap();
+    let (status, body) = call(
+        &base,
+        "POST",
+        &format!("/api/lifecycle-requests/{id}/approve"),
+        "risk-a",
+        None,
+    )
+    .await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"]["code"], "lifecycle_unenforceable", "{body}");
+    let (_, list) = call(&base, "GET", "/api/lifecycle-requests", "viewer", None).await;
+    assert_eq!(list["requests"][0]["status"], "requested", "{list}");
+    assert!(agent_revoked(&runtime_revoked(&rt).await).is_none());
+}

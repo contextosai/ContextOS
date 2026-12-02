@@ -47,6 +47,7 @@ async def test_a_governed_call_is_claimed_and_settled_with_measured_usage(handle
     await handler.async_log_success_event(logged(data, response_cost=0.00081), response(), None, None)
     await settle(handler)
     assert contextos.settled["usage:r1"] == {"reservation_id": "usage:r1", "tokens": 150, "cost_cents": 1,
+                                             "input_tokens": 120, "output_tokens": 30,
                                              "model": "gpt-test-2026"}
     assert handler.open_claims == 0 and handler.stats["settled"] == 1
     # The same success logged again settles nothing more.

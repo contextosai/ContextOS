@@ -129,7 +129,7 @@ That serves the quickstart's support pack with synthetic providers on loopback. 
 a run from [`run.json`](examples/support-refund/requests/run.json), wrap your tool
 functions with `governed_tool`, and register them with your framework: the
 [integration guides](docs/integrations/README.md) cover LangGraph, the OpenAI Agents
-SDK, Google ADK, the Claude Agent SDK, CrewAI and six more, each with a runnable
+SDK, Google ADK, the Claude Agent SDK, CrewAI and five more, each with a runnable
 example. To serve your own tools, write a Context Pack and capability manifests
 ([GUIDE section 3](docs/GUIDE.md#3-run-contextosd)); `ctx init-tool` drafts a manifest
 from an MCP server's tool list for you to review; the [glossary](docs/GLOSSARY.md)
@@ -213,8 +213,8 @@ for vulnerabilities.
   signed attestations.
 - **Change**: rule libraries shared across packs (`ctx build`), pack tests of what a pack must decide (`ctx test`), decision plans of what a principal may do (`ctx plan`), pack versions published from a directory without a restart, release gates on replayed cases (`ctx gate`), on scorecards
   (`ctx scorecard-gate`) and on reliability over repeated trials (`ctx reliability-gate`), staged rollout of pack versions with shadow governance
-  diffs, and a kill switch for tenants, packs, principals, agents, adapters and
-  capabilities.
+  diffs, and a kill switch for global stops, tenants, packs, principals, users,
+  delegations, agents, adapters and capabilities.
 - **Operation at scale**: cluster-wide tenant limits, overload shedding, OpenTelemetry
   traces, Prometheus metrics, erasure and retention of personal content, PostgreSQL
   storage, an OpenAPI 3.1 description ([openapi/](openapi/contextosd.v1.json)), and
@@ -233,6 +233,7 @@ Stack rationale: [ADR-0001](docs/adr/0001-language-and-stack.md). JsonLogic sema
 | `contextos-gateway` | Governed Tool Gateway pipeline and run admission |
 | `contextos-adapters` | MCP 2026-07-28 and HTTP adapters, remote fact providers |
 | `contextosd` | HTTP server: admission, dispatch, decisions, scoring, kill switch, rollouts, retention, conformance, audit, metrics |
+| `towerd` | Governance plane server: multi-runtime audit collection, posture, findings, approvals, compliance, spend, cases and console |
 | `ctx` | Offline CLI: validate, compile, negotiate, review manifests, inspect and try packs, build packs from rule libraries, pack tests, decision plans, release and scorecard gates |
 | `contextos-embed`, `-py`, `-node`, `-wasm` | In-process bindings over one JSON facade |
 | `contextos-kernel` | Context Pack compiler, ActionRisk, profile negotiation, authority/approval/authorization, execution boundary, data flow, memory lifecycle, run lifecycle and resume, operation ledger, budget ledger, conformance assessment |

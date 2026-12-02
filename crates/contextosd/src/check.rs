@@ -180,10 +180,8 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
         });
     }
     if crate::evidence_admission::mode(&config) == crate::evidence_admission::EvidenceMode::Strict {
-        let mut refs: Vec<_> = packs.keys().collect();
-        refs.sort();
-        for pack_ref in refs {
-            let pack = packs[pack_ref].compiler.pack();
+        for (pack_ref, loaded) in &packs {
+            let pack = loaded.compiler.pack();
             for name in crate::evidence_admission::gated(pack) {
                 if !config.evidence_subjects.iter().any(|s| s.requirement == name) {
                     report.push(format!(
@@ -200,10 +198,8 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
             }
         }
     }
-    let mut refs: Vec<_> = packs.keys().collect();
-    refs.sort();
-    for pack_ref in refs {
-        if let Some(note) = crate::pack_intents::spread(pack_ref, packs[pack_ref].compiler.pack()) {
+    for (pack_ref, loaded) in &packs {
+        if let Some(note) = crate::pack_intents::spread(pack_ref, loaded.compiler.pack()) {
             report.push(format!("warning: {note}"));
         }
     }

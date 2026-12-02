@@ -102,7 +102,7 @@ runtime's own audit shows Tower's reads distinctly.
 | Unknown signing key | Reloads the published keys once (rotation); if still unknown, treats as a broken chain |
 | Chain read after a restart differs at, or ends before, the pinned entry | Marks the source broken (`history_rewritten` or `history_truncated`); the pin does not move |
 | Pinned entry cannot be read from the store | The collector retries and reports `last_error` until it can; it does not read the source unchecked |
-| Store or journal unavailable | Refuses the change (`503`); nothing is half-applied, because the journal is written first and records change by compare-and-swap |
+| Store or journal unavailable | Refuses the change (`503`); record updates commit atomically by compare-and-swap with a pending journal outbox entry so any interrupted journal publish returns `503 journal_pending` and is recovered automatically |
 | Kill switch fails on some runtimes | Returns per-source results; the journal records the attempt before any call |
 | Model service down, refuses or truncates | The AI route returns an error; nothing else is affected |
 | `towerd` down | Runtimes and agents are unaffected; governance views are unavailable until it returns and re-verifies |

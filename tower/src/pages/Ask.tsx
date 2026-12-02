@@ -30,7 +30,12 @@ const SUGGESTIONS = [
 
 function href(kind: string, id: string) {
   if (kind === "agent") return `/agents/${encodeURIComponent(id)}`;
-  if (kind === "finding") return `/agents/${encodeURIComponent(id.split(":").slice(1).join(":"))}`;
+  if (kind === "finding") {
+    const rule = id.startsWith("guardrail:")
+      ? id.split(":").slice(0, 2).join(":")
+      : (id.split(":")[0] ?? "");
+    return rule ? `/findings?rule=${encodeURIComponent(rule)}` : "/findings";
+  }
   return "/activity";
 }
 

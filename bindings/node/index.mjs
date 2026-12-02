@@ -24,10 +24,10 @@ function unwrap(text) {
 export const kernel = {
   /** Runs one operation on the libuv thread pool. */
   async call(operation, input) {
-    return unwrap(await native.call(operation, JSON.stringify(input ?? {})));
+    return unwrap(await native.call(operation, JSON.stringify(input === undefined ? {} : input)));
   },
   /** Runs one operation on the calling thread. */
   callSync(operation, input) {
-    return unwrap(native.callSync(operation, JSON.stringify(input ?? {})));
+    return unwrap(native.callSync(operation, JSON.stringify(input === undefined ? {} : input)));
   },
 };

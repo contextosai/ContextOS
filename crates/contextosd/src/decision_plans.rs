@@ -32,8 +32,7 @@ where
     same_tenant(&caller, &input["run_context"]["tenant_id"])?;
     let pack = state
         .packs
-        .get(input["pack_ref"].as_str().unwrap_or_default())
-        .filter(|p| p.tenant_id == caller.tenant_id)
+        .get(&caller.tenant_id, input["pack_ref"].as_str().unwrap_or_default())
         .ok_or_else(|| {
             ApiError::new(
                 StatusCode::NOT_FOUND,

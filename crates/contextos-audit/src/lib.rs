@@ -514,14 +514,21 @@ pub async fn verify_tenant_chain<L: AppendLog>(log: &L, tenant_id: &str, keys: &
             .into_iter()
             .map(|row| {
                 let entry: AuditEntry = serde_json::from_value(row.body).map_err(|_| AuditError::Malformed)?;
-                if entry.sequence != row.sequence || entry.record_hash != row.record_hash {
+                if entry.tenant_id != tenant_id
+                    || entry.sequence != row.sequence
+                    || entry.record_hash != row.record_hash
+                {
                     return Err(AuditError::Malformed);
                 }
                 Ok(entry)
             })
             .collect::<Result<_, _>>()?;
         verify_chain(&entries, anchor.as_ref(), keys)?;
-        from = entries.last().map_or(from, |e| e.sequence + 1);
+        from = entries
+            .last()
+            .map(|e| e.sequence.checked_add(1).ok_or(AuditError::Malformed))
+            .transpose()?
+            .unwrap_or(from);
         anchor = entries.into_iter().last();
     }
 }

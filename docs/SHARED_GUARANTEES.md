@@ -153,8 +153,9 @@ window's ledger by that digest. An import counts in the window its `as_of` falls
 Holds stay in the window they were reserved in.
 
 The reserved estimate is what settles: the measured cost of a call is not read back,
-so keep prices at or above what a call costs. Model spend across runs is not covered
-here; each run's model calls draw on its own budget.
+so keep prices at or above what a call costs. Cross-run model token and spend limits
+are configured separately with `[[guards.usage_ceilings]]` ([GUIDE.md](GUIDE.md#usage-ceilings-across-runs)),
+which uses the same conserved ledger with metered overage support.
 
 ## Conservation and execution
 
@@ -430,9 +431,9 @@ If a process crashes after a settlement commits and before
 later, the receipt is archived and the repair finds nothing to do. The balance is
 right either way, and `shared_guarantee_settlement_requested` records the outcome.
 
-A limit is still a lifetime limit: archived commitments keep counting. A per-period
-limit (for example per customer per day) still needs the period in the resource
-identity.
+Without `window_seconds`, a guarantee is a lifetime limit (archived commitments keep
+counting); set `window_seconds` on a guarantee for per-period limits without embedding
+the period in the resource identity.
 
 Audit events include reservation, refusal, settlement request, settlement completion
 and refused observations. Export the tenant chain and verify it with
@@ -448,5 +449,6 @@ See [research](research/2026-10-22-value-proposition.md),
 checks and their limits. The runnable local demo uses memory. The
 [PostgreSQL failure drill](../examples/postgres-drill) runs the limit across separate
 processes with SIGKILLs and a database restart, checked against the provider's own
-ledger; its [record](research/2026-10-29-postgres-shared-limit-drill.md) gives results
-and limits. Dedicated Tower exposure views are planned.
+ledger; its [record](research/2026-10-29-postgres-shared-limit-drill.md) gives results and limits.
+Tower's governance dashboard (`GET /api/dashboard`) surfaces live shared-guarantee
+ceilings and held capacity across runtimes.

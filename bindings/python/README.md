@@ -37,7 +37,8 @@ python3 -c "from contextos.client import Client; print('ok')"
 
 Try it against a local server: `./examples/dev-server.sh` prints `CONTEXTOS_URL` and
 `CONTEXTOS_TOKEN`, and `examples/support-refund/requests/run.json` is a run you can
-admit. `examples/frameworks/` shows the client inside eleven agent frameworks.
+admit. `examples/frameworks/` shows the Python client inside eight agent frameworks
+(plus three Node/TypeScript examples using `bindings/node`).
 
 `run.check_tool_call(capability_id, args, ...)` answers what `run.call_tool` would do
 with the same call (`allowed`, `approval_required`, `escalation_required`, `blocked` or

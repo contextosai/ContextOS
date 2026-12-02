@@ -214,7 +214,11 @@ impl DocumentStore for PostgresStore {
         after: Option<&crate::ScanCursor>,
         limit: usize,
     ) -> Result<Vec<crate::ScanCursor>, StoreError> {
-        let micros = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+        // PostgreSQL `timestamptz` maxes out at year 294276 AD (~9.2e18 us), and
+        // `bigint * interval '1 microsecond'` goes through `float8`, which rounds
+        // `i64::MAX` up to `2^63` and overflows. Cap to year 9999 (~253_402_300_799s).
+        const MAX_PG_EPOCH_US: i64 = 253_402_300_799_000_000;
+        let micros = |v: u64| i64::try_from(v).unwrap_or(MAX_PG_EPOCH_US).min(MAX_PG_EPOCH_US);
         let (after_us, after_tenant, after_id) = after.map_or((-1, String::new(), String::new()), |(us, key)| {
             (micros(*us), key.tenant_id.clone(), key.id.clone())
         });
@@ -261,12 +265,12 @@ impl DocumentStore for PostgresStore {
         // The primary key (tenant_id, kind, id) serves every page.
         let rows = sqlx::query(
             "SELECT id FROM contextos_documents \
-             WHERE tenant_id = $1 AND kind = $2 AND id > $3 AND body NOT LIKE $4 \
+             WHERE tenant_id = $1 AND kind = $2 AND ($3::text IS NULL OR id > $3) AND body NOT LIKE $4 \
              ORDER BY id LIMIT $5",
         )
         .bind(tenant_id)
         .bind(kind.as_str())
-        .bind(after.unwrap_or(""))
+        .bind(after)
         .bind(&tombstone)
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
         .fetch_all(&self.pool)
@@ -292,7 +296,10 @@ impl crate::AppendLog for PostgresStore {
         let Some(first) = batch.first() else {
             return Ok(());
         };
-        if batch.windows(2).any(|w| w[1].sequence != w[0].sequence + 1) {
+        if batch
+            .windows(2)
+            .any(|w| w[0].sequence.checked_add(1) != Some(w[1].sequence))
+        {
             return Err(StoreError::Integrity);
         }
         let sequences = batch

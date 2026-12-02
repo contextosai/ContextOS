@@ -56,7 +56,11 @@ pub struct Authenticator {
 }
 
 fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
-    a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= std::hint::black_box(*x ^ *y);
+    }
+    std::hint::black_box(diff) == 0
 }
 
 impl Authenticator {

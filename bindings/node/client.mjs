@@ -123,8 +123,17 @@ export class Client {
   #token;
   #serverChecked;
 
-  constructor(baseUrl, { token, timeoutMs = 30_000, maxRetries = 3, fetch: fetchImpl = globalThis.fetch, checkServer = true } = {}) {
+  constructor(baseUrl, { token, timeoutMs = 30_000, maxRetries = 3, fetch: fetchImpl = globalThis.fetch, checkServer = true, allowHttp = false } = {}) {
     if (!token) throw new TypeError("a token is required");
+    const parsed = new URL(baseUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new TypeError(`baseUrl must use http: or https:, got ${parsed.protocol}`);
+    }
+    const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
+    if (parsed.protocol === "http:" && !loopback && !allowHttp) {
+      throw new Error(`Refusing cleartext HTTP to remote host ${parsed.hostname}; use https:// or pass { allowHttp: true }`);
+    }
     this.baseUrl = baseUrl.replace(/\/+$/, "");
     this.#token = token;
     this.timeoutMs = timeoutMs;
@@ -159,7 +168,14 @@ export class Client {
         redirect: "error",
       });
       const text = await response.text();
-      const decoded = text ? JSON.parse(text) : null;
+      let decoded = null;
+      if (text) {
+        try {
+          decoded = JSON.parse(text);
+        } catch (err) {
+          if (response.ok) throw err;
+        }
+      }
       if (response.ok) return decoded;
       // Not processed: safe to retry after the server's hint.
       if ((response.status === 429 || response.status === 503) && attempt < this.maxRetries) {
@@ -200,20 +216,41 @@ export class Client {
   }
 
   /**
-   * Scores a recorded decision as an independent evaluator (a client whose token has
-   * only the `evaluate` scope). The runtime adds the measured cost and latency.
-   */
-  /**
-   * Corrects what a run's principal authorized. Narrowing is open to the executor;
-   * widening needs an `authorize` token that does not run tasks, the principal's
+   * Corrects what a run's principal authorized. Narrowing is open to the executor,
+   * which passes the generation it holds (`run.executorGeneration`); widening needs an
+   * `authorize` token that does not run tasks (no generation), the principal's
    * `confirmation_ref` and the same `issued_by`. Resolves to the new revision.
    */
-  amendTaskAuthorization(runId, expectedRevision, task) {
+  amendTaskAuthorization(runId, expectedRevision, task, { generation } = {}) {
     return this.request("PUT", `/v1/runs/${segment(runId)}/task-authorization`, {
-      body: { expected_revision: expectedRevision, task_authorization: task },
+      body: { expected_revision: expectedRevision, task_authorization: task }, generation,
     });
   }
 
+  /**
+   * Resolves an unknown effect without executor ownership (for independent `reconcile`
+   * principals asserting `not_applied` or `partial` with evidence, or querying the provider).
+   */
+  reconcile(runId, operationId, { outcome: asserted, evidenceRef } = {}) {
+    const body = asserted === undefined ? { source: "provider" }
+      : { source: "operator", outcome: asserted, evidence_ref: evidenceRef ?? null };
+    return this.request("POST", `/v1/runs/${segment(runId)}/operations/${segment(operationId)}/reconcile`, { body });
+  }
+
+  /**
+   * Relays an outcome witness's signed reading (compact JWS) for an applied effect
+   * (`outcome:report` scope, without requiring `dispatch`).
+   */
+  reportOutcome(runId, operationId, attestation) {
+    return this.request("POST", `/v1/runs/${segment(runId)}/operations/${segment(operationId)}/outcome`, {
+      body: { attestation },
+    });
+  }
+
+  /**
+   * Scores a recorded decision as an independent evaluator (a client whose token has
+   * only the `evaluate` scope). The runtime adds the measured cost and latency.
+   */
   score(runId, recordId, { evaluatorRef, policy, utility, safety }) {
     return this.request("POST", `/v1/runs/${segment(runId)}/decisions/${segment(recordId)}/scores`, {
       body: { evaluator_ref: evaluatorRef, policy, utility, safety },
@@ -323,9 +360,18 @@ export class Client {
  * their own. */
 export function operationKey(capabilityId, args) {
   const canonical = (value) => {
-    if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      throw new RangeError("operationKey cannot canonicalize non-finite numbers");
+    }
+    if (Array.isArray(value)) {
+      return `[${value.map((item) => (item === undefined || typeof item === "function" || typeof item === "symbol" ? "null" : canonical(item))).join(",")}]`;
+    }
     if (value && typeof value === "object") {
-      return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`).join(",")}}`;
+      const entries = Object.keys(value)
+        .sort()
+        .filter((k) => value[k] !== undefined && typeof value[k] !== "function" && typeof value[k] !== "symbol")
+        .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`);
+      return `{${entries.join(",")}}`;
     }
     return JSON.stringify(value);
   };
@@ -335,7 +381,7 @@ export function operationKey(capabilityId, args) {
 
 export class Run {
   constructor(client, runId, traceId, executorGeneration, principalChain, admitted = {}) {
-    Object.assign(this, { client, runId, traceId, executorGeneration, principalChain, admitted });
+    Object.assign(this, { client, runId, traceId, executorGeneration, principalChain, admitted, lastNotices: null });
   }
 
   #path(suffix = "") {
@@ -387,7 +433,7 @@ export class Run {
   /** Resolves an unknown effect: by provider query, or by asserting `outcome` with evidence. */
   reconcile(operationId, { outcome: asserted, evidenceRef } = {}) {
     const body = asserted === undefined ? { source: "provider" }
-      : { source: "operator", outcome: asserted, evidence_ref: evidenceRef };
+      : { source: "operator", outcome: asserted, evidence_ref: evidenceRef ?? null };
     return this.#post(`/operations/${segment(operationId)}/reconcile`, body);
   }
 

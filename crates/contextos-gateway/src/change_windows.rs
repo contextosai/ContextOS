@@ -101,7 +101,8 @@ pub struct ChangeWindow {
 /// Minutes from `HH:MM`.
 fn minutes(hm: &str) -> Option<i64> {
     let (h, m) = hm.split_once(':')?;
-    if h.len() != 2 || m.len() != 2 {
+    if h.len() != 2 || m.len() != 2 || !h.bytes().all(|b| b.is_ascii_digit()) || !m.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let (h, m): (i64, i64) = (h.parse().ok()?, m.parse().ok()?);
@@ -193,14 +194,21 @@ impl ChangeWindow {
         if let (Some(from), Some(until)) = (&self.from, &self.until) {
             return is_within_contract_interval(now, from, until);
         }
+        if self.start.is_none() && self.end.is_none() {
+            return false;
+        }
+        // A window is a freeze: one whose times cannot be read is treated as open, so a
+        // malformed definition stops calls rather than silently letting them through.
         let (Some(start), Some(end), Some(secs)) = (
             self.start.as_deref().and_then(minutes),
             self.end.as_deref().and_then(minutes),
             unix_seconds(now),
         ) else {
-            return false;
+            return true;
         };
-        let offset = self.utc_offset.as_deref().map_or(Some(0), offset_minutes).unwrap_or(0);
+        let Some(offset) = self.utc_offset.as_deref().map_or(Some(0), offset_minutes) else {
+            return true;
+        };
         let local = secs.div_euclid(60) + offset;
         let (day, minute) = (local.div_euclid(1440), local.rem_euclid(1440));
         // 1970-01-01 was a Thursday (index 3 from Monday).

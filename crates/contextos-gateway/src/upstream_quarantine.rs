@@ -191,9 +191,14 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         for _ in 0..8 {
             let (revision, mut tools) = self.quarantine_doc().await?;
             if tools.remove(capability_id).is_none() {
-                break;
+                let current = self.current(tools);
+                self.drift.set_quarantined(current.keys().cloned().collect());
+                return Ok(record);
             }
-            let Some(revision) = revision else { break };
+            let Some(revision) = revision else {
+                self.drift.set_quarantined(std::collections::HashSet::new());
+                return Ok(record);
+            };
             match self
                 .store
                 .compare_and_swap(&key(), revision, &json!({"tools": tools}))
@@ -208,7 +213,11 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 Err(e) => return Err(GatewayError::from(e).into()),
             }
         }
-        Ok(record)
+        Err(GatewayError::from(contextos_store::StoreError::Conflict {
+            expected: None,
+            actual: None,
+        })
+        .into())
     }
 }
 

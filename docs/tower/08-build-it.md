@@ -74,9 +74,12 @@ Sign in as maya (`$MAYA`) and press **Declare**, or:
 as $MAYA -X PUT "$TOWER/api/agents/$AGENT/declaration" -d '{
   "owner": "maya", "team": "support-ai", "business_unit": "Customer Operations",
   "purpose": "Refunds damaged deliveries up to the order amount; never without identity verification.",
-  "users_served": "customers", "lifecycle": "production",
+  "users_served": "customers", "lifecycle": "proposed",
   "data_categories": ["orders", "payments"], "regulatory_contexts": []}'
 ```
+
+(`lifecycle_approval` defaults to `true`, so new declarations start at `proposed` and
+move to `production` through a reviewed lifecycle request.)
 
 `undeclared_agent` disappears. Try declaring it for another team: `403`, because
 owners declare their own teams' agents.
@@ -386,9 +389,11 @@ Follow the pattern every change route uses (`api::create_guardrail` is a good mo
 2. `body::<YourBody>(&bytes)` with `#[serde(deny_unknown_fields)]` and explicit checks.
 3. Separation of duties against principal ids, inside the record change closure so it
    is checked against the current state.
-4. `t.records.change(collection, journal_kind, payload, &now, |items| …)`: the change is
-   journalled first, then applied by compare-and-swap; a refused change leaves no
-   journal entry.
+4. `t.records.change(collection, journal_kind, payload, &now, |items| …)`: the change
+   commits the record together with a pending journal outbox entry by compare-and-swap
+   first, then publishes it to the signed journal (returning `503 journal_pending` if
+   publishing fails, for recovery on the next write or sweep); a refused change leaves
+   neither a record change nor a journal entry.
 5. Add the route in `api::router`, a row in the module's route table, and a test in
    `tests/e2e.rs` that covers the refusal as well as the success.
 

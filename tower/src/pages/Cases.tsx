@@ -33,7 +33,7 @@ async function exportMarkdown(id: string) {
   a.href = url;
   a.download = `incident-${id}.md`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function Cases() {
@@ -44,6 +44,7 @@ export function Cases() {
   const list = useQuery({ queryKey: ["cases", status], queryFn: () => api<{ cases: CaseRow[] }>(`/api/cases?status=${status}`) });
   const one = useQuery({ queryKey: ["case", selected], queryFn: () => api<CaseRow>(`/api/cases/${enc(selected ?? "")}`), enabled: Boolean(selected) });
   const acting = can(me, "operator") || can(me, "risk");
+  const actorRole = can(me, "operator") ? "operator" : "risk";
   const invalidate = [["cases"], ["case", selected]];
   const c = one.data;
 
@@ -59,7 +60,7 @@ export function Cases() {
             onClick={() =>
               openAction({
                 title: "Open a case",
-                role: "operator",
+                role: actorRole,
                 submit: "Open",
                 fields: [
                   { name: "title", label: "Title", required: true },
@@ -120,7 +121,7 @@ export function Cases() {
                   onClick={() =>
                     openAction({
                       title: "Add a note",
-                      role: "operator",
+                      role: actorRole,
                       submit: "Add",
                       fields: [{ name: "text", label: "Note", kind: "textarea", required: true }],
                       run: (v) => api(`/api/cases/${enc(c.id)}/notes`, { body: { text: v.text } }),
@@ -135,7 +136,7 @@ export function Cases() {
                   onClick={() =>
                     openAction({
                       title: "Link evidence",
-                      role: "operator",
+                      role: actorRole,
                       submit: "Link",
                       fields: [
                         { name: "kind", label: "Kind", kind: "select", options: ["finding", "run", "audit_entry", "agent", "anomaly"].map((k): [string, string] => [k, k]), initial: "run" },
@@ -154,7 +155,7 @@ export function Cases() {
                   onClick={() =>
                     openAction({
                       title: "Change status",
-                      role: "operator",
+                      role: actorRole,
                       submit: "Change",
                       fields: [
                         { name: "status", label: "Status", kind: "select", options: STATUSES.map((s): [string, string] => [s, s]), initial: c.status },

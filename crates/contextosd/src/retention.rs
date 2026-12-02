@@ -53,8 +53,10 @@ impl Default for RetentionConfig {
 
 impl RetentionConfig {
     pub(crate) fn check(&self) -> Result<(), String> {
-        if self.run_content_days == Some(0) {
-            return Err("retention run_content_days must be at least 1".into());
+        if let Some(days) = self.run_content_days
+            && !(1..=36_500).contains(&days)
+        {
+            return Err("retention run_content_days must be in [1, 36500]".into());
         }
         if !(1_000..=86_400_000).contains(&self.sweep_interval_ms) || !(1..=10_000).contains(&self.batch) {
             return Err("retention sweep_interval_ms must be in [1s, 1d] and batch in [1, 10000]".into());
@@ -124,7 +126,7 @@ where
     L: AppendLog + 'static,
 {
     let Some(days) = config.run_content_days else { return };
-    let keep_us = u64::from(days) * 86_400 * 1_000_000;
+    let keep_us = u64::from(days).saturating_mul(86_400_000_000);
     let mut ticker = tokio::time::interval(Duration::from_millis(config.sweep_interval_ms));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut cursor = None;

@@ -117,6 +117,18 @@ fn bump<K: Ord>(map: &Mutex<BTreeMap<K, u64>>, key: K) {
     }
 }
 
+/// Maps a dispatch report to its Prometheus `status` label: unresolved effects carry
+/// `reconcile_effect_before_retry` and are counted under `status="unknown"` so alerts
+/// distinguish lost responses from approval pauses.
+#[must_use]
+pub fn dispatch_metric_status(report: &contextos_gateway::DispatchReport) -> &str {
+    if report.obligations.iter().any(|o| o == "reconcile_effect_before_retry") {
+        "unknown"
+    } else {
+        report.status.as_str()
+    }
+}
+
 impl Metrics {
     pub fn observe(&self, route: &str, status: u16, elapsed: Duration) {
         if let Ok(mut requests) = self.requests.lock() {

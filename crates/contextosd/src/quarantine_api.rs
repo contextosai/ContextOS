@@ -36,7 +36,7 @@ where
     L: AppendLog + 'static,
 {
     let caller = authorize(&state, &headers, Some("control"))?;
-    if !may_release(&state.quarantine_releasers, &caller.principal_id) {
+    if !may_release(&state.quarantine_releasers, &caller.tenant_id, &caller.principal_id) {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "quarantine_release_forbidden",
@@ -81,6 +81,6 @@ where
 
 /// Whether `principal` may release a quarantine: anyone with `control` when no
 /// releasers are named, otherwise only those named.
-fn may_release(releasers: &[String], principal: &str) -> bool {
-    releasers.is_empty() || releasers.iter().any(|p| p == principal)
+fn may_release(releasers: &[crate::config::TenantPrincipal], tenant: &str, principal: &str) -> bool {
+    releasers.is_empty() || releasers.iter().any(|p| p.is(tenant, principal))
 }

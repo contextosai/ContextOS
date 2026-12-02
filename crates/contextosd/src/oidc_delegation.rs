@@ -108,7 +108,7 @@ pub(crate) fn delegated<'a>(
         agent_value: config
             .actor_agent_claim
             .as_ref()
-            .and_then(|field| actor[field].as_str()),
+            .and_then(|field| resolve(actor, field).and_then(Value::as_str)),
         agent_claim: config
             .actor_agent_claim
             .as_ref()

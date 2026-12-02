@@ -49,6 +49,8 @@ class Settlement:
     tokens: int
     cost_cents: int
     model: Optional[str]
+    input_tokens: Optional[int] = None
+    output_tokens: Optional[int] = None
 
 
 def _refusal(response: httpx.Response) -> ContextOSRefused:
@@ -85,6 +87,8 @@ class ContextOSClient:
 
     @staticmethod
     def _path(run_id: str, action: str) -> str:
+        if run_id in ("", ".", ".."):
+            raise ValueError(f"invalid run_id path segment {run_id!r}")
         return f"/v1/runs/{urllib.parse.quote(run_id, safe='')}/usage/{action}"
 
     async def _post(self, path: str, body: Dict[str, Any]) -> httpx.Response:
@@ -113,6 +117,10 @@ class ContextOSClient:
     async def settle(self, settlement: Settlement) -> httpx.Response:
         body: Dict[str, Any] = {"reservation_id": settlement.reservation_id, "tokens": settlement.tokens,
                                 "cost_cents": settlement.cost_cents}
+        if settlement.input_tokens is not None:
+            body["input_tokens"] = settlement.input_tokens
+        if settlement.output_tokens is not None:
+            body["output_tokens"] = settlement.output_tokens
         if settlement.model:
             body["model"] = settlement.model
         return await self._post(self._path(settlement.run_id, "settle"), body)
@@ -173,6 +181,19 @@ class Settler:
             return True
         except asyncio.TimeoutError:
             return False
+
+    async def aclose(self, timeout: float = 30.0) -> bool:
+        """Drains queued settlements and cancels background worker tasks."""
+        drained = await self.drain(timeout)
+        workers = self._workers
+        self._workers = []
+        self._queue = None
+        self._loop = None
+        for task in workers:
+            task.cancel()
+        if workers:
+            await asyncio.gather(*workers, return_exceptions=True)
+        return drained
 
     async def _work(self) -> None:
         assert self._queue is not None

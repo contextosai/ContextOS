@@ -4,7 +4,7 @@ Generated from what `GET /metrics` exports by
 `CONTEXTOS_BLESS=1 cargo test -p contextosd --test generated`; do not edit by hand.
 Labels are bounded: capabilities, packs and guarantees are the ones configured at
 startup, and statuses and reason codes are the runtime's own. Tenants are not a
-label; per-tenant evidence is in the audit chain. The governance sweep's gauges
+label; per-tenant evidence is in the audit chain. The governance sweep's gauges and counter
 (`contextos_shared_holds`, `contextos_shared_hold_oldest_seconds`,
 `contextos_shared_receipts_fill_ratio`, `contextos_shared_ledgers_unreadable`,
 `contextos_escalations_open`, `contextos_approvals_timed_out_total` and

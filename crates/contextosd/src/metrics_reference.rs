@@ -99,7 +99,7 @@ pub fn reference() -> String {
          `CONTEXTOS_BLESS=1 cargo test -p contextosd --test generated`; do not edit by hand.\n\
          Labels are bounded: capabilities, packs and guarantees are the ones configured at\n\
          startup, and statuses and reason codes are the runtime's own. Tenants are not a\n\
-         label; per-tenant evidence is in the audit chain. The governance sweep's gauges\n\
+         label; per-tenant evidence is in the audit chain. The governance sweep's gauges and counter\n\
          (`contextos_shared_holds`, `contextos_shared_hold_oldest_seconds`,\n\
          `contextos_shared_receipts_fill_ratio`, `contextos_shared_ledgers_unreadable`,\n\
          `contextos_escalations_open`, `contextos_approvals_timed_out_total` and\n\

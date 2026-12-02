@@ -99,7 +99,7 @@ impl Default for LimitsConfig {
 
 impl LimitsConfig {
     pub(crate) fn check(&self) -> Result<(), String> {
-        let rate_ok = |r: f64, b: f64| r.is_finite() && b.is_finite() && r > 0.0 && b >= 1.0;
+        let rate_ok = |r: f64, b: f64| r.is_finite() && b.is_finite() && r >= 1e-6 && b >= 1.0;
         if self.max_in_flight == 0
             || self.max_concurrent_dispatch == 0
             || !(100..=60_000).contains(&self.heartbeat_ms)
@@ -217,7 +217,7 @@ impl Limiter {
             bucket.tokens -= 1.0;
             Ok(())
         } else {
-            Err(Duration::from_secs_f64((1.0 - bucket.tokens) / rate))
+            Err(Duration::try_from_secs_f64((1.0 - bucket.tokens) / rate).unwrap_or(Duration::from_secs(3600)))
         }
     }
 

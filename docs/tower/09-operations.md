@@ -39,12 +39,12 @@ under tenant `tower`). A dedicated database is recommended.
 | `url` | required | Runtime base URL; `https://` unless development |
 | `token_env` or `token_file` | one required | Variable, or absolute path of a mounted secret file, holding that tenant's `audit:read` key. Startup fails if it cannot be read |
 | `control_token_env` or `control_token_file` | none | Variable or secret file holding a `control` key; without it the kill switch skips this source and its escalations are read-only in the inbox |
+| `business_unit`, `region`, `environment` | none | Labels for people and the analyst |
 
 Sources can also be added from the console (Runtimes → Add runtime, `admin`), with the
 same fields. Those are kept in Tower's store, not in this file; every replica converges
 on them (see Scaling). Keys are always referenced, so a key file can be rotated in place
 and picked up with *Reload keys*.
-| `business_unit`, `region`, `environment` | none | Labels for people and the analyst |
 
 ### `[[api_keys]]` (people and services)
 
@@ -84,7 +84,7 @@ roles = ["operator"]
 | `redirect_uri` | required | Tower's UI root, registered as the client's redirect URI |
 | `client_secret_env` | none | Variable holding the client secret. Unset: a public client, protected by PKCE |
 | `jwks_url` | from metadata | The issuer's keys |
-| `principal_claim` | `email` | The person's name in the journal (`sub` when missing) |
+| `principal_claim` | `email` | The person's name in the journal. A token without it is refused (no fallback to `sub`). With `email`, a token whose `email_verified` is present and not `true` (or `"true"`) is refused |
 | `groups_claim` | `groups` | Dotted path to the person's groups (for example `realm_access.roles`) |
 | `algorithms` | `["RS256", "ES256"]` | Asymmetric only |
 | `leeway_seconds` | `60` | Clock skew on `exp` and `nbf` |
@@ -104,14 +104,14 @@ so map those). Keycloak: a group or realm-role mapper on the client.
 | `api_key_env` | `ANTHROPIC_API_KEY` | Variable holding the API key |
 | `model` | `claude-opus-5-5` | Model id |
 | `effort` | `high` | `low`, `medium`, `high`, `xhigh`, `max` |
-| `base_url` | `https://api.anthropic.com` | Messages API base URL |
+| `base_url` | `https://api.anthropic.com` | Messages API base URL. Must be `https://`; plain `http://` is accepted only in development mode (`[server] development = true`) and only to `localhost`, `127.0.0.1` or `[::1]` (the parsed host, compared exactly). Startup fails otherwise |
 | `max_turns` | `8` | Tool-use turns per question |
 
 ### `[governance]`
 
 | Key | Default | Meaning |
 |---|---|---|
-| `lifecycle_approval` | `true` | An agent's lifecycle stage changes only through a request approved by a risk reviewer who is not the requester, owner or declarer; a new declaration starts at `proposed`. Suspending or retiring revokes the agent on every runtime with a control key. Set `false` only while migrating scripts that declare agents straight into a stage (docs/tower §4.7) |
+| `lifecycle_approval` | `true` | An agent's lifecycle stage changes only through a request approved by a risk reviewer who is not the requester, owner or declarer; a new declaration starts at `proposed`. Suspending or retiring revokes the agent on the runtimes it belongs to that Tower holds a control key for (the sources it was seen on, else those verified to govern the tenant its key names); when there are none the approval is refused with `409 lifecycle_unenforceable` and nothing changes. Set `false` only while migrating scripts that declare agents straight into a stage (docs/tower §4.7) |
 | `two_person_restore` | `true` | Restoring a revoked target needs a second operator: one requests it (`POST /api/revocations/restore-requests`), another approves it, and only the approval acts on the runtimes. `POST /api/fleet/restore` then answers `409 two_person_required`. Revoking always stays one operator's action |
 
 ### `[collector]`
@@ -228,18 +228,9 @@ the number of agents and active guardrails, not with traffic.
 
 ## Limits and roadmap
 
-What Tower does not do yet, in the order we expect to build it:
+What Tower does not do yet:
 
-1. **Persisted collector state.** Anchors and aggregates in PostgreSQL, so a restart
-   resumes instead of re-verifying from genesis.
-2. **SSO in the UI.** People sign in with keys today; OIDC login with group-to-role
-   mapping is next (the runtime already verifies OIDC bearer tokens).
-3. **Discovery of ungoverned agents.** Model-gateway traffic without a ContextOS run id
+1. **Discovery of ungoverned agents.** Model-gateway traffic without a ContextOS run id
    (the metering proxy sees it) as a source of agents that bypass runtimes.
-4. **Evidence packs per framework.** Mappings of controls and findings to EU AI Act
-   articles, ISO/IEC 42001 and NIST AI RMF, exported with the verifiable journal
-   (informative, as in the spec).
-5. **Policy distribution.** Approved guardrails compiled into pack policy and rolled out
+2. **Policy distribution.** Approved guardrails compiled into pack policy and rolled out
    through the runtime's staged rollouts, closing the loop from detection to prevention.
-6. **Approval refusals.** Approval services report refusals so oversight metrics are
-   complete (today Tower sees requests and redemptions only).

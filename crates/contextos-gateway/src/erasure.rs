@@ -157,7 +157,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         erased.extend(work_erased);
         erased.extend(findings_erased);
         // Audited before the content goes: the trail never misses an erasure.
-        if !pending.is_empty() || chain.is_some() {
+        if !pending.is_empty() || chain.is_some() || !erased.is_empty() {
             let record = json!({"run_id": admission.run_id, "operator": operator, "reason": reason, "erased": erased});
             self.audit
                 .append(&admission.tenant_id, "run_data_erased", record, &now)
@@ -167,18 +167,31 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         for (_, key, digest) in &pending {
             let tombstone = json!({"erased": true, "erased_at": now, "erased_by": operator, "reason": reason,
                 "content_digest": digest});
+            let mut written = false;
             for _ in 0..8 {
                 let Some(current) = self.store.get(key).await.map_err(GatewayError::from)? else {
+                    written = true;
                     break;
                 };
                 if is_erased(&current.body) {
+                    written = true;
                     break;
                 }
                 match self.store.compare_and_swap(key, current.revision, &tombstone).await {
-                    Ok(_) => break,
+                    Ok(_) => {
+                        written = true;
+                        break;
+                    }
                     Err(e) if e.is_conflict() => {}
                     Err(e) => return Err(GatewayError::from(e).into()),
                 }
+            }
+            if !written {
+                return Err(GatewayError::from(contextos_store::StoreError::Conflict {
+                    expected: None,
+                    actual: None,
+                })
+                .into());
             }
         }
         if let Some(digest) = &chain {
@@ -231,11 +244,14 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         }
         for (key, digest) in &redact {
             let marker = json!({"erased_at": now, "erased_by": operator, "reason": reason, "content_digest": digest});
+            let mut written = false;
             for _ in 0..8 {
                 let Some(current) = self.store.get(key).await.map_err(GatewayError::from)? else {
+                    written = true;
                     break;
                 };
                 if current.body.get("content_erased").is_some() {
+                    written = true;
                     break;
                 }
                 let mut body = current.body.clone();
@@ -244,10 +260,20 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 }
                 body["content_erased"] = marker.clone();
                 match self.store.compare_and_swap(key, current.revision, &body).await {
-                    Ok(_) => break,
+                    Ok(_) => {
+                        written = true;
+                        break;
+                    }
                     Err(e) if e.is_conflict() => {}
                     Err(e) => return Err(GatewayError::from(e).into()),
                 }
+            }
+            if !written {
+                return Err(GatewayError::from(contextos_store::StoreError::Conflict {
+                    expected: None,
+                    actual: None,
+                })
+                .into());
             }
         }
         Ok(json!({"run_id": admission.run_id, "operator": operator, "reason": reason, "erased": erased}))
@@ -283,7 +309,11 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 Err(e) => return Err(GatewayError::from(e).into()),
             }
         }
-        Ok(())
+        Err(GatewayError::from(contextos_store::StoreError::Conflict {
+            expected: None,
+            actual: None,
+        })
+        .into())
     }
 
     /// Records that the run has a feedback document (`DocKind::Feedback` id), so erasure
@@ -304,11 +334,12 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         }
     }
 
-    /// Records that the run has a pending input document, so erasure can find it.
-    pub(crate) async fn note_pending_input(&self, admission: &RunAdmission, id: &str) -> Result<(), GatewayError> {
+    /// Records that the run has a pending input document, so erasure can find it. False
+    /// when the index is full or stayed contended: the document must then not be written,
+    /// since erasure could not find it.
+    pub(crate) async fn note_pending_input(&self, admission: &RunAdmission, id: &str) -> Result<bool, GatewayError> {
         self.note_in_index(pending_index_key(admission), id, MAX_PENDING_INDEX)
             .await
-            .map(|_| ())
     }
 
     /// Adds `id` to the index; false when the index is full or stayed contended.

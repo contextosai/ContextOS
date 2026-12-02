@@ -258,7 +258,9 @@ value to tenant id) it must name exactly one of `tenants`.
 Keys are fetched in the background (every `refresh_seconds`, and soon after an unknown
 `kid`, at most once per 30 s); `/readyz` reports not ready until every issuer's keys
 have loaded. Tokens need `kid`, `iss`, `aud`, `sub` and `exp`. Scopes recognized:
-`compile`, `admit`, `dispatch`, `audit:read`.
+`compile`, `admit`, `dispatch`, `reconcile`, `audit:read`, `evaluate`, `control`,
+`meter`, `config`, `authorize`, `attest`, `exposure:import`, `outcome:report`,
+`break_glass`.
 
 #### Bind runs to the agent the credential is issued for
 
@@ -711,9 +713,10 @@ reply"), add `limits`:
   when the effect is charged, after its operation is claimed and before it is sent. The
   charge is a compare-and-swap, so of parallel effects racing for the last of a limit
   only one is sent. An approved effect is charged even past the limit.
-- **When it is returned:** only when the provider definitively did not apply the effect.
-  An unknown or partial outcome keeps its charge, even if reconciliation later finds it
-  was not applied. A retry of the same operation is not charged twice.
+- **When it is returned:** when the provider definitively did not apply the effect,
+  either at dispatch or when reconciliation later settles an unknown outcome as
+  `not_applied`. An unresolved `unknown` or `partial` outcome keeps its charge. A retry
+  of the same operation is not charged twice.
 - **Corrections:** lowering a limit narrows the authorization; raising or dropping one
   widens it. What the task already used carries over.
 
@@ -999,10 +1002,9 @@ Read-only capabilities have no effect to apply. For them, `400`, `401`, `403`, `
 
 #### Migrating an HTTP integration
 
-Since this release every effectful capability on an `http` adapter needs
-`recovery.completion`, and `contextosd` refuses to start without it. The startup error
-names the manifest, the capability and the adapter, so starting once lists what to
-migrate. For each capability:
+Every effectful capability on an `http` adapter needs `recovery.completion`, and
+`contextosd` refuses to start without it. The startup error names the manifest, the
+capability and the adapter, so starting once lists what to migrate. For each capability:
 
 1. Find the field in which the provider reports the effect's state. Most providers
    return the same resource from the call and from a status lookup, for example a
@@ -1490,8 +1492,10 @@ Copy the digests into the capability manifest, and review them like any other ch
   `POST /v1/upstream/quarantine/release {"capability_id": "…", "reason": "…"}`,
   refused while the tool still differs and audited as `upstream_quarantine_released`.
   A quarantine protects every tenant the runtime serves, so a deployment with more
-  than one tenant names who may lift it: `[guards] quarantine_releasers =
-  ["svc_platform_oncall"]` (others get `403 quarantine_release_forbidden`;
+  than one tenant names who may lift it, each with the tenant it authenticates in:
+  `[guards] quarantine_releasers = [{ tenant_id = "platform", principal_id =
+  "svc_platform_oncall" }]` (others, including the same principal id in another
+  tenant, get `403 quarantine_release_forbidden`;
   `--check-config` warns when several tenants are configured without it). A replica
   that cannot write a new quarantine after repeated conflicts still refuses the tool
   locally until its next check writes it. `/v1/deployment` lists quarantined tools and Tower raises a `tool_quarantined`
@@ -1722,8 +1726,13 @@ curl -X POST "$CONTEXTOS/v1/packs/reload" -H "Authorization: Bearer $OPS_TOKEN"
 #  "refused": [], "unchanged": 1, "other": {"added": 0, "refused": 0}}
 ```
 
+Each entry names its file as `source`, relative to its pack directory (or by file
+name for a file listed in `packs`), never by the server's own path. Packs belong to
+the tenant their `pack_meta.tenant` names, and references are per tenant: two tenants
+may each publish `ctxpack.support@5.3.0` with their own content.
+
 A reload only adds versions. Runs, decision records and replay cases cite a pack by
-reference, so a reference names one content forever. The first load of a reference
+reference, so a reference names one content in its tenant forever. The first load of a reference
 records it as `pack_loaded` and binds it to its digest in the store, before any run
 can use it; every later load (a reload, another replica, a restart) must match:
 
@@ -1738,7 +1747,7 @@ can use it; every later load (a reload, another replica, a restart) must match:
 - a version whose audit entry or binding cannot be written is not added
   (`unrecorded`); the next reload tries again.
 
-Each version is audited once, as `pack_loaded` (reference, digest, file, or `startup`
+Each version is audited once, as `pack_loaded` (reference, digest, source file, or `startup`
 for a pack the configuration names) in its tenant's chain, when it is first bound.
 When several replicas load a new version at once, one claims the binding and writes
 the entry while the others wait for it. The claim is a lease timed by wall clock, so
@@ -2589,13 +2598,16 @@ The kill switch works at four scopes:
 
 ```toml
 [kill_switch]
-global_principals = ["svc_incident_commander"]   # empty (the default): no global switch
+# Empty (the default): no global switch. Each entry names its tenant: a principal id
+# is only unique within the tenant whose credentials or identity provider issued it.
+global_principals = [{ tenant_id = "platform", principal_id = "svc_incident_commander" }]
 ```
 
 A global revocation is kept apart from every tenant's set, read with each, and listed
 first by `GET /v1/revocations` for every tenant; it is audited in the revoking
 principal's tenant. Tower's fleet kill switch (`POST /api/fleet/revoke`) applies an
-agent, capability, adapter, pack or principal revocation on every runtime it controls.
+agent, capability, adapter, pack, principal, user or delegation revocation on every
+runtime it controls.
 
 Every refusal is audited as `revocation_refusal` with the reason code, the kind of
 target revoked (`revoked_kind`) and who revoked it (`revoked_by`: the operator, or
@@ -3109,8 +3121,11 @@ Production refuses runs without `user.role` (see the threat model's residual ris
   conventions' `gen_ai.client.operation.duration` for `execute_tool`, with
   `gen_ai_tool_name` (a pinned capability, or `unpinned`) and `error_type` (the status
   of a call that did not complete), in the conventions' advised buckets. It covers REST
-  tool calls and continuations. `gen_ai.client.token.usage` is planned: it needs input
-  and output tokens separately, and metering gateways report a total today.
+  tool calls, continuations and MCP `tools/call`. `/metrics` also exports
+  `gen_ai_client_token_usage` (`gen_ai.client.token.usage`) with `gen_ai_token_type`
+  (`input` or `output`) and `gen_ai_request_model` (the matched `[guards.models]` entry
+  or `unpinned`) when a metering gateway reports `input_tokens` and `output_tokens` on
+  `POST /v1/runs/{run_id}/usage/settle`.
 - **Access log:** one JSON line per governed call on target `contextos::access`, with
   tenant, run, capability, tool call, operation, status, reason codes, stage, stage
   timings and duration. It follows `RUST_LOG`; `RUST_LOG=info,contextos::access=off`
@@ -3221,7 +3236,7 @@ business_unit = "Customer Operations"
   capability, adapter, model and owning team with first and last seen, environments,
   risk tier and whether it is declared; rows that ran undeclared are *shadow* rows. It
   is a view over verified evidence, not a registry; `ctx inventory` builds the same
-  rows offline from an audit export ([see below](#list-what-an-export-shows)).
+  rows offline from an audit export ([see above](#list-what-an-export-shows)).
 - **Required controls from what an agent can do.** Each agent's authority graph is the
   capabilities of its packs with their ActionRisk; the control profiles it needs follow
   from it (external effects need enterprise, irreversible or physical effects and

@@ -554,6 +554,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -755,6 +758,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -845,6 +851,9 @@
             "$ref": "#/components/responses/Error"
           },
           "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -946,6 +955,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -1024,6 +1036,9 @@
             "$ref": "#/components/responses/Error"
           },
           "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -1111,6 +1126,9 @@
             "$ref": "#/components/responses/Error"
           },
           "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -1231,6 +1249,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -1259,7 +1280,9 @@
         ],
         "security": [
           {
-            "bearer": []
+            "bearer": [
+              "outcome:report"
+            ]
           }
         ],
         "requestBody": {
@@ -1343,6 +1366,12 @@
             "$ref": "#/components/responses/Error"
           },
           "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
             "$ref": "#/components/responses/Error"
           }
         }
@@ -1494,6 +1523,12 @@
           },
           "501": {
             "$ref": "#/components/responses/Error"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -1562,7 +1597,21 @@
             "$ref": "#/components/responses/Error"
           },
           "422": {
-            "$ref": "#/components/responses/Error"
+            "description": "Memory operation denied by policy or invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "https://contextosai.com/schemas/execution-contract.v1.schema.json#/$defs/DataFlowDecision"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/Error"
@@ -1571,6 +1620,12 @@
             "$ref": "#/components/responses/Error"
           },
           "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -1653,7 +1708,23 @@
             "$ref": "#/components/parameters/RunId"
           },
           {
-            "$ref": "#/components/parameters/ExecutorGeneration"
+            "name": "ContextOS-Executor-Generation",
+            "in": "header",
+            "required": false,
+            "description": "Required for tools/call (unless passed in params._meta[\"io.contextos/executorGeneration\"]); omitted for initialize, ping, tools/list, and notifications.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "MCP-Protocol-Version",
+            "in": "header",
+            "required": false,
+            "description": "Negotiated MCP protocol version (e.g. 2025-11-25 or 2026-07-28).",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -1716,6 +1787,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error"
+          },
+          "202": {
+            "description": "JSON-RPC notification accepted."
           }
         },
         "security": [
@@ -1850,7 +1924,7 @@
             "$ref": "#/components/parameters/RunId"
           },
           {
-            "$ref": "#/components/parameters/ParentExecutorGeneration"
+            "$ref": "#/components/parameters/ExecutorGeneration"
           }
         ],
         "requestBody": {
@@ -1897,6 +1971,12 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "audit_sequences": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
                     }
                   }
                 }
@@ -1916,7 +1996,44 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "$ref": "#/components/responses/Error"
+            "description": "Child closure refused or executor generation stale.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string"
+                        },
+                        "usage": {
+                          "type": [
+                            "object",
+                            "null"
+                          ]
+                        },
+                        "reason_codes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "audit_sequences": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "422": {
             "$ref": "#/components/responses/Error"
@@ -1928,6 +2045,9 @@
             "$ref": "#/components/responses/Error"
           },
           "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -1953,23 +2073,13 @@
             "$ref": "#/components/parameters/ExecutorGeneration"
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "description": "Run status",
+            "description": "Lifecycle state transitioned.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunStatus"
+                  "$ref": "#/components/schemas/LifecycleOutcome"
                 }
               }
             }
@@ -1984,7 +2094,21 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "$ref": "#/components/responses/Error"
+            "description": "Lifecycle transition refused or executor generation stale.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/LifecycleOutcome"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/Error"
@@ -1993,6 +2117,9 @@
             "$ref": "#/components/responses/Error"
           },
           "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -2018,23 +2145,13 @@
             "$ref": "#/components/parameters/ExecutorGeneration"
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "description": "Run status",
+            "description": "Lifecycle state transitioned.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunStatus"
+                  "$ref": "#/components/schemas/LifecycleOutcome"
                 }
               }
             }
@@ -2049,7 +2166,21 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "$ref": "#/components/responses/Error"
+            "description": "Lifecycle transition refused or executor generation stale.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/LifecycleOutcome"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/Error"
@@ -2058,6 +2189,9 @@
             "$ref": "#/components/responses/Error"
           },
           "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -2080,23 +2214,13 @@
             "$ref": "#/components/parameters/RunId"
           }
         ],
-        "requestBody": {
-          "required": false,
-          "content": {
-            "application/json": {
-              "schema": {
-                "type": "object"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "description": "Run status",
+            "description": "Lifecycle state transitioned.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RunStatus"
+                  "$ref": "#/components/schemas/LifecycleOutcome"
                 }
               }
             }
@@ -2111,7 +2235,21 @@
             "$ref": "#/components/responses/Error"
           },
           "409": {
-            "$ref": "#/components/responses/Error"
+            "description": "Lifecycle transition refused or executor generation stale.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/LifecycleOutcome"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            }
           },
           "429": {
             "$ref": "#/components/responses/Error"
@@ -3105,6 +3243,16 @@
         "parameters": [
           {
             "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "name": "ContextOS-Executor-Generation",
+            "in": "header",
+            "required": false,
+            "description": "Required when settling with the dispatch scope (fences stale executors); omitted by independent meter callers.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
           }
         ],
         "requestBody": {
@@ -3300,6 +3448,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -3352,6 +3503,12 @@
             "$ref": "#/components/responses/Error"
           },
           "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -3544,7 +3701,7 @@
                           "pack_ref",
                           "tenant_id",
                           "sha256",
-                          "path"
+                          "source"
                         ],
                         "properties": {
                           "pack_ref": {
@@ -3556,8 +3713,9 @@
                           "sha256": {
                             "type": "string"
                           },
-                          "path": {
-                            "type": "string"
+                          "source": {
+                            "type": "string",
+                            "description": "The source file, relative to its pack directory (or its file name for a file named in `packs`)."
                           }
                         }
                       }
@@ -3567,13 +3725,14 @@
                       "items": {
                         "type": "object",
                         "required": [
-                          "path",
+                          "source",
                           "reason",
                           "detail"
                         ],
                         "properties": {
-                          "path": {
-                            "type": "string"
+                          "source": {
+                            "type": "string",
+                            "description": "The source file, relative to its pack directory (or its file name for a file named in `packs`)."
                           },
                           "pack_ref": {
                             "type": "string"
@@ -3587,7 +3746,8 @@
                               "invalid",
                               "pack_ref_immutable",
                               "tenant_not_configured",
-                              "unrecorded"
+                              "unrecorded",
+                              "signature_refused"
                             ]
                           },
                           "detail": {
@@ -4179,7 +4339,9 @@
         "parameters": [],
         "security": [
           {
-            "bearer": []
+            "bearer": [
+              "audit:read"
+            ]
           }
         ],
         "responses": {
@@ -4266,6 +4428,9 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
           }
         }
       }
@@ -4306,7 +4471,9 @@
         ],
         "security": [
           {
-            "bearer": []
+            "bearer": [
+              "audit:read"
+            ]
           }
         ],
         "responses": {
@@ -4444,6 +4611,12 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error"
           }
         }
       }
@@ -4474,7 +4647,9 @@
         ],
         "security": [
           {
-            "bearer": []
+            "bearer": [
+              "audit:read"
+            ]
           }
         ],
         "responses": {
@@ -4564,6 +4739,12 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error"
           }
         }
       }
@@ -4594,7 +4775,9 @@
         ],
         "security": [
           {
-            "bearer": []
+            "bearer": [
+              "audit:read"
+            ]
           }
         ],
         "responses": {
@@ -4802,6 +4985,12 @@
           },
           "503": {
             "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error"
           }
         }
       }
@@ -4810,10 +4999,20 @@
       "put": {
         "operationId": "amendTaskAuthorization",
         "summary": "Correct what the run's principal authorized (narrow, or widen with confirmation)",
-        "description": "Replaces the run's own task authorization; inherited ones never change. Narrowing (every scope narrows a current one, reads no less scoped, `ask` not replacing `deny`) needs `dispatch` or `authorize`. Widening needs `authorize` held without `admit`/`dispatch`, a `confirmation_ref` and the same `issued_by`; an amendment changing `issued_by` or `confirmation_ref` counts as widening. The task reference is part of every action digest, so approvals and operation claims made under the previous authorization no longer match. Audited as `task_authorization_amended` before it takes effect (followed by `task_authorization_amendment_aborted` if the commit then fails).",
+        "description": "Replaces the run's own task authorization; inherited ones never change. Narrowing (every scope narrows a current one, reads no less scoped, `ask` not replacing `deny`) needs `dispatch` or `authorize`. A `dispatch` caller without `authorize` sees only runs it admitted (`404` otherwise) and must hold the run's current executor generation (`428 executor_generation_required` without the header, `409` on a stale one); an `authorize` caller sends none. Widening needs `authorize` held without `admit`/`dispatch`, by a principal other than the run's admitter, a `confirmation_ref` and the same `issued_by`; an amendment changing `issued_by` or `confirmation_ref` counts as widening. The task reference is part of every action digest, so approvals and operation claims made under the previous authorization no longer match. Audited as `task_authorization_amended` before it takes effect (followed by `task_authorization_amendment_aborted` if the commit then fails).",
         "parameters": [
           {
             "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "name": "ContextOS-Executor-Generation",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Required for a caller without `authorize`: the generation it holds. A stale generation is refused with 409."
           }
         ],
         "requestBody": {
@@ -4900,6 +5099,9 @@
           "422": {
             "$ref": "#/components/responses/Error"
           },
+          "428": {
+            "$ref": "#/components/responses/Error"
+          },
           "429": {
             "$ref": "#/components/responses/Error"
           },
@@ -4922,7 +5124,7 @@
             ]
           }
         ],
-        "x-contextos-scope": "dispatch"
+        "x-contextos-scope": "dispatch|authorize"
       }
     },
     "/v1/runs/{run_id}/work": {
@@ -5460,6 +5662,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -5545,6 +5750,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -5626,6 +5834,9 @@
             "$ref": "#/components/responses/Error"
           },
           "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -5757,6 +5968,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -5853,6 +6067,9 @@
           },
           "501": {
             "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
           }
         },
         "security": [
@@ -5926,6 +6143,9 @@
             "$ref": "#/components/responses/Error"
           },
           "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -6010,6 +6230,9 @@
             "$ref": "#/components/responses/Error"
           },
           "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -6163,7 +6386,9 @@
         ],
         "security": [
           {
-            "bearer": []
+            "bearer": [
+              "exposure:import"
+            ]
           }
         ],
         "requestBody": {
@@ -6293,6 +6518,15 @@
             "$ref": "#/components/responses/Error"
           },
           "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
             "$ref": "#/components/responses/Error"
           }
         }
@@ -7936,7 +8170,12 @@
                     "replay_case",
                     "compiled_context",
                     "checkpoint",
-                    "pending_input"
+                    "pending_input",
+                    "compensation",
+                    "delegation_chain",
+                    "work_board",
+                    "findings",
+                    "feedback_text"
                   ]
                 },
                 "content_digest": {
@@ -9616,6 +9855,38 @@
                 "format": "date-time"
               }
             }
+          }
+        }
+      },
+      "LifecycleOutcome": {
+        "type": "object",
+        "required": [
+          "status",
+          "reason_codes",
+          "obligations"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "reason_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "obligations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "executor_generation": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
           }
         }
       }

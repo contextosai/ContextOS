@@ -44,7 +44,7 @@ export async function signInUrl(settings: SsoSettings): Promise<string> {
   const pending: Pending = { state: random(16), verifier: random(48), nonce: random(16) };
   sessionStorage.setItem(PENDING, JSON.stringify(pending));
   const url = new URL(settings.authorization_endpoint);
-  url.search = new URLSearchParams({
+  const query: Record<string, string> = {
     response_type: "code",
     client_id: settings.client_id,
     redirect_uri: settings.redirect_uri,
@@ -53,7 +53,10 @@ export async function signInUrl(settings: SsoSettings): Promise<string> {
     nonce: pending.nonce,
     code_challenge: await challenge(pending.verifier),
     code_challenge_method: "S256",
-  }).toString();
+  };
+  for (const [k, v] of Object.entries(query)) {
+    url.searchParams.set(k, v);
+  }
   return url.toString();
 }
 

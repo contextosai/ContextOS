@@ -287,7 +287,11 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
 
         // A rejected assertion/query must not abort a live dispatch. At this point
         // the resolving response and operator evidence have been validated.
-        if claimed_without_fact && response.outcome != EffectOutcome::Confirmed && !shared && !attested {
+        let pre_dispatch_not_applied = matches!(
+            response.outcome,
+            EffectOutcome::NotApplied | EffectOutcome::NotDispatched
+        );
+        if claimed_without_fact && pre_dispatch_not_applied && !shared && !attested {
             // Close the dispatch gate first: if the attempt's dispatch already opened it,
             // the effect may be in flight and cannot be recorded as not applied.
             let gate = crate::dispatch_gate_key(admission, &attempt_id);
@@ -310,7 +314,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 Err(e) => return Err(e.into()),
             }
         }
-        if claimed_without_fact && response.outcome != EffectOutcome::Confirmed && shared && !attested {
+        if claimed_without_fact && pre_dispatch_not_applied && shared && !attested {
             let request = self
                 .audit
                 .append(
@@ -470,13 +474,19 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         });
         let mut charged = false;
         if outcome == "not_applied" {
-            for key in task_limit_keys(admission) {
+            let op = crate::task_authorization::charge_key(&admission.run_id, operation_id);
+            for key in crate::task_authorization::limit_keys(admission) {
                 charged |= self
                     .store
                     .get(&key)
                     .await?
-                    .is_some_and(|used| used.body["operations"].get(operation_id).is_some());
+                    .is_some_and(|u| u.body["operations"].get(&op).is_some());
             }
+            charged |= crate::intent_guard::operation_held(
+                self.store.as_ref(),
+                (&admission.tenant_id, &admission.run_id, operation_id),
+            )
+            .await?;
         }
         if !held && !listed && !charged {
             return Ok(None);
@@ -568,9 +578,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             .await?;
         }
         if outcome == "not_applied" {
-            // The effect never happened: it no longer counts against the task's limits.
-            for key in task_limit_keys(admission) {
-                crate::task_authorization::release(self.store.as_ref(), &key, operation_id).await?;
+            let task_op_key = crate::task_authorization::charge_key(&admission.run_id, operation_id);
+            for key in crate::task_authorization::limit_keys(admission) {
+                crate::task_authorization::release(self.store.as_ref(), &key, &task_op_key).await?;
             }
             // Nor does it hold its business request: another run may send it.
             crate::intent_guard::release_operation(
@@ -584,17 +594,4 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         }
         Ok(())
     }
-}
-
-/// The exposure documents of the run's task authorizations that have limits.
-fn task_limit_keys(admission: &RunAdmission) -> Vec<DocKey> {
-    admission
-        .task_authorizations
-        .iter()
-        .enumerate()
-        .filter(|(_, task)| task.limits.is_some())
-        .map(|(index, _)| {
-            crate::task_authorization::exposure_key(&admission.tenant_id, admission.task_authorization_origin(index))
-        })
-        .collect()
 }

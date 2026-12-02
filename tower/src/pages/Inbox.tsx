@@ -123,7 +123,9 @@ export function Inbox() {
                 const allowed = mayResolve && resolvable(i, me?.principal_id);
                 const why = !i.can_resolve
                   ? "Tower holds no control key for this runtime"
-                  : !mayResolve
+                  : !i.agent
+                    ? "Tower has not attributed this escalation to an agent from the verified audit chain, so it cannot check who may resolve it; resolve it on the runtime"
+                    : !mayResolve
                     ? "needs the risk or operator role"
                     : !allowed
                       ? "the agent's owner cannot resolve its escalations"
@@ -137,7 +139,7 @@ export function Inbox() {
                       </div>
                     </td>
                     <td className="mono small">
-                      {i.agent ? <Link to={`/agents/${enc(i.agent)}`}>{i.agent}</Link> : <span className="faint">run outside Tower's window</span>}
+                      {i.agent ? <Link to={`/agents/${enc(i.agent)}`}>{i.agent}</Link> : <span className="faint" title="Not yet attributed from the verified audit chain">unattributed</span>}
                     </td>
                     <td className="small">
                       {i.declared ? (

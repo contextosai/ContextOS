@@ -102,9 +102,9 @@ struct PersistedAgent {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct FleetSnapshot {
+pub(crate) struct FleetSnapshot {
     schema_version: u32,
-    revision: u64,
+    pub(crate) revision: u64,
     sources: Vec<PersistedSource>,
     agents: Vec<PersistedAgent>,
     spend: BTreeMap<AgentKey, AgentSpend>,
@@ -116,6 +116,8 @@ struct FleetSnapshot {
     attempt_order: VecDeque<(String, String)>,
     changes: VecDeque<Change>,
     agents_per_tenant: Vec<((String, String), usize)>,
+    #[serde(default)]
+    escalated: crate::escalated::EscalatedRuns,
 }
 
 impl From<&SourceState> for PersistedSource {
@@ -250,7 +252,7 @@ impl From<PersistedAgent> for AgentActivity {
     }
 }
 
-fn capture(fleet: &Fleet) -> FleetSnapshot {
+pub(crate) fn capture(fleet: &Fleet) -> FleetSnapshot {
     FleetSnapshot {
         schema_version: SCHEMA_VERSION,
         revision: fleet.revision,
@@ -265,6 +267,7 @@ fn capture(fleet: &Fleet) -> FleetSnapshot {
         attempt_order: fleet.attempt_order.clone(),
         changes: fleet.changes.clone(),
         agents_per_tenant: fleet.agents_per_tenant.iter().map(|(k, v)| (k.clone(), *v)).collect(),
+        escalated: fleet.escalated.clone(),
     }
 }
 
@@ -289,6 +292,7 @@ fn apply_snapshot(fleet: &mut Fleet, snap: FleetSnapshot) {
     fleet.attempt_order = snap.attempt_order;
     fleet.changes = snap.changes;
     fleet.agents_per_tenant = snap.agents_per_tenant.into_iter().collect();
+    fleet.escalated = snap.escalated;
 }
 
 /// Whether a checkpointed `anchor` may be resumed from: it must sit at or behind the
@@ -317,6 +321,12 @@ impl<S: DocumentStore + 'static> StoreCheckpoints<S> {
     /// the serialized document exceeds [`MAX_CHECKPOINT_BYTES`].
     pub async fn save(&self, fleet: &Fleet) -> Result<bool, String> {
         let snapshot = capture(fleet);
+        self.save_snapshot(snapshot).await
+    }
+
+    /// Saves a pre-captured `snapshot` so callers do not hold `fleet.read()` across I/O.
+    pub(crate) async fn save_snapshot(&self, snapshot: FleetSnapshot) -> Result<bool, String> {
+        let revision = snapshot.revision;
         let payload = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
         let digest = sha256_canonical(&payload).map_err(|e| e.to_string())?;
         let doc = json!({
@@ -333,11 +343,7 @@ impl<S: DocumentStore + 'static> StoreCheckpoints<S> {
         for _ in 0..4 {
             let current = self.store.get(&key).await.map_err(|e| e.to_string())?;
             let written = match &current {
-                Some(c)
-                    if c.body["snapshot"]["revision"]
-                        .as_u64()
-                        .is_some_and(|r| r >= fleet.revision) =>
-                {
+                Some(c) if c.body["snapshot"]["revision"].as_u64().is_some_and(|r| r >= revision) => {
                     return Ok(true);
                 }
                 Some(c) => self.store.compare_and_swap(&key, c.revision, &doc).await.map(|_| ()),

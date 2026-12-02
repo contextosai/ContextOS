@@ -88,7 +88,7 @@ create an annotated `v<workspace version>` tag at that commit. Pushing the tag r
 `.github/workflows/release.yml`. It validates the version and notes, builds and tests
 the three platform archives, emits all-target/all-feature Rust source inventories,
 attests the archives, signs the container, builds and smoke-tests the client
-packages (three `contextos` platform wheels, the pure-Python `contextos` wheel and the
+packages (three `contextos-client` platform wheels, the pure-Python `contextos-client` wheel and the
 `contextos-client` npm tarball) and creates a draft with the checked-in notes. Alpha tags are marked as prereleases and are not marked Latest.
 
 Before publishing, download the draft's assets and independently verify checksums,
@@ -111,13 +111,9 @@ tags or replace their assets; ship a new alpha for corrections. A failed candida
 can remain unpublished with its failure explained, rather than being presented as a
 working release.
 
-The same day a release is published, move contextosai.com to it: in the site
-repository, the runtime row, download commands, release-notes link and a new
-Releases row in `src/content/docs/status.mdx`, the trial card in `src/app/page.tsx`,
-and those two files' final-byte records in
-`tasks/contract-evolution-2026-10-16/coverage.json`
-(`node scripts/audit-contract-coverage.mjs --require-complete` must pass). A release
-is not finished while the site names the previous one.
+The same day a release is published, update contextosai.com (runtime status, download
+commands, release-notes link, and trial instructions) so the public site reflects the
+new release. A release is not finished while the site names the previous one.
 
 ## Package registries
 

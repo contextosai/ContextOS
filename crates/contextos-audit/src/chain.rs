@@ -281,10 +281,21 @@ pub fn link_unsigned(
     if !is_contract_timestamp(emitted_at) {
         return Err(invalid(0, "emitted_at is not a contract timestamp"));
     }
-    if head.is_some_and(|h| compare_contract_times(emitted_at, &h.emitted_at) == Some(std::cmp::Ordering::Less)) {
+    if head.is_some_and(|h| {
+        !matches!(
+            compare_contract_times(emitted_at, &h.emitted_at),
+            Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater)
+        )
+    }) {
         return Err(invalid(0, "emitted_at precedes the chain head"));
     }
-    let sequence = head.map_or(1, |h| h.sequence + 1);
+    let sequence = match head {
+        None => 1,
+        Some(h) => h
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| invalid(0, "sequence overflow"))?,
+    };
     let prev_hash = head.map(|h| h.record_hash.clone());
     let record_hash = record_hash(&Spine {
         entry_version: ENTRY_VERSION,
@@ -432,6 +443,9 @@ pub fn verify_spine(entry: &AuditEntry, keys: &KeyRing, index: usize) -> Result<
     if entry.entry_version != ENTRY_VERSION {
         return Err(invalid(index, "unsupported entry version"));
     }
+    if !is_contract_timestamp(&entry.emitted_at) {
+        return Err(invalid(index, "emitted_at is not a contract timestamp"));
+    }
     let hash = record_hash(&Spine {
         entry_version: &entry.entry_version,
         tenant_id: &entry.tenant_id,
@@ -493,13 +507,16 @@ pub fn verify_chain_withheld(
                 if entry.tenant_id != prev.tenant_id {
                     return Err(invalid(index, "tenant changes within chain"));
                 }
-                if entry.sequence != prev.sequence + 1 {
+                if prev.sequence.checked_add(1) != Some(entry.sequence) {
                     return Err(invalid(index, "sequence gap or reorder"));
                 }
                 if entry.prev_hash.as_deref() != Some(prev.record_hash.as_str()) {
                     return Err(invalid(index, "broken hash link"));
                 }
-                if compare_contract_times(&entry.emitted_at, &prev.emitted_at) == Some(std::cmp::Ordering::Less) {
+                if !matches!(
+                    compare_contract_times(&entry.emitted_at, &prev.emitted_at),
+                    Some(std::cmp::Ordering::Equal | std::cmp::Ordering::Greater)
+                ) {
                     return Err(invalid(index, "emission time moves backwards"));
                 }
             }
