@@ -59,6 +59,15 @@ minor versions may break APIs and every break is listed.
   offline verdict past `valid_until` and a suspension switch; MCP configuration pins
   (`ctx endpoint mcp pin`); shadow mode; hash-chained session journals
   (`ctx endpoint journal`); coverage reporting (`ctx endpoint status`).
+- Coding-agent endpoints in Tower: `ctx endpoint enroll` registers the device's own
+  Ed25519 key with an operator's enrollment token, and `ctx endpoint report` sends
+  signed, numbered reports of coverage, the applied policy bundle, mode and open holds.
+  Tower (`/api/endpoints`, `[endpoints]`) lists each device's coverage, acknowledgement
+  of the assigned bundle and issues, assigns only bundles signed under its configured
+  `policy_keys`, revokes lost devices and journals every state change. Devices install a
+  handed-out bundle only if it verifies under their own trust file.
+- `ctx endpoint check` applies the policy's source (invalid, expired or suspended) as
+  the hook does.
 - `examples/coding-agent`: ten scenarios, each harmful case beside its benign
   counterpart, through the real hook, in the gate and the release archive.
 

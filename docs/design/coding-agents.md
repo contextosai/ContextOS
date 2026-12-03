@@ -202,6 +202,15 @@ revocations may be missing. `suspended` is the fleet kill switch: every action b
 read is denied. A policy that cannot be parsed or verified fails closed: every action
 but a read is denied, and the session start tells the agent why.
 
+Tower distributes bundles to enrolled devices. A device enrolls with a single-use (or
+counted) token an operator issued and a key it generates; its reports, signed by that
+key and numbered, carry its coverage, the bundle it applied, its mode and open holds.
+Tower assigns only bundles signed under its configured `policy_keys` and never signs
+one itself; the device installs a bundle Tower hands out only if it verifies under the
+device's own trust file. Tower lists which devices acknowledged the assigned bundle,
+which are unprotected or partial, which stopped reporting, and journals every
+enrollment, assignment, revocation and change of a device's coverage or applied bundle.
+
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.
 
@@ -257,5 +266,5 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
 | 2 | File, Git, shell, network and cloud analyzers; secret detectors | Built, with harmful and benign cases in tests and the example |
 | 3 | Controlled executor and scoped credentials | Built: tickets, re-resolution, scrubbed environment, scoped credentials, macOS sandbox, timeout holds |
 | 4 | Contextual evaluator through the monitor contract | Built: command and HTTPS transports, restrictive only |
-| 5 | Managed endpoint fleet in Tower | Signed bundles, offline and suspension built; enrollment, acknowledgement and health reporting next |
+| 5 | Managed endpoint fleet in Tower | Built: signed bundles with offline and suspension rules; enrollment with device keys, signed and numbered reports, bundle assignment and acknowledgement, coverage and health issues in Tower (`/api/endpoints`) |
 | 6 | Scanner findings and remediation workflow | Planned |

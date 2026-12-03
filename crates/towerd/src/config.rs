@@ -33,6 +33,9 @@ pub struct Config {
     /// Sign-in with the organization's identity provider (see [`crate::sso`]).
     #[serde(default)]
     pub sso: Option<crate::sso::SsoConfig>,
+    /// Coding-agent endpoints enrolled with Tower (see [`crate::ops::endpoints`]).
+    #[serde(default)]
+    pub endpoints: EndpointsConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -319,6 +322,33 @@ impl Default for GovernanceConfig {
 
 fn default_true() -> bool {
     true
+}
+
+/// Coding-agent endpoints: enrollment, reports and policy distribution.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndpointsConfig {
+    /// Keys the organization signs endpoint policy bundles with (`ctx endpoint policy
+    /// key`). Tower assigns only a bundle that verifies under one of them, and gives
+    /// them to an endpoint at its first enrollment.
+    #[serde(default)]
+    pub policy_keys: Vec<contextos_endpoint::bundle::TrustedKey>,
+    /// An endpoint not heard from for this long is listed as stale.
+    #[serde(default = "default_stale_minutes")]
+    pub stale_after_minutes: u64,
+}
+
+impl Default for EndpointsConfig {
+    fn default() -> Self {
+        Self {
+            policy_keys: Vec::new(),
+            stale_after_minutes: default_stale_minutes(),
+        }
+    }
+}
+
+fn default_stale_minutes() -> u64 {
+    24 * 60
 }
 
 #[derive(Debug, Clone, Deserialize)]

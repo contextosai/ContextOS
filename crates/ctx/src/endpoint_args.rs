@@ -32,6 +32,17 @@ pub enum Reconciled {
 pub enum EndpointCommand {
     /// Answer one agent hook event read from standard input (run by the agent).
     Hook { agent: Agent },
+    /// Enroll this device with Tower, with an enrollment token an operator issued.
+    Enroll {
+        /// Tower's base URL (HTTPS, or HTTP to localhost).
+        #[arg(long)]
+        tower: String,
+        /// The environment variable holding the enrollment token.
+        #[arg(long, default_value = "CONTEXTOS_ENROLLMENT_TOKEN")]
+        token_env: String,
+    },
+    /// Report coverage, policy and health to Tower, and install the policy it assigned.
+    Report,
     /// Analyse and decide one proposed tool call without recording it.
     Check {
         /// A shell command (shorthand for `--tool Bash --input '{"command": …}'`).

@@ -135,6 +135,33 @@ Past `valid_until`, consequential and egress actions also get the bundle's
 reads: the fleet kill switch. A bundle that fails verification denies every action but
 reads until a valid one is installed.
 
+## Enroll in Tower
+
+Tower lists every enrolled device with its coverage, the policy it applied and its open
+holds, and hands out the bundle operators assign ([API](../tower/06-api.md#coding-agent-endpoints)).
+Set `[endpoints] policy_keys` in `towerd.toml` to the public keys bundles are signed
+with, then:
+
+```sh
+# an operator, once per rollout:
+curl -H "authorization: Bearer $OPERATOR_KEY" -X POST https://tower.example.com/api/endpoints/enrollments \
+     -d '{"note": "platform team laptops", "uses": 40, "hours": 72}'      # → {"token": "cxe_…"}
+# on each device (the token in an environment variable, not on the command line):
+CONTEXTOS_ENROLLMENT_TOKEN=cxe_… ctx endpoint enroll --tower https://tower.example.com
+ctx endpoint report        # schedule it: launchd, a systemd timer or cron, every 15 minutes
+# an operator assigns a bundle; each device installs it at its next report:
+curl -H "authorization: Bearer $OPERATOR_KEY" -X PUT https://tower.example.com/api/endpoints/policy -d @bundle.json
+```
+
+Enrollment generates the device's Ed25519 key in the state directory (`device.json`,
+mode 0600) and registers it; each report is signed by it and numbered, so Tower refuses
+forged and replayed reports. A device adopts Tower's `policy_keys` only when its trust
+file is empty; provision `trust.json` beforehand (by MDM) so that Tower alone cannot
+change which keys a device trusts. A bundle Tower hands out is installed only if it
+verifies under that trust file. `GET /api/endpoints` lists each device's `issues`
+(`unprotected`, `policy_not_acknowledged`, `stale`, `open_holds`, …), and
+`POST /api/endpoints/{id}/revoke` refuses a lost device's reports.
+
 ## Verify a session
 
 ```sh
