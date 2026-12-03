@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, can, enc, session, useMe } from "../lib/api";
+import { api, can, download, enc, useMe } from "../lib/api";
 import { ago } from "../lib/format";
 import { openAction } from "../components/actions";
 import { Badge, Card, Empty, ErrorNote, PageHead } from "../components/ui";
@@ -19,21 +19,8 @@ interface CaseRow {
   timeline?: { at: string; by: string; kind: string; text: string }[];
 }
 
-async function exportMarkdown(id: string) {
-  const token = session.token();
-  const response = await fetch(`/api/cases/${enc(id)}/report?format=md`, {
-    headers: token ? { authorization: `Bearer ${token}` } : {},
-    credentials: "omit",
-    cache: "no-store",
-    referrerPolicy: "no-referrer",
-  });
-  if (!response.ok) throw new Error(`export failed (${response.status})`);
-  const url = URL.createObjectURL(await response.blob());
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `incident-${id}.md`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+function exportMarkdown(id: string) {
+  return download(`/api/cases/${enc(id)}/report`, `incident-${id}.md`, { format: "markdown" });
 }
 
 export function Cases() {

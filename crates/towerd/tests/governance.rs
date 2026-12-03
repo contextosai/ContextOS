@@ -522,3 +522,41 @@ async fn a_restart_mid_lease_journals_the_stranded_entry_once() {
         );
     }
 }
+
+#[test]
+fn approval_gate_in_one_pack_does_not_suppress_unguarded_irreversible_pack() {
+    let mut fleet = fleet();
+    // Second pack has an approval gate, but only grants a read-only capability.
+    let gated = json!({
+        "tooling_layer": {
+            "adapter_registry": [{
+                "adapter_id": "orders",
+                "capabilities": ["lookup"],
+                "approval_mode": "read_only",
+                "capability_risks": {
+                    "lookup": {
+                        "effect": "none",
+                        "authority": "service",
+                        "reversibility": "read_only",
+                        "interaction": "api",
+                        "data_scope": "INTERNAL"
+                    }
+                }
+            }]
+        },
+        "policy_layer": {"approval_gates": [{"gate_id": "g1"}]}
+    });
+    fleet.source("eu").packs["packs"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"pack_ref": "orders@1", "pack": gated}));
+    let agent = fleet.agents.get_mut("acme/bot").unwrap();
+    agent.packs.insert("orders@1".into());
+    agent.source_packs.insert(("eu".into(), "orders@1".into()));
+
+    let found = rules(&fleet, &json!({}), NOW);
+    assert!(
+        found.iter().any(|(r, _)| r == "irreversible_without_approval"),
+        "a gate on orders@1 must not silence an unguarded irreversible capability in p@1: {found:?}"
+    );
+}

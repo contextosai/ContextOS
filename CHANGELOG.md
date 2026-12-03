@@ -26,6 +26,13 @@ minor versions may break APIs and every break is listed.
   the window rolls over, so upgrade at a window boundary or start a new ceiling name.
 - Delegated child runs are checked against the parent's verified user and roles
   instead of inheriting the parent's binding unchecked.
+- Tower exports a case report with `POST /api/cases/{id}/report` (JSON body
+  `{"format"?: "json" | "markdown"}`) instead of `GET …/report?format=json|md`, since
+  exporting journals `case_exported`.
+- Tower SSO with `principal_claim = "email"` (the default) requires the ID token to
+  carry `email_verified: true`; a token without the claim is refused.
+- Separation-of-duties checks in the runtime configuration compare tenant and principal
+  together, and empty ids in `global_principals` or `quarantine_releasers` are refused.
 
 ### Fixed
 
@@ -36,6 +43,11 @@ minor versions may break APIs and every break is listed.
   at redemption; bounded policy evaluation, response reads and retention arithmetic;
   `SIGTERM` draining; Prometheus rules that fire from a clean baseline; and a
   regenerated configuration reference covering every optional table.
+- Tower raises `irreversible_without_approval` unless every pack granting the
+  capability has an approval gate (a gate in an unrelated pack no longer hides it);
+  undeclared interaction risk defaults to `computer`; console sources are re-checked
+  against the reference guard on every reconcile, and two concurrent adds cannot
+  both govern one tenant.
 
 ### Documentation
 

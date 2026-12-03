@@ -274,11 +274,11 @@ impl Sso {
         if nonce.is_some_and(|n| claims["nonce"].as_str() != Some(n)) {
             return None;
         }
-        // A present `email_verified` must say true (some issuers send it as a string).
+        // Using email as the principal requires the issuer to assert it is verified.
         if self.config.principal_claim == "email"
-            && claims
+            && !claims
                 .get("email_verified")
-                .is_some_and(|v| !matches!(v, Value::Bool(true)) && v.as_str() != Some("true"))
+                .is_some_and(|v| matches!(v, Value::Bool(true)) || v.as_str() == Some("true"))
         {
             return None;
         }

@@ -37,7 +37,7 @@ impl Idp {
 
     fn claims(&self, groups: &[&str]) -> Value {
         json!({"iss": self.base, "aud": "tower-ui", "sub": "u-1", "email": "risk.lead@example.com",
-            "groups": groups, "iat": now(), "exp": now() + 300})
+            "email_verified": true, "groups": groups, "iat": now(), "exp": now() + 300})
     }
 }
 
@@ -192,7 +192,7 @@ async fn id_tokens_sign_people_in_with_the_roles_their_groups_grant() {
     assert_eq!(me["roles"], json!(["risk", "viewer"]));
     assert_eq!(me["teams"], json!(["grc"]));
 
-    // Refused: no mapped group, another audience, expired, an unknown key.
+    // Refused: no mapped group, another audience, expired, an unknown key, unverified or omitted email_verified.
     let mut refused = vec![idp.sign("k1", &idp.claims(&["unmapped"]))];
     let mut other = idp.claims(&["grc-risk"]);
     other["aud"] = json!("another-app");
@@ -200,6 +200,12 @@ async fn id_tokens_sign_people_in_with_the_roles_their_groups_grant() {
     let mut expired = idp.claims(&["grc-risk"]);
     expired["exp"] = json!(now() - 3600);
     refused.push(idp.sign("k1", &expired));
+    let mut unverified = idp.claims(&["grc-risk"]);
+    unverified["email_verified"] = json!(false);
+    refused.push(idp.sign("k1", &unverified));
+    let mut omitted = idp.claims(&["grc-risk"]);
+    omitted.as_object_mut().unwrap().remove("email_verified");
+    refused.push(idp.sign("k1", &omitted));
     refused.push(idp.sign("k9", &idp.claims(&["grc-risk"])));
     for token in &refused {
         assert_eq!(get_json(&base, "/api/me", Some(token)).await.0, 401);

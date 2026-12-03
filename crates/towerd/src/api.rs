@@ -958,7 +958,7 @@ async fn decide_waiver<S: DocumentStore, L: AppendLog>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FleetRevocation {
-    /// `agent`, `capability`, `pack`, `adapter` or `principal`.
+    /// `agent`, `capability`, `pack`, `adapter`, `principal`, `user` or `delegation`.
     kind: String,
     target: String,
     reason: String,
@@ -989,7 +989,7 @@ pub(crate) fn revocation_targets<S, L>(
 ) -> Result<Vec<Arc<crate::source::Source>>, ApiError> {
     if !FLEET_KINDS.contains(&kind) || target.is_empty() || reason.trim().is_empty() {
         return Err(ApiError::bad(
-            "kind (agent|capability|pack|adapter|principal), target and reason are required",
+            "kind (agent|capability|pack|adapter|principal|user|delegation), target and reason are required",
         ));
     }
     let targets: Vec<Arc<crate::source::Source>> = t
