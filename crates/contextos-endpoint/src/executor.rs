@@ -282,12 +282,23 @@ pub fn run(config: &ExecutorConfig, ticket: &Ticket) -> (Outcome, Vec<u8>, Vec<u
     let read_out = std::thread::spawn(move || drain(out.as_mut()));
     let read_err = std::thread::spawn(move || drain(err.as_mut()));
     let deadline = Instant::now() + Duration::from_secs(config.timeout_secs);
+    // The whole process group: a command's children must not outlive it, and a
+    // background job left holding the output pipes would otherwise keep the readers
+    // (and the hook) waiting. `--` makes the negative pid a group on every `kill`.
+    let kill_group = || {
+        let _ = Command::new("kill")
+            .args(["-KILL", "--", &format!("-{pid}")])
+            .stderr(Stdio::null())
+            .status();
+    };
     let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
+            Ok(Some(status)) => {
+                kill_group();
+                break Some(status);
+            }
             Ok(None) if Instant::now() >= deadline => {
-                // The whole process group: a command's children must not outlive it.
-                let _ = Command::new("kill").args(["-KILL", &format!("-{pid}")]).status();
+                kill_group();
                 let _ = child.kill();
                 let _ = child.wait();
                 break None;
@@ -371,6 +382,16 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(10));
         let (outcome, _, _) = run(&config, &ticket("exit 3", &std::env::temp_dir()));
         assert_eq!(outcome, Outcome::Failed { code: 3 });
+        // A background job left holding the output does not keep the run open.
+        let config = ExecutorConfig {
+            timeout_secs: 20,
+            ..ExecutorConfig::default()
+        };
+        let started = Instant::now();
+        let (outcome, out, _) = run(&config, &ticket("sleep 30 & echo done", &std::env::temp_dir()));
+        assert_eq!(outcome, Outcome::Completed { code: 0 });
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "done");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[cfg(target_os = "macos")]

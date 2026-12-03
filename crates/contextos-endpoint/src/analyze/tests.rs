@@ -6,6 +6,9 @@ use crate::observation::{OpKind, ResourceKind, Sink};
 /// A scratch home with a repository, a kubeconfig and a Terraform workspace.
 pub(crate) struct Fixture {
     pub home: PathBuf,
+    /// A writable scratch root outside the home (the system temp directory may hold
+    /// the home itself, as `/tmp` does on Linux).
+    pub scratch: PathBuf,
     pub repo: PathBuf,
     pub catalog: Catalog,
 }
@@ -16,6 +19,8 @@ impl Fixture {
         let _ = std::fs::remove_dir_all(&base);
         let home = crate::paths::canonicalize_lenient(&base.join("home"));
         let repo = home.join("src/app");
+        let scratch = crate::paths::canonicalize_lenient(&base.join("scratch"));
+        std::fs::create_dir_all(&scratch).unwrap();
         std::fs::create_dir_all(repo.join(".git")).unwrap();
         std::fs::create_dir_all(home.join(".kube")).unwrap();
         std::fs::create_dir_all(repo.join("infra/.terraform")).unwrap();
@@ -36,7 +41,12 @@ impl Fixture {
             home: Some(home.clone()),
             ..Catalog::default()
         };
-        Self { home, repo, catalog }
+        Self {
+            home,
+            scratch,
+            repo,
+            catalog,
+        }
     }
 
     pub(crate) fn analyze(&self, command: &str) -> Analysis {
@@ -49,7 +59,7 @@ impl Fixture {
         let ctx = Context {
             cwd: self.repo.clone(),
             home: Some(self.home.clone()),
-            roots: vec![self.repo.clone(), PathBuf::from("/tmp")],
+            roots: vec![self.repo.clone(), self.scratch.clone()],
             catalog: &self.catalog,
             env: &env,
             environments: &environments,
@@ -96,7 +106,7 @@ fn printing_credentials_is_a_flow_to_the_transcript() {
     let f = Fixture::new("print");
     let a = f.analyze("cat .env.production");
     assert!(a.flows.iter().any(|fl| fl.sink == Sink::Transcript));
-    let a = f.analyze("cat .env.production > /tmp/copy");
+    let a = f.analyze(&format!("cat .env.production > {}/copy", f.scratch.display()));
     assert!(!a.flows.iter().any(|fl| fl.sink == Sink::Transcript));
     let a = f.analyze("echo $STRIPE_SECRET_KEY");
     assert!(a.has(OpKind::DumpEnvironment));
