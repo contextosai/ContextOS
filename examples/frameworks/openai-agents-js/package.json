@@ -5,5 +5,9 @@
   "dependencies": {
     "@openai/agents": "0.22.0",
     "zod": "4.6.7"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.0",
+    "tar": "8.0.2"
   }
 }
