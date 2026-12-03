@@ -20,6 +20,7 @@ contextos-store = { path = "crates/contextos-store" }
 contextos-audit = { path = "crates/contextos-audit" }
 contextos-gateway = { path = "crates/contextos-gateway" }
 contextos-adapters = { path = "crates/contextos-adapters" }
+contextos-endpoint = { path = "crates/contextos-endpoint" }
 contextos-embed = { path = "crates/contextos-embed", default-features = false }
 serde = { version = "1", features = ["derive"] }
 schemars = "1.2"

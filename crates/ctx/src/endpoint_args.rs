@@ -1,0 +1,186 @@
+//! Arguments of `ctx endpoint`: ContextOS for coding agents on this machine.
+
+use std::path::PathBuf;
+
+use clap::{Subcommand, ValueEnum};
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Agent {
+    ClaudeCode,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Scope {
+    /// `~/.claude/settings.json`: this user, every project.
+    User,
+    /// `.claude/settings.json` in the repository.
+    Project,
+    /// Managed settings, which a user cannot override: printed for an administrator
+    /// or MDM to install, never written.
+    Managed,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Reconciled {
+    /// The held action took effect.
+    Applied,
+    /// The held action did not take effect.
+    NotApplied,
+}
+
+#[derive(Subcommand)]
+pub enum EndpointCommand {
+    /// Answer one agent hook event read from standard input (run by the agent).
+    Hook { agent: Agent },
+    /// Analyse and decide one proposed tool call without recording it.
+    Check {
+        /// A shell command (shorthand for `--tool Bash --input '{"command": …}'`).
+        #[arg(long, conflicts_with_all = ["tool", "input"])]
+        command: Option<String>,
+        #[arg(long)]
+        tool: Option<String>,
+        /// The tool input as JSON.
+        #[arg(long)]
+        input: Option<String>,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        /// Decide with this session's labels and holds.
+        #[arg(long)]
+        session: Option<String>,
+    },
+    /// Run a decided command from its ticket (the executor route rewrites calls to this).
+    Exec {
+        #[arg(long)]
+        ticket: String,
+    },
+    /// Coverage of the agents on this machine, the policy in force, holds and authorizations.
+    Status {
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+    /// Install the agent integration's hooks.
+    Install {
+        agent: Agent,
+        #[arg(long, value_enum, default_value = "user")]
+        scope: Scope,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        /// Seconds the agent waits for each hook answer.
+        #[arg(long, default_value_t = 30)]
+        timeout: u64,
+    },
+    /// Remove the agent integration's hooks.
+    Uninstall {
+        agent: Agent,
+        #[arg(long, value_enum, default_value = "user")]
+        scope: Scope,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+    /// Grant a task explicit authority: the environments and operations it may change.
+    Authorize {
+        /// What the task is, in your words.
+        #[arg(long)]
+        task: String,
+        /// An environment the task may change (repeatable).
+        #[arg(long = "env")]
+        environments: Vec<String>,
+        /// A consequential operation it may perform: cloud_mutate, cloud_destroy,
+        /// git_push, publish, network_upload (repeatable).
+        #[arg(long = "op")]
+        operations: Vec<String>,
+        /// The repository it applies to (default: the current one).
+        #[arg(long)]
+        repo: Option<PathBuf>,
+        /// How long it lasts (`30m`, `2h`, `1d`).
+        #[arg(long = "for", default_value = "2h")]
+        duration: String,
+    },
+    /// Revoke a task authorization.
+    Revoke { id: String },
+    /// Approve one exact action by its digest, once.
+    Approve {
+        digest: String,
+        #[arg(long = "for", default_value = "10m")]
+        duration: String,
+        #[arg(long, default_value = "")]
+        note: String,
+    },
+    /// List actions held because their outcome is unknown.
+    Holds,
+    /// Resolve a hold after checking what happened.
+    Reconcile {
+        hold: String,
+        #[arg(long, value_enum)]
+        outcome: Reconciled,
+        /// What you checked (a deployment's revision, a remote's commit).
+        #[arg(long)]
+        evidence: String,
+    },
+    /// Pin or inspect MCP server configurations.
+    Mcp {
+        #[command(subcommand)]
+        command: McpCommand,
+    },
+    /// Sign, trust, install or show endpoint policies.
+    Policy {
+        #[command(subcommand)]
+        command: PolicyCommand,
+    },
+    /// Verify a session journal's hash chain.
+    Journal { session: String },
+}
+
+#[derive(Subcommand)]
+pub enum McpCommand {
+    /// Pin the current configuration of servers (all when none named).
+    Pin {
+        #[arg(long = "server")]
+        servers: Vec<String>,
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+    /// Each configured server against its pin.
+    Status {
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum PolicyCommand {
+    /// Wrap a policy in a signed bundle (the seed is read from an environment variable).
+    Sign {
+        policy: PathBuf,
+        #[arg(long)]
+        issuer: String,
+        #[arg(long)]
+        kid: String,
+        #[arg(long, default_value = "CONTEXTOS_POLICY_SEED")]
+        seed_env: String,
+        /// How long endpoints may use it without a newer bundle (`72h`).
+        #[arg(long = "valid-for", default_value = "72h")]
+        valid_for: String,
+        /// The fleet kill switch: deny every action but reads.
+        #[arg(long)]
+        suspend: bool,
+    },
+    /// The public key for a signing seed, to pass to `trust` on each endpoint.
+    Key {
+        #[arg(long)]
+        kid: String,
+        #[arg(long, default_value = "CONTEXTOS_POLICY_SEED")]
+        seed_env: String,
+    },
+    /// Trust a key for policy bundles.
+    Trust {
+        #[arg(long)]
+        kid: String,
+        #[arg(long)]
+        public_key: String,
+    },
+    /// Install a signed bundle after verifying it under the trusted keys.
+    Install { bundle: PathBuf },
+    /// The policy in force, its source and digest.
+    Show,
+}

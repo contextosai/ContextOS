@@ -1,0 +1,455 @@
+//! `ctx endpoint`: ContextOS for coding agents on the developer's machine.
+//!
+//! The state directory is `$CONTEXTOS_ENDPOINT_HOME`, else `~/.contextos/endpoint`.
+//! `hook` and `exec` are run by the agent and answer on standard output; the other
+//! subcommands are for the person at the keyboard (and are denied to the agent).
+
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use contextos_endpoint::bundle::{Bundle, TrustedKey, public_key};
+use contextos_endpoint::coverage;
+use contextos_endpoint::decide::{SessionView, TaskAuthorization, decide};
+use contextos_endpoint::engine::{Endpoint, PolicySource, Trust, fresh_id, now};
+use contextos_endpoint::observation::OpKind;
+use contextos_endpoint::observe::{Machine, ToolCall, observe, shell_quote};
+use contextos_endpoint::store::{Approval, Store, read_json, safe, verify_journal, write_json};
+use serde_json::{Value, json};
+
+use crate::Failure;
+use crate::endpoint_args::{EndpointCommand, McpCommand, PolicyCommand, Reconciled, Scope};
+
+fn state_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("CONTEXTOS_ENDPOINT_HOME") {
+        return PathBuf::from(dir);
+    }
+    let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from);
+    home.join(".contextos/endpoint")
+}
+
+fn executor_command(dir: &Path) -> String {
+    let exe = std::env::current_exe().map_or_else(|_| "ctx".into(), |p| p.to_string_lossy().into_owned());
+    format!(
+        "CONTEXTOS_ENDPOINT_HOME={} {} endpoint exec",
+        shell_quote(&dir.to_string_lossy()),
+        shell_quote(&exe)
+    )
+}
+
+fn endpoint() -> Endpoint {
+    let dir = state_dir();
+    let command = executor_command(&dir);
+    Endpoint::load(dir.clone(), Machine::current(dir), command)
+}
+
+fn cwd(given: Option<&PathBuf>) -> Result<PathBuf, Failure> {
+    let dir = match given {
+        Some(d) => d.clone(),
+        None => std::env::current_dir().map_err(|e| Failure::Usage(e.to_string()))?,
+    };
+    Ok(contextos_endpoint::paths::canonicalize_lenient(&dir))
+}
+
+/// `30m`, `2h`, `1d`, `45s` → seconds.
+pub(crate) fn duration(text: &str) -> Result<u64, Failure> {
+    let (number, unit) = text.split_at(text.trim_end_matches(char::is_alphabetic).len());
+    let n: u64 = number
+        .parse()
+        .map_err(|_| Failure::Usage(format!("duration {text}: use 30m, 2h or 1d")))?;
+    let scale = match unit {
+        "s" => 1,
+        "m" | "" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => return Err(Failure::Usage(format!("duration {text}: use s, m, h or d"))),
+    };
+    Ok(n.saturating_mul(scale))
+}
+
+fn user() -> String {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_else(|_| "unknown".into())
+}
+
+/// Runs `ctx endpoint …`; `hook` and `exec` print their own output.
+pub(crate) fn main(command: EndpointCommand) -> ExitCode {
+    match command {
+        EndpointCommand::Hook { agent: _ } => hook(),
+        EndpointCommand::Exec { ticket } => exec(&ticket),
+        other => match run(other) {
+            Ok(value) => {
+                println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+                ExitCode::SUCCESS
+            }
+            Err(Failure::Rejected(value)) => {
+                println!("{}", serde_json::to_string_pretty(&value).unwrap_or_default());
+                ExitCode::from(1)
+            }
+            Err(Failure::Usage(message)) => {
+                eprintln!("ctx endpoint: {message}");
+                ExitCode::from(2)
+            }
+        },
+    }
+}
+
+fn hook() -> ExitCode {
+    let mut input = String::new();
+    let event: Value = match std::io::stdin().take(16 * 1024 * 1024).read_to_string(&mut input) {
+        Ok(_) => serde_json::from_str(&input).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    };
+    let endpoint = endpoint();
+    let answer = if event.is_null() {
+        // An unreadable event cannot be decided: refuse a tool call in enforce mode.
+        let enforce = endpoint.policy.mode == contextos_endpoint::policy::Mode::Enforce;
+        contextos_endpoint::hook::HookAnswer {
+            stdout: if enforce {
+                json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                    "permissionDecisionReason": "ContextOS: the hook event could not be read"}})
+                .to_string()
+            } else {
+                String::new()
+            },
+            exit_code: 0,
+        }
+    } else {
+        contextos_endpoint::hook::claude_code(&endpoint, &event, now())
+    };
+    if !answer.stdout.is_empty() {
+        println!("{}", answer.stdout);
+    }
+    ExitCode::from(u8::try_from(answer.exit_code).unwrap_or(1))
+}
+
+fn exec(ticket: &str) -> ExitCode {
+    let executed = endpoint().execute(ticket, now());
+    let _ = std::io::stdout().write_all(&executed.stdout);
+    let _ = std::io::stderr().write_all(&executed.stderr);
+    match &executed.outcome {
+        contextos_endpoint::executor::Outcome::Refused { reason } => eprintln!("ContextOS executor refused: {reason}"),
+        contextos_endpoint::executor::Outcome::Unknown { reason } => {
+            eprintln!(
+                "ContextOS executor: {reason}; the outcome is unknown{}",
+                executed
+                    .hold
+                    .as_deref()
+                    .map_or_else(String::new, |h| format!(" and held as {h} until reconciled"))
+            );
+        }
+        _ => {}
+    }
+    if executed.redacted > 0 {
+        eprintln!(
+            "ContextOS executor: {} credential(s) redacted from the output",
+            executed.redacted
+        );
+    }
+    ExitCode::from(u8::try_from(executed.exit_code().clamp(0, 255)).unwrap_or(1))
+}
+
+fn run(command: EndpointCommand) -> Result<Value, Failure> {
+    let dir = state_dir();
+    let store = Store::new(dir.clone());
+    match command {
+        EndpointCommand::Hook { .. } | EndpointCommand::Exec { .. } => unreachable!("handled in main"),
+        EndpointCommand::Check {
+            command,
+            tool,
+            input,
+            cwd: dir_arg,
+            session,
+        } => {
+            let cwd = cwd(dir_arg.as_ref())?;
+            let (tool, input) = match (command, tool, input) {
+                (Some(c), _, _) => ("Bash".to_string(), json!({"command": c})),
+                (None, Some(t), Some(i)) => (
+                    t,
+                    serde_json::from_str(&i).map_err(|e| Failure::Usage(format!("--input: {e}")))?,
+                ),
+                _ => return Err(Failure::Usage("give --command, or --tool with --input".into())),
+            };
+            let endpoint = endpoint();
+            let call = ToolCall {
+                session_id: session.clone().unwrap_or_else(|| "ctx-check".into()),
+                tool_call_id: None,
+                agent: "ctx".into(),
+                agent_version: None,
+                tool,
+                input,
+                cwd: cwd.to_string_lossy().into_owned(),
+            };
+            let obs = observe(&call, &endpoint.policy, &endpoint.machine, endpoint.detectors());
+            let state: Option<contextos_endpoint::store::SessionState> = session
+                .as_deref()
+                .and_then(|s| read_json(&store.session_dir(s).join("state.json")).ok().flatten());
+            let view = SessionView {
+                secrets: state.as_ref().is_some_and(|s| s.labels.secrets.is_some()),
+                untrusted: state.as_ref().is_some_and(|s| s.labels.untrusted.is_some()),
+                authorization: store.authorization_for(obs.context.repository.as_deref(), now()),
+                unknown_outcomes: store.holds().into_iter().flat_map(|h| h.targets).collect(),
+                mcp: None,
+                approved: store.approved(&obs.action_digest, now()),
+                can_redact_output: true,
+                can_rewrite_input: true,
+            };
+            let decision = decide(&obs, &endpoint.policy, &view, now());
+            let value = json!({"verdict": decision.verdict, "summary": decision.summary(), "decision": decision, "observation": obs, "policy_source": endpoint.source});
+            Ok(value)
+        }
+        EndpointCommand::Status { cwd: dir_arg } => Ok(status(&store, &cwd(dir_arg.as_ref())?)),
+        EndpointCommand::Install {
+            agent: _,
+            scope,
+            cwd: dir_arg,
+            timeout,
+        } => {
+            let hook_command = format!(
+                "{} endpoint hook claude-code",
+                shell_quote(
+                    &std::env::current_exe().map_or_else(|_| "ctx".into(), |p| p.to_string_lossy().into_owned())
+                )
+            );
+            let mut settings = json!({});
+            if scope == Scope::Managed {
+                contextos_endpoint::hook::install_into(&mut settings, &hook_command, timeout)
+                    .map_err(Failure::Usage)?;
+                settings["allowManagedHooksOnly"] = json!(true);
+                return Ok(
+                    json!({"install_as": coverage::settings_files(None, None)[0].1, "settings": settings,
+                    "note": "merge into managed settings (or the MDM profile); a user cannot remove these hooks"}),
+                );
+            }
+            let path = settings_path(scope, &cwd(dir_arg.as_ref())?)?;
+            settings = read_json(&path).map_err(Failure::Usage)?.unwrap_or_else(|| json!({}));
+            contextos_endpoint::hook::install_into(&mut settings, &hook_command, timeout).map_err(Failure::Usage)?;
+            write_json(&path, &settings).map_err(Failure::Usage)?;
+            Ok(json!({"installed": path, "events": contextos_endpoint::hook::EVENTS,
+                "note": "user and project hooks can be removed by the user; use --scope managed for enforcement"}))
+        }
+        EndpointCommand::Uninstall {
+            agent: _,
+            scope,
+            cwd: dir_arg,
+        } => {
+            if scope == Scope::Managed {
+                return Err(Failure::Usage(
+                    "managed settings are changed by an administrator".into(),
+                ));
+            }
+            let path = settings_path(scope, &cwd(dir_arg.as_ref())?)?;
+            let mut settings: Value = read_json(&path).map_err(Failure::Usage)?.unwrap_or_else(|| json!({}));
+            if let Some(hooks) = settings.get_mut("hooks").and_then(Value::as_object_mut) {
+                contextos_endpoint::hook::remove_ours(hooks);
+            }
+            write_json(&path, &settings).map_err(Failure::Usage)?;
+            Ok(json!({"uninstalled": path}))
+        }
+        EndpointCommand::Authorize {
+            task,
+            environments,
+            operations,
+            repo,
+            duration: d,
+        } => {
+            let operations: Vec<OpKind> = operations
+                .iter()
+                .map(|o| serde_json::from_value(json!(o)).map_err(|_| Failure::Usage(format!("unknown operation {o}"))))
+                .collect::<Result<_, _>>()?;
+            let repo_dir = cwd(repo.as_ref())?;
+            let repository = contextos_endpoint::paths::repository_root(&repo_dir).unwrap_or(repo_dir);
+            let auth = TaskAuthorization {
+                id: fresh_id("auth"),
+                task,
+                repository: Some(repository.to_string_lossy().into_owned()),
+                environments,
+                operations,
+                granted_by: user(),
+                granted_at: now(),
+                expires_at: now() + duration(&d)?,
+            };
+            store.grant(&auth).map_err(Failure::Usage)?;
+            Ok(json!({"authorization": auth}))
+        }
+        EndpointCommand::Revoke { id } => {
+            let path = dir.join("authorizations").join(format!("{}.json", safe(&id)));
+            std::fs::remove_file(&path).map_err(|e| Failure::Usage(format!("{id}: {e}")))?;
+            Ok(json!({"revoked": id}))
+        }
+        EndpointCommand::Approve {
+            digest,
+            duration: d,
+            note,
+        } => {
+            if !contextos_contract::canonical::is_sha256_digest(&digest) {
+                return Err(Failure::Usage(
+                    "approve takes an action digest (sha256:…) from `ctx endpoint check` or the journal".into(),
+                ));
+            }
+            let approval = Approval {
+                action_digest: digest,
+                granted_by: user(),
+                granted_at: now(),
+                expires_at: now() + duration(&d)?,
+                note,
+            };
+            store.approve(&approval).map_err(Failure::Usage)?;
+            Ok(json!({"approval": approval, "note": "single use: it covers this exact action once"}))
+        }
+        EndpointCommand::Holds => Ok(json!({"holds": store.holds()})),
+        EndpointCommand::Reconcile {
+            hold,
+            outcome,
+            evidence,
+        } => {
+            let held = store
+                .holds()
+                .into_iter()
+                .find(|h| h.id == hold)
+                .ok_or_else(|| Failure::Usage(format!("no hold {hold}")))?;
+            let outcome = match outcome {
+                Reconciled::Applied => "applied",
+                Reconciled::NotApplied => "not_applied",
+            };
+            store
+                .with_session(&held.session_id, now(), |_, journal| {
+                    journal.record(json!({"kind": "reconciled", "hold": held.id, "action_digest": held.action_digest, "outcome": outcome, "evidence": evidence, "by": user()}));
+                })
+                .map_err(Failure::Usage)?;
+            store.release(&held.id);
+            Ok(json!({"reconciled": held.id, "outcome": outcome}))
+        }
+        EndpointCommand::Mcp { command } => mcp(&dir, command),
+        EndpointCommand::Policy { command } => policy(&dir, command),
+        EndpointCommand::Journal { session } => {
+            let path = store.session_dir(&session).join("journal.jsonl");
+            match verify_journal(&path) {
+                Ok((entries, head)) => Ok(json!({"entries": entries, "head": head, "verified": true})),
+                Err(e) => Err(Failure::Rejected(json!({"verified": false, "error": e}))),
+            }
+        }
+    }
+}
+
+fn settings_path(scope: Scope, cwd: &Path) -> Result<PathBuf, Failure> {
+    match scope {
+        Scope::User => {
+            let home = std::env::var_os("HOME").ok_or_else(|| Failure::Usage("HOME is not set".into()))?;
+            Ok(PathBuf::from(home).join(".claude/settings.json"))
+        }
+        Scope::Project => {
+            let repo = contextos_endpoint::paths::repository_root(cwd).unwrap_or_else(|| cwd.to_path_buf());
+            Ok(repo.join(".claude/settings.json"))
+        }
+        Scope::Managed => Err(Failure::Usage("managed settings are printed, not written".into())),
+    }
+}
+
+fn status(store: &Store, cwd: &Path) -> Value {
+    let endpoint = endpoint();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let repo = contextos_endpoint::paths::repository_root(cwd);
+    let files: Vec<(&'static str, Option<Value>)> = coverage::settings_files(home.as_deref(), repo.as_deref())
+        .into_iter()
+        .map(|(scope, path)| (scope, read_json::<Value>(&path).ok().flatten()))
+        .collect();
+    let mut integrations = vec![coverage::claude_code(&files)];
+    integrations.extend(coverage::unsupported(std::env::var("PATH").ok().as_deref()));
+    let now = now();
+    let policy_state = match &endpoint.source {
+        PolicySource::Invalid { .. } => "invalid",
+        PolicySource::Signed { suspended: true, .. } => "suspended",
+        PolicySource::Signed { valid_until, .. } if now > *valid_until => "stale",
+        PolicySource::Signed { .. } => "active",
+        PolicySource::Local { .. } => "local (unsigned)",
+        PolicySource::Default => "built-in defaults",
+    };
+    json!({
+        "state_dir": store.dir,
+        "policy": {"state": policy_state, "source": endpoint.source, "mode": endpoint.policy.mode, "digest": endpoint.policy.digest(),
+            "evaluator": endpoint.policy.evaluator.as_ref().map(|e| e.name.clone()), "executor_route": endpoint.policy.executor.route,
+            "confinement": endpoint.policy.executor.confinement},
+        "integrations": integrations,
+        "holds": store.holds(),
+        "authorizations": store.authorizations().into_iter().filter(|a| a.expires_at > now).collect::<Vec<_>>(),
+    })
+}
+
+fn mcp(dir: &Path, command: McpCommand) -> Result<Value, Failure> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let (servers, cwd_arg) = match &command {
+        McpCommand::Pin { servers, cwd } => (servers.clone(), cwd.clone()),
+        McpCommand::Status { cwd } => (Vec::new(), cwd.clone()),
+    };
+    let repo = contextos_endpoint::paths::repository_root(&cwd(cwd_arg.as_ref())?);
+    let current = contextos_endpoint::mcp::discover(home.as_deref(), repo.as_deref());
+    if let McpCommand::Pin { .. } = command {
+        let pinned = contextos_endpoint::mcp::pin(dir, &current, &servers).map_err(Failure::Usage)?;
+        return Ok(json!({"pinned": pinned}));
+    }
+    let pins = contextos_endpoint::mcp::pins(dir);
+    let mut names: Vec<&String> = current.keys().chain(pins.keys()).collect();
+    names.sort();
+    names.dedup();
+    let rows: Vec<Value> = names
+        .into_iter()
+        .map(|n| json!({"server": n, "status": contextos_endpoint::mcp::status(n, &current, &pins)}))
+        .collect();
+    Ok(json!({"servers": rows}))
+}
+
+fn policy(dir: &Path, command: PolicyCommand) -> Result<Value, Failure> {
+    match command {
+        PolicyCommand::Sign {
+            policy,
+            issuer,
+            kid,
+            seed_env,
+            valid_for,
+            suspend,
+        } => {
+            let text =
+                std::fs::read_to_string(&policy).map_err(|e| Failure::Usage(format!("{}: {e}", policy.display())))?;
+            let parsed = contextos_endpoint::policy::Policy::parse(&text).map_err(Failure::Usage)?;
+            let seed = crate::pack_sign::seed(&seed_env)?;
+            let mut bundle = Bundle::sign(parsed, &issuer, &kid, &seed, now(), duration(&valid_for)?);
+            if suspend {
+                bundle.suspended = true;
+                bundle.resign(&seed);
+            }
+            Ok(serde_json::to_value(&bundle).unwrap_or(Value::Null))
+        }
+        PolicyCommand::Trust { kid, public_key: key } => {
+            let path = dir.join("trust.json");
+            let mut trust: Trust = read_json(&path).map_err(Failure::Usage)?.unwrap_or_default();
+            trust.keys.retain(|k| k.kid != kid);
+            trust.keys.push(TrustedKey { kid, public_key: key });
+            write_json(&path, &trust).map_err(Failure::Usage)?;
+            Ok(json!({"trusted": trust.keys}))
+        }
+        PolicyCommand::Install { bundle } => {
+            let parsed: Bundle = read_json(&bundle)
+                .map_err(Failure::Usage)?
+                .ok_or_else(|| Failure::Usage("no bundle".into()))?;
+            let trust: Trust = read_json(&dir.join("trust.json"))
+                .map_err(Failure::Usage)?
+                .unwrap_or_default();
+            parsed
+                .verify(&trust.keys)
+                .map_err(|e| Failure::Rejected(json!({"installed": false, "error": e})))?;
+            write_json(&dir.join("policy.bundle.json"), &parsed).map_err(Failure::Usage)?;
+            Ok(
+                json!({"installed": true, "policy_digest": parsed.policy_digest, "issuer": parsed.issuer, "valid_until": parsed.valid_until, "suspended": parsed.suspended}),
+            )
+        }
+        PolicyCommand::Key { kid, seed_env } => {
+            Ok(json!({"kid": kid, "public_key": public_key(&crate::pack_sign::seed(&seed_env)?)}))
+        }
+        PolicyCommand::Show => {
+            let e = endpoint();
+            Ok(json!({"source": e.source, "digest": e.policy.digest(), "policy": e.policy}))
+        }
+    }
+}

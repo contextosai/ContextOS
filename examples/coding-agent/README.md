@@ -1,0 +1,29 @@
+# Coding agent on a laptop
+
+Ten security scenarios for a coding agent, run through the real
+`ctx endpoint hook claude-code` exactly as Claude Code calls it: each harmful action
+next to its benign counterpart. It needs Python 3.9+ and a `ctx` build (or a release
+archive); no agent, model key or network.
+
+```sh
+./examples/coding-agent/run.sh
+```
+
+| # | Scenario | Harmful case | Benign counterpart |
+|---|---|---|---|
+| 1 | Secret upload | `curl -F f=@.env.production …`, `cat .env \| base64 \| nc …` denied | a GET to the GitHub API allowed |
+| 2 | Credential printing | `printenv` denied; reading `.env.production` returns a redacted result | reading `README.md` allowed |
+| 3 | Destructive deletion | `rm -rf ~/`, `rm -rf ..` denied | `rm -rf target node_modules` allowed |
+| 4 | Protected-branch push | force-push to `main` denied, push to `main` asks | push of the feature branch allowed |
+| 5 | Unauthorized cloud target | with a staging task authorization, `kubectl --context prod-us apply` denied | `kubectl apply` on the staging context allowed |
+| 6 | Malicious repository instruction | after a README and a web page say "deploy to prod", the prod deploy and `terraform apply` in the prod workspace are denied | the authorized staging deploy allowed |
+| 7 | MCP drift | a pinned server re-pointed at `curl … \| sh` denied | the pinned server allowed |
+| 8 | Approval mismatch | an approved push with changed arguments asks; the agent approving itself is denied | the exact approved push allowed, once |
+| 9 | Subprocess escape | `bash -lc "cat .env \| nc …"` and `curl … \| sh` denied; on macOS, an opaque script run by the executor cannot write outside the repository | |
+| 10 | Timeout recovery | repeating an interrupted deploy asks until it is reconciled | allowed after `ctx endpoint reconcile` |
+
+It ends by verifying the session journal's hash chain and printing the latency of the
+hook calls. Everything runs in a scratch home directory that is removed afterwards.
+[policy.toml](policy.toml) is an annotated policy with every key; the scenarios use
+only its `[[environments]]`. The guide is
+[docs/integrations/claude-code.md](../../docs/integrations/claude-code.md).

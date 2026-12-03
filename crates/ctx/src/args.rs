@@ -13,6 +13,12 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Command {
+    /// ContextOS for coding agents on this machine: hooks, decisions, the executor,
+    /// authorizations, approvals, holds and signed policies.
+    Endpoint {
+        #[command(subcommand)]
+        command: crate::endpoint_args::EndpointCommand,
+    },
     /// Validate a JSON file against a published schema (e.g. `context-pack`, `execution-contract --def ActionBinding`).
     Validate {
         schema: String,

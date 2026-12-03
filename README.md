@@ -44,7 +44,7 @@ chosen opportunity, competing approaches and unvalidated assumptions.
 | Cloud, infrastructure and SRE | Changes during a freeze, a retried failover whose first attempt landed, an MCP tool that changed overnight | Change windows, time-boxed break-glass with after-the-fact review, environment guard, unknown outcomes held, upstream tool pins with quarantine, kill switch |
 | Finance, payments and ERP | Agents that each stay under their limit and together exceed the business one, duplicate payouts, rubber-stamped approvals | Shared ceilings across runs and replicas, intent keys, provider reconciliation, approvals bound to the exact action, review floors and approval analytics |
 | Regulated data, privacy and compliance | Personal, health or card data sent out after a prompt injection, undeclared tools and models, audits without proof | Information-flow boundaries per data category, `ctx inventory --fail-on-shadow`, legal holds, erasure by data subject, `ctx audit-pack` verified offline |
-| Autonomous coding and engineering fleets | Subagents past their model budget, delegated agents with more scope than the task, releases on one lucky run | Usage ceilings with metered overage and `ctx chargeback`, SPIFFE and delegated identity, GitHub tool presets, `ctx simulate`, `ctx reliability-gate` |
+| Autonomous coding and engineering fleets | Subagents past their model budget, delegated agents with more scope than the task, releases on one lucky run; a coding agent on a laptop uploading `.env`, force-pushing `main` or deploying where a README told it to | Usage ceilings with metered overage and `ctx chargeback`, SPIFFE and delegated identity, GitHub tool presets, `ctx simulate`, `ctx reliability-gate`; [coding-agent hooks](docs/integrations/claude-code.md) with task authorization, secret redaction and a sandboxed executor |
 
 [Use cases](docs/USE_CASES.md) links each control to the guide section that configures
 it. The examples below use a synthetic payment provider because money makes the
@@ -109,6 +109,11 @@ executables and names the alternative when it cannot.
 
 For the original authorization and duplicate-operation walkthrough, run
 `./examples/support-refund/run.sh`; see its [quickstart](examples/support-refund/README.md).
+
+For a coding agent on a developer's machine, run `./examples/coding-agent/run.sh`:
+ten scenarios (a secret upload, a force-push to `main`, a deploy redirected by a
+README, …) through the Claude Code hook integration. Follow the
+[Claude Code guide](docs/integrations/claude-code.md) to install it.
 
 For the governance console, run `./examples/tower/run.sh --serve`; a source checkout
 also needs Node.js 24 or newer to build the UI, while release archives include it prebuilt.

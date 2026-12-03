@@ -535,6 +535,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "contextos-endpoint"
+version = "0.1.0-alpha.24"
+dependencies = [
+ "base64 0.23.1",
+ "contextos-contract",
+ "ed25519-dalek",
+ "hex",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tokio",
+ "toml",
+]
+
+[[package]]
 name = "contextos-gateway"
 version = "0.1.0-alpha.24"
 dependencies = [
@@ -818,6 +835,7 @@ dependencies = [
  "clap",
  "contextos-audit",
  "contextos-contract",
+ "contextos-endpoint",
  "contextos-gateway",
  "contextos-kernel",
  "contextos-store",

@@ -19,7 +19,7 @@ in [SCOPE.md](SCOPE.md).
 | [Cloud, infrastructure and SRE](#cloud-infrastructure-and-sre) | A remediation agent changes a cluster during a freeze, retries a failover whose first attempt did land, or calls an MCP tool whose definition changed overnight | Change windows, time-boxed break-glass, environment guard, unknown outcomes held until reconciled, upstream tool pins with quarantine, kill switch |
 | [Finance, payments and ERP](#finance-payments-and-erp) | Two agents each stay under their own limit and together exceed the business one; a lost response becomes a duplicate payout; approvals are clicked through | Shared business ceilings across runs and replicas, intent keys, provider reconciliation, approvals bound to the exact action, review floors and approval analytics |
 | [Regulated data, privacy and compliance](#regulated-data-privacy-and-compliance) | An agent that read a patient record is steered into mailing it out; tools and models nobody declared appear in production; an auditor asks for proof | Information-flow boundaries per data category, shadow inventory, legal holds, erasure by data subject, signed audit packs verified offline |
-| [Autonomous coding and engineering fleets](#autonomous-coding-and-engineering-fleets) | Parallel subagents burn through model spend; a delegated agent acts with more of the repository than its task needs; a new agent version ships on one lucky run | Usage ceilings per agent and tenant with metered overage and chargeback, workload-bound identity and delegation, presets for GitHub tools, reliability gates, simulation on recorded traffic |
+| [Autonomous coding and engineering fleets](#autonomous-coding-and-engineering-fleets) | Parallel subagents burn through model spend; a delegated agent acts with more of the repository than its task needs; a new agent version ships on one lucky run | Usage ceilings per agent and tenant with metered overage and chargeback, workload-bound identity and delegation, presets for GitHub tools, reliability gates, simulation on recorded traffic, coding-agent hooks and a sandboxed executor on the developer's machine |
 
 The same gateway, pack format, audit chain and Tower findings serve all four. A
 deployment can start with one workload and add the others as packs.
@@ -125,7 +125,15 @@ controls are cost, scope and release evidence.
   [Simulate](GUIDE.md#simulate-a-pack-change-on-recorded-traffic),
   [reliability](GUIDE.md#gate-on-reliability)
 
-Run it: `./examples/evaluation-loop/run.sh`, `./examples/agent-loop/run.sh`.
+- **Coding agents on the developer's machine.** Claude Code hooks decide each shell
+  command, edit, fetch and MCP call: secrets kept from leaving, protected branches and
+  production contexts held to an explicit task authorization, approvals bound to one
+  exact action, unknown outcomes held, and an optional executor that runs the decided
+  command in a sandbox. [Guide](integrations/claude-code.md),
+  [design](design/coding-agents.md)
+
+Run it: `./examples/evaluation-loop/run.sh`, `./examples/agent-loop/run.sh`,
+`./examples/coding-agent/run.sh`.
 
 ## Start with your own traffic
 
