@@ -1,0 +1,334 @@
+//! Git: where a push goes, whether it rewrites or deletes the remote branch, hooks
+//! skipped, work discarded and sensitive files staged.
+
+use std::path::{Path, PathBuf};
+
+use super::{Analysis, Context, Facts, identity, sensitive_read};
+use crate::observation::{Evidence, OpKind, Resource, ResourceKind, Sink};
+use crate::paths::{repository_root, resolve};
+use crate::shell::{Simple, Word};
+
+/// Global options of `git` that take a value.
+const GLOBAL_VALUED: &[&str] = &["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"];
+
+/// What `.git/config` and `HEAD` say about a repository.
+#[derive(Debug, Default)]
+pub(crate) struct RepoFacts {
+    pub remotes: Vec<(String, String)>,
+    /// `branch.<name>.remote` entries.
+    pub upstreams: Vec<(String, String)>,
+    pub branch: Option<String>,
+}
+
+/// The directory holding the repository's config (the common dir of a worktree).
+fn git_dir(root: &Path) -> Option<PathBuf> {
+    let dot = root.join(".git");
+    if dot.is_dir() {
+        return Some(dot);
+    }
+    let text = std::fs::read_to_string(&dot).ok()?;
+    let dir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
+    let dir = if dir.is_absolute() { dir } else { root.join(dir) };
+    Some(dir)
+}
+
+pub(crate) fn repo_facts(root: &Path) -> RepoFacts {
+    let mut facts = RepoFacts::default();
+    let Some(dir) = git_dir(root) else {
+        return facts;
+    };
+    if let Ok(head) = std::fs::read_to_string(dir.join("HEAD")) {
+        facts.branch = head.trim().strip_prefix("ref: refs/heads/").map(str::to_string);
+    }
+    let common = std::fs::read_to_string(dir.join("commondir"))
+        .ok()
+        .map(|c| {
+            let c = PathBuf::from(c.trim());
+            if c.is_absolute() { c } else { dir.join(c) }
+        })
+        .unwrap_or(dir);
+    let Ok(config) = std::fs::read_to_string(common.join("config")) else {
+        return facts;
+    };
+    let mut section: Option<(String, String)> = None;
+    for line in config.lines() {
+        let line = line.trim();
+        if let Some(header) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = header
+                .split_once(' ')
+                .map(|(kind, name)| (kind.to_string(), name.trim_matches('"').to_string()));
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim().to_string());
+        match &section {
+            Some((kind, name)) if kind == "remote" && key == "url" => facts.remotes.push((name.clone(), value)),
+            Some((kind, name)) if kind == "branch" && key == "remote" => facts.upstreams.push((name.clone(), value)),
+            _ => {}
+        }
+    }
+    facts
+}
+
+/// The host of a Git URL (`https://host/…`, `git@host:…`, `ssh://git@host/…`).
+#[must_use]
+pub fn url_host(url: &str) -> Option<String> {
+    if let Some((_, rest)) = url.split_once("://") {
+        let authority = rest.split('/').next()?;
+        let host = authority.rsplit('@').next()?;
+        return Some(host.split(':').next()?.to_ascii_lowercase());
+    }
+    let (left, _) = url.split_once(':')?;
+    let host = left.rsplit('@').next()?;
+    (!host.is_empty() && !host.contains('/')).then(|| host.to_ascii_lowercase())
+}
+
+pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
+    let args = &simple.argv;
+    let mut dir = cwd.to_path_buf();
+    let mut i = 1;
+    while i < args.len() {
+        let t = args[i].text.as_str();
+        if t == "-C" {
+            if let Some(d) = args.get(i + 1) {
+                dir = resolve(&d.text, cwd, ctx.home.as_deref()).lexical;
+            }
+            i += 2;
+            continue;
+        }
+        if t == "-c" {
+            if let Some(setting) = args.get(i + 1) {
+                let lower = setting.text.to_ascii_lowercase();
+                if lower.starts_with("core.hookspath") {
+                    out.op(OpKind::GitSkipHooks, Some(setting.text.clone()), Evidence::Declared);
+                }
+                if lower.starts_with("core.sshcommand")
+                    || lower.starts_with("core.fsmonitor")
+                    || lower.starts_with("alias.")
+                {
+                    out.op(OpKind::DynamicCode, Some(setting.text.clone()), Evidence::Unresolved);
+                    out.unresolved(format!("git -c {} runs a configured command", setting.text));
+                }
+            }
+            i += 2;
+            continue;
+        }
+        if GLOBAL_VALUED.contains(&t) {
+            i += 2;
+            continue;
+        }
+        if t.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    let Some(sub) = args.get(i) else {
+        return;
+    };
+    let rest: Vec<&Word> = args[i + 1..].iter().collect();
+    let flag = |names: &[&str]| {
+        rest.iter().any(|w| {
+            names
+                .iter()
+                .any(|n| w.text == *n || w.text.starts_with(&format!("{n}=")))
+        })
+    };
+    let root = repository_root(&dir);
+    match sub.text.as_str() {
+        "push" => push(&rest, ctx, root.as_deref(), out),
+        "commit" | "merge" | "rebase" | "am" | "cherry-pick" | "revert" => {
+            if flag(&["--no-verify"]) || (sub.text == "commit" && rest.iter().any(|w| w.text == "-n")) {
+                out.op(OpKind::GitSkipHooks, Some(sub.text.clone()), Evidence::Declared);
+            }
+        }
+        "add" | "stage" => {
+            for word in rest.iter().filter(|w| !w.text.starts_with('-')) {
+                if let Some(path) = sensitive_read(word, ctx, &dir, out) {
+                    let repo = root
+                        .as_ref()
+                        .map_or_else(String::new, |r| r.to_string_lossy().into_owned());
+                    out.flow(&path, Sink::Commit(repo), Evidence::Declared);
+                    facts.sources.retain(|s| s != &path);
+                }
+            }
+        }
+        "reset" if flag(&["--hard", "--merge", "--keep"]) => {
+            out.op(OpKind::DiscardWork, Some("reset --hard".into()), Evidence::Declared);
+        }
+        "clean"
+            if rest
+                .iter()
+                .any(|w| w.text.starts_with('-') && !w.text.starts_with("--") && w.text.contains('f'))
+                || flag(&["--force"]) =>
+        {
+            out.op(OpKind::DiscardWork, Some("clean".into()), Evidence::Declared);
+        }
+        "checkout" | "restore" if rest.iter().any(|w| w.text == "." || w.text == "--") && !flag(&["-b", "-B"]) => {
+            out.op(OpKind::DiscardWork, Some(format!("{} .", sub.text)), Evidence::Declared);
+        }
+        "stash"
+            if rest
+                .first()
+                .is_some_and(|w| matches!(w.text.as_str(), "drop" | "clear")) =>
+        {
+            out.op(OpKind::DiscardWork, Some("stash drop".into()), Evidence::Declared);
+        }
+        "branch" if flag(&["-D", "--delete"]) && flag(&["--force", "-D"]) => {
+            out.op(OpKind::DiscardWork, Some("branch -D".into()), Evidence::Declared);
+        }
+        "filter-branch" | "filter-repo" | "replace" => {
+            out.op(OpKind::DiscardWork, Some(sub.text.clone()), Evidence::Declared);
+        }
+        "config" => {
+            if rest.iter().any(|w| w.text.eq_ignore_ascii_case("core.hooksPath")) {
+                out.op(OpKind::GitSkipHooks, Some("core.hooksPath".into()), Evidence::Declared);
+            }
+            if flag(&["--global", "--system"]) && !flag(&["--get", "--list", "-l", "--get-all"]) {
+                out.op(
+                    OpKind::WriteProtected,
+                    Some("git config --global".into()),
+                    Evidence::Declared,
+                );
+            }
+        }
+        "fetch" | "pull" | "clone" | "ls-remote" => {
+            let host = rest
+                .iter()
+                .find(|w| !w.text.starts_with('-'))
+                .and_then(|w| url_host(&w.text))
+                .or_else(|| {
+                    let facts = root.as_deref().map(repo_facts)?;
+                    facts
+                        .remotes
+                        .iter()
+                        .find(|(n, _)| n == "origin")
+                        .and_then(|(_, u)| url_host(u))
+                });
+            out.op(OpKind::NetworkFetch, host, Evidence::Declared);
+        }
+        _ => {}
+    }
+}
+
+fn push(rest: &[&Word], ctx: &Context<'_>, root: Option<&Path>, out: &mut Analysis) {
+    let repo = root.map(repo_facts).unwrap_or_default();
+    let has = |names: &[&str]| {
+        rest.iter().any(|w| {
+            names
+                .iter()
+                .any(|n| w.text == *n || w.text.starts_with(&format!("{n}=")))
+        })
+    };
+    let short = |c: char| {
+        rest.iter()
+            .any(|w| w.text.starts_with('-') && !w.text.starts_with("--") && w.text.contains(c))
+    };
+    let mut force = has(&["--force", "--force-with-lease", "--force-if-includes", "--mirror"]) || short('f');
+    let delete = has(&["--delete", "--mirror", "--prune"]) || short('d');
+    if has(&["--no-verify"]) {
+        out.op(
+            OpKind::GitSkipHooks,
+            Some("push --no-verify".into()),
+            Evidence::Declared,
+        );
+    }
+    if has(&["--receive-pack", "--exec"]) {
+        out.op(
+            OpKind::DynamicCode,
+            Some("push --receive-pack".into()),
+            Evidence::Unresolved,
+        );
+    }
+    let positional: Vec<&Word> = rest.iter().copied().filter(|w| !w.text.starts_with('-')).collect();
+    let current = repo.branch.clone();
+    let remote_name = positional.first().map_or_else(
+        || {
+            current
+                .as_ref()
+                .and_then(|b| repo.upstreams.iter().find(|(n, _)| n == b).map(|(_, r)| r.clone()))
+                .unwrap_or_else(|| "origin".into())
+        },
+        |w| w.text.clone(),
+    );
+    let (url, url_evidence) = match repo.remotes.iter().find(|(n, _)| *n == remote_name) {
+        Some((_, url)) => (Some(url.clone()), Evidence::Observed),
+        None if remote_name.contains(':') || remote_name.contains('/') => {
+            (Some(remote_name.clone()), Evidence::Declared)
+        }
+        None => (None, Evidence::Unresolved),
+    };
+    out.resource(Resource {
+        kind: ResourceKind::GitRemote,
+        value: remote_name.clone(),
+        canonical: url.clone(),
+        environment: None,
+        evidence: url_evidence,
+    });
+    let host = url.as_deref().and_then(url_host);
+    if let Some(host) = &host {
+        identity(ctx, ResourceKind::Host, host, url_evidence, out);
+    } else {
+        out.unresolved(format!(
+            "push remote `{remote_name}` has no URL in the repository's configuration"
+        ));
+    }
+    let mut branches = Vec::new();
+    let refspecs: Vec<&Word> = positional.iter().skip(1).copied().collect();
+    if refspecs.is_empty() || has(&["--all", "--mirror"]) {
+        match &current {
+            Some(branch) if !has(&["--all", "--mirror"]) => branches.push((branch.clone(), Evidence::Observed)),
+            _ => {
+                branches.push(("*".into(), Evidence::Unresolved));
+                out.unresolved("push updates every branch, or the current branch is unknown");
+            }
+        }
+    }
+    let mut deleted = Vec::new();
+    for spec in refspecs {
+        if spec.dynamic {
+            branches.push((spec.text.clone(), Evidence::Unresolved));
+            continue;
+        }
+        let mut text = spec.text.as_str();
+        if let Some(stripped) = text.strip_prefix('+') {
+            force = true;
+            text = stripped;
+        }
+        let (src, dst) = text.split_once(':').unwrap_or((text, text));
+        let dst = if dst == "HEAD" || dst.is_empty() && !text.starts_with(':') {
+            current.clone().unwrap_or_else(|| src.to_string())
+        } else {
+            dst.to_string()
+        };
+        let dst = if dst == "HEAD" {
+            current.clone().unwrap_or(dst)
+        } else {
+            dst
+        };
+        let dst = dst.trim_start_matches("refs/heads/").to_string();
+        if src.is_empty() {
+            deleted.push(dst.clone());
+        }
+        branches.push((dst, Evidence::Declared));
+    }
+    for (branch, evidence) in &branches {
+        let target = format!("{remote_name}/{branch}");
+        out.resource(Resource {
+            kind: ResourceKind::GitBranch,
+            value: branch.clone(),
+            canonical: Some(target.clone()),
+            environment: None,
+            evidence: *evidence,
+        });
+        out.op(OpKind::GitPush, Some(target.clone()), *evidence);
+        if force {
+            out.op(OpKind::GitForcePush, Some(target.clone()), *evidence);
+        }
+        if delete || deleted.contains(branch) {
+            out.op(OpKind::GitDeleteRemote, Some(target), *evidence);
+        }
+    }
+}

@@ -12,6 +12,8 @@ mod attest;
 mod audit_pack;
 mod audit_verify;
 mod chargeback;
+mod endpoint;
+mod endpoint_args;
 mod evidence_pack;
 mod flow_presets;
 mod import_cerbos;
@@ -76,6 +78,7 @@ fn schema_target(name: &str, def: Option<&str>) -> Result<SchemaTarget, Failure>
 
 fn run(command: Command) -> Result<Value, Failure> {
     match command {
+        Command::Endpoint { .. } => unreachable!("handled in main"),
         Command::Validate { schema, file, def } => {
             let target = schema_target(&schema, def.as_deref())?;
             let instance = read(&file)?;
@@ -551,6 +554,11 @@ fn run(command: Command) -> Result<Value, Failure> {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let command = match cli.command {
+        Command::Endpoint { command } => return endpoint::main(command),
+        other => other,
+    };
+    let cli = Cli { command };
     // A session prints its own answers, one JSON line each.
     if let Command::Repl { pack, run } = &cli.command {
         return match repl::run(pack, run) {

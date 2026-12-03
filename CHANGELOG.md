@@ -34,6 +34,34 @@ minor versions may break APIs and every break is listed.
 - Separation-of-duties checks in the runtime configuration compare tenant and principal
   together, and empty ids in `global_principals` or `quarantine_releasers` are refused.
 
+### Added
+
+- ContextOS for coding agents on the developer's machine (`contextos-endpoint`,
+  `ctx endpoint`; [design](docs/design/coding-agents.md),
+  [guide](docs/integrations/claude-code.md)). `ctx endpoint install claude-code`
+  installs Claude Code hooks that decide every proposed tool call locally from a
+  normalized action model: a non-expanding shell reader, file, Git, network and cloud
+  analyzers that resolve targets as the tools would, secret detectors (built-in,
+  organization patterns, named environment variables) and pipeline taint. Sensitive
+  reads are redacted from results; secrets in MCP or fetch arguments are redacted and
+  the rewritten call decided again under its own digest.
+- Task authorizations (`ctx endpoint authorize`) are the only input that expands what
+  an agent may change; repository content, tool output and the agent's words never do.
+  Approvals (`ctx endpoint approve`) bind one action digest once. Consequential actions
+  with an unknown outcome are held until `ctx endpoint reconcile`.
+- A contextual evaluator (`[evaluator]`, command or HTTPS) answering the action
+  monitor's `{"suspicion", "reason_codes"}` contract; it can only tighten a decision.
+- The controlled executor (`[executor] route`, `ctx endpoint exec`): single-use tickets
+  bound to the command and its resolved resources, re-resolved before running; a
+  scrubbed environment with scoped credentials; macOS sandbox confinement; timeouts
+  that become holds.
+- Signed endpoint policy bundles (`ctx endpoint policy sign|trust|install`) with an
+  offline verdict past `valid_until` and a suspension switch; MCP configuration pins
+  (`ctx endpoint mcp pin`); shadow mode; hash-chained session journals
+  (`ctx endpoint journal`); coverage reporting (`ctx endpoint status`).
+- `examples/coding-agent`: ten scenarios, each harmful case beside its benign
+  counterpart, through the real hook, in the gate and the release archive.
+
 ### Fixed
 
 - Fixes from a repository-wide review across the runtime, Tower, the clients, the

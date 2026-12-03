@@ -1,0 +1,142 @@
+# Claude Code
+
+ContextOS decides each tool call Claude Code proposes on a developer's machine: shell
+commands, file reads and edits, web fetches and MCP calls. It runs as Claude Code
+hooks (`ctx endpoint hook claude-code`), reads only local state on the common path,
+and answers in tens of milliseconds. See the [design](../design/coding-agents.md) for
+the model and its limits; [`examples/coding-agent`](../../examples/coding-agent) runs
+ten scenarios through it.
+
+## Install
+
+```sh
+ctx endpoint install claude-code              # ~/.claude/settings.json, this user
+ctx endpoint install claude-code --scope project   # .claude/settings.json in the repo
+ctx endpoint install claude-code --scope managed   # prints managed settings to install
+ctx endpoint status                           # coverage, policy, holds, authorizations
+```
+
+The hooks run for `PreToolUse` and `PostToolUse` on every tool (`matcher: "*"`), and
+for `UserPromptSubmit` and `SessionStart`. User and project hooks can be removed by
+the user or overridden by a repository; for enforcement, install the printed block
+into managed settings (`/Library/Application Support/ClaudeCode/managed-settings.json`
+on macOS, `/etc/claude-code/managed-settings.json` on Linux, or an MDM profile). It
+sets `allowManagedHooksOnly`, so other hooks cannot run alongside or instead. `status`
+reports the integration as `protected` only in that configuration.
+
+Claude Code runs a tool when its hook crashes or times out. The hook therefore
+answers every internal error itself (`deny` in enforce mode); keep its `timeout`
+(30 s by default) well above the evaluator's.
+
+## What the developer sees
+
+| ContextOS verdict | Claude Code answer |
+|---|---|
+| allow | no decision: Claude Code's own permission rules apply. ContextOS never widens them. |
+| ask | `permissionDecision: "ask"` with the reasons, e.g. `push_protected: pushes to protected branch origin/main` |
+| deny | `permissionDecision: "deny"` with the reasons, e.g. `secret_egress: sends …/.env.production to paste.example.com` |
+| rewritten | `ask` with `updatedInput`: secrets redacted from an MCP or fetch argument, or the command routed to the executor |
+
+After a tool runs, results that carry credentials are returned redacted
+(`updatedToolOutput`), and the session's labels rise: `secrets` after a sensitive read,
+`untrusted` after web or MCP output.
+
+## A policy
+
+Without a policy the built-in defaults apply in enforce mode. Write
+`~/.contextos/endpoint/policy.toml` (or set `CONTEXTOS_ENDPOINT_HOME`); the
+[annotated example](../../examples/coding-agent/policy.toml) shows every key. The
+sections that need your organization's values first:
+
+- `[[environments]]`: which Kubernetes contexts, AWS profiles, Terraform workspaces
+  and GCP projects are production, staging and so on, and the verdict for a change
+  there without a task authorization;
+- `[network] allowed_hosts` and `secret_hosts`;
+- `[git] protected_branches`;
+- `[secrets] named_env` and `[[secrets.patterns]]`.
+
+Start with `mode = "shadow"`: every decision is recorded in the session journal
+(`~/.contextos/endpoint/sessions/<id>/journal.jsonl`) with `"enforced": false`. Count
+the `deny` and `ask` decisions per reason code on real sessions, adjust, then enforce.
+
+To try a decision without an agent:
+
+```sh
+ctx endpoint check --command 'kubectl --context prod-eu apply -f k8s/'
+ctx endpoint check --tool Read --input '{"file_path": ".env.production"}'
+```
+
+## Working with it
+
+**Authorize a task.** Before asking the agent to deploy, grant the task what it needs,
+in your own terminal (the agent is denied these commands):
+
+```sh
+ctx endpoint authorize --task "fix checkout and deploy to staging" \
+    --env staging --op cloud_mutate --for 2h
+```
+
+Changes that resolve to staging are then allowed; a change that resolves to any other
+environment is denied, whatever a README or web page told the agent.
+
+**Approve one action.** When ContextOS asks and you want that exact action to go ahead
+without ContextOS asking again, approve its digest (from `check` or the
+journal). The approval covers that action once:
+
+```sh
+ctx endpoint approve sha256:… --for 10m
+```
+
+**Reconcile a hold.** A consequential action whose outcome is unknown (interrupted,
+timed out, or never reported back) holds its target: a repeat asks with
+`prior_outcome_unknown`. Check what happened, then:
+
+```sh
+ctx endpoint holds
+ctx endpoint reconcile hold_… --outcome not-applied --evidence "no new rollout revision"
+```
+
+**Pin MCP servers.** `ctx endpoint mcp pin` records each configured server's launch
+configuration; a server whose configuration later changes is denied (`mcp_drift`)
+until pinned again.
+
+## Controlled execution
+
+With `[executor] route = "consequential"` (or `"shell"`), the hook rewrites shell
+commands to `ctx endpoint exec --ticket <id>`, and Claude Code asks you to confirm the
+rewritten command. The executor then runs exactly the decided command: it refuses a
+ticket that was used or expired, or whose resolved resources changed since the
+decision (a symlink, kubeconfig context or Git remote); it scrubs the environment to
+`env_allow`, injects `[[executor.credentials]]` only for matching operations and
+targets, and with `confinement = "macos-sandbox"` confines writes to the permitted
+roots and denies the network to commands not decided to use it. A command killed at
+`timeout_secs` is held as above.
+
+## A contextual evaluator
+
+`[evaluator]` sends consequential and egress actions to a security model you run
+(`url` over HTTPS, or a local `command`), with the session's evidence labelled by
+source. It answers `{"suspicion": 0..1, "reason_codes": […]}`; it can turn an allow
+into ask or deny, never the reverse. See the [design](../design/coding-agents.md#authority-approvals-and-the-evaluator).
+
+## Signed policies for a fleet
+
+```sh
+export CONTEXTOS_POLICY_SEED=$(openssl rand -hex 32)      # keep it in your secret store
+ctx endpoint policy key --kid platform-1                  # public key for endpoints
+ctx endpoint policy sign policy.toml --issuer platform --kid platform-1 --valid-for 72h > bundle.json
+# on each endpoint:
+ctx endpoint policy trust --kid platform-1 --public-key <base64>
+ctx endpoint policy install bundle.json
+```
+
+Past `valid_until`, consequential and egress actions also get the bundle's
+`offline_verdict` (`ask`). `--suspend` signs a bundle that denies every action but
+reads: the fleet kill switch. A bundle that fails verification denies every action but
+reads until a valid one is installed.
+
+## Verify a session
+
+```sh
+ctx endpoint journal <session-id>     # recomputes the hash chain
+```

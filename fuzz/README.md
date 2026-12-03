@@ -11,6 +11,7 @@ evaluator paths that structured generators rarely reach.
 | `jsonlogic` | `rule\0data` | evaluation and partial evaluation end without panicking, within their bounds |
 | `canonical_json` | JSON | RFC 8785 output parses back and is a fixed point |
 | `upstream_response` | content-type byte + body | an MCP server's JSON or SSE body yields only a well-formed response for the request's id |
+| `shell_analysis` | a command line (UTF-8) | the coding-agent shell reader and analyzers never panic on agent-controlled text, and analyse deterministically |
 
 ```sh
 rustup toolchain install nightly && cargo install cargo-fuzz

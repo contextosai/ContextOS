@@ -1,0 +1,27 @@
+//! ContextOS for coding agents: the endpoint side of the boundary.
+//!
+//! A coding agent on a developer's machine proposes shell commands, file edits and
+//! MCP calls rather than typed capabilities. This crate derives what such a call
+//! means ([`observation`], [`analyze`]), finds the secrets it would move
+//! ([`secrets`]) and decides it against the organization's policy.
+
+pub mod analyze;
+pub mod bundle;
+pub mod coverage;
+pub mod decide;
+pub mod dispatch;
+pub mod engine;
+pub mod evaluator;
+pub mod executor;
+pub mod hook;
+pub mod mcp;
+pub mod observation;
+pub mod observe;
+pub mod paths;
+pub mod policy;
+pub mod secrets;
+pub mod shell;
+pub mod store;
+
+/// The analyzer version recorded in every observation's provenance.
+pub const ANALYZER_VERSION: &str = concat!("contextos-endpoint/", env!("CARGO_PKG_VERSION"));

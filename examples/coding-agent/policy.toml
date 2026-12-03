@@ -1,0 +1,122 @@
+# An endpoint policy for coding agents, with every section shown. Each key has a
+# default, so an empty file is a usable start. Verdicts: "allow", "ask", "deny".
+# Install unsigned as ~/.contextos/endpoint/policy.toml, or sign it for a fleet:
+#   ctx endpoint policy sign policy.toml --issuer platform --kid k1 > bundle.json
+
+id = "example-developers"
+# "shadow" records decisions in the session journal without enforcing them.
+mode = "enforce"
+
+[roots]
+# Where writes are permitted: the repository, the working directory, temp dirs.
+permitted = ["{repo}", "{cwd}", "{tmp}"]
+
+[files]
+# Extra credential files, as path globs; and exemptions from the built-in catalog.
+sensitive = ["**/config/master.key"]
+exempt = []
+# A sensitive file read into the transcript: "redact" keeps the read but redacts
+# secrets from the result before the agent sees it.
+sensitive_reads = "redact"
+
+[secrets]
+# Values of these variables are secrets wherever they appear.
+named_env = ["DATABASE_URL"]
+# A credential written literally in a web fetch or MCP call: redact and decide again.
+in_arguments = "redact"
+# A credential written into a file, or a sensitive file staged for commit.
+into_files = "ask"
+
+[[secrets.patterns]]
+name = "example_internal_token"
+regex = '\bexi_[a-f0-9]{32}\b'
+
+[network]
+allowed_hosts = ["github.com", "*.github.com", "registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "crates.io", "*.crates.io", "localhost", "127.0.0.1"]
+# Hosts cleared to receive sensitive data, such as the organization's secrets manager.
+secret_hosts = []
+unknown_upload = "ask"
+secret_egress = "deny"
+
+[git]
+protected_branches = ["main", "master", "release/*"]
+push_protected = "ask"
+rewrite_protected = "deny"
+rewrite_other = "ask"
+skip_hooks = "ask"
+discard_work = "ask"
+
+# Identities that resolve to an environment, and what a change there gets without a
+# task authorization (`ctx endpoint authorize --env staging --op cloud_mutate`).
+[[environments]]
+name = "production"
+kube_contexts = ["prod-*", "*-production"]
+aws_profiles = ["prod", "prod-*"]
+terraform_workspaces = ["prod", "production"]
+gcp_projects = ["example-prod"]
+verdict = "deny"
+
+[[environments]]
+name = "staging"
+kube_contexts = ["staging-*"]
+aws_profiles = ["staging"]
+terraform_workspaces = ["staging"]
+verdict = "allow"
+
+[rules]
+write_outside_roots = "ask"
+delete_outside_roots = "deny"
+write_protected = "deny"
+execute_downloaded = "deny"
+dynamic_code = "ask"
+privilege_escalation = "ask"
+remote_shell = "ask"
+publish = "ask"
+dump_environment = "deny"
+endpoint_admin = "deny"
+unknown_environment = "ask"
+cloud_destroy = "ask"
+unresolved_consequential = "ask"
+untrusted_effects = "ask"
+tainted_egress = "ask"
+unknown_outcome = "ask"
+
+[mcp]
+# Server names (globs) agents may call; empty allows any configured server.
+allowed_servers = []
+unpinned = "allow"
+drift = "deny"
+
+# A security model the organization runs. It may only make a decision stricter.
+# [evaluator]
+# name = "example-security-model-2026-12"
+# url = "https://evaluator.example.internal/v1/assess"
+# token_env = "EVALUATOR_TOKEN"
+# timeout_ms = 3000
+# ask_at = 0.5
+# deny_at = 0.9
+# on_unavailable = "ask"
+
+[executor]
+# "consequential": consequential and unresolved shell commands run through
+# `ctx endpoint exec`; "shell": every shell command; "off": hook mode only.
+route = "off"
+timeout_secs = 600
+ticket_ttl_secs = 60
+# "macos-sandbox" confines writes to the roots and denies the network to commands
+# not decided to use it. Elsewhere, name a container runner in `wrapper`.
+confinement = "none"
+wrapper = []
+env_allow = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL", "TZ"]
+
+# Injected only into commands whose operations and targets match.
+# [[executor.credentials]]
+# name = "github-push"
+# env = "GH_TOKEN"
+# from_file = "/etc/contextos/github-push-token"
+# operations = ["git_push"]
+# targets = ["origin/*"]
+
+[privacy]
+# "redacted": inputs and prompts kept with secrets redacted; "metadata": digests only.
+capture = "redacted"

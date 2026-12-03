@@ -36,6 +36,8 @@ Key facts for agents working with this repository or a ContextOS deployment:
 
 - [Python client](https://github.com/contextosai/ContextOS/blob/main/bindings/python/README.md) (`contextos-client` on PyPI)
 - [Node client](https://github.com/contextosai/ContextOS/blob/main/bindings/node/README.md) (`contextos-client` on npm)
+- [Claude Code](https://github.com/contextosai/ContextOS/blob/main/docs/integrations/claude-code.md): ContextOS as Claude Code hooks on the developer's machine: install, policy, task authorization, approvals, holds, the executor and signed policies
+- [Coding agents design](https://github.com/contextosai/ContextOS/blob/main/docs/design/coding-agents.md): the action model, analyzers, secrets, evaluator contract, executor and their limits
 - [Framework integrations](https://github.com/contextosai/ContextOS/blob/main/docs/integrations/README.md): LangGraph, OpenAI Agents, Claude Agent SDK, CrewAI, Google ADK, Pydantic AI and others
 
 ## Agent skills
@@ -51,6 +53,7 @@ Key facts for agents working with this repository or a ContextOS deployment:
 - [Refund replay](https://github.com/contextosai/ContextOS/blob/main/examples/replay-refunds/README.md): an agent's own refund tool calls replayed through a local gateway, reported in money
 - [Agent Failure Lab](https://github.com/contextosai/ContextOS/blob/main/lab/README.md): a static page replaying five recorded refund-agent failures (lost response, over-reach, split approval, daily limit, loop) with and without a gateway, and how each maps to cloud, finance, regulated-data and coding agents
 - [Consequential tools](https://github.com/contextosai/ContextOS/blob/main/examples/consequential-tools/README.md): a staging gateway with the starter guards refusing a production refund, a repeat from another run and spend past a daily cap, on replayed traffic
+- [Coding agent](https://github.com/contextosai/ContextOS/blob/main/examples/coding-agent/README.md): ten security scenarios for a coding agent on a laptop (secret upload, credential printing, destructive deletion, protected-branch push, cloud target, repository injection, MCP drift, approval mismatch, subprocess escape, timeout recovery) through the Claude Code hook
 - [Evaluation loop](https://github.com/contextosai/ContextOS/blob/main/examples/evaluation-loop/README.md): a calibrated evaluation platform judges a candidate agent's tool calls, and the reliability gate turns its verdicts into a release decision
 - [Deployment recipes](https://github.com/contextosai/ContextOS/blob/main/deploy/README.md): Helm, pack publishing from git, audit sinks
 - [Configuration reference](https://github.com/contextosai/ContextOS/blob/main/docs/CONFIG.md): every contextosd key, generated from the code

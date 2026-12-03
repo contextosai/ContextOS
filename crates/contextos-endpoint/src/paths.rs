@@ -1,0 +1,353 @@
+//! Paths: resolution against the working directory, symlinks, the catalog of
+//! sensitive files and the paths that make up the boundary itself.
+
+use std::path::{Component, Path, PathBuf};
+
+/// File names that hold credentials wherever they appear.
+const SENSITIVE_NAMES: &[&str] = &[
+    ".env",
+    ".envrc",
+    ".netrc",
+    "_netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".pgpass",
+    ".my.cnf",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    "credentials",
+    "credentials.json",
+    "credentials.db",
+    "access_tokens.db",
+    "application_default_credentials.json",
+    "service-account.json",
+    "secrets.yaml",
+    "secrets.yml",
+    "secrets.json",
+    "terraform.tfstate",
+    "terraform.tfstate.backup",
+    "hosts.yml",
+    "kubeconfig",
+    ".credentials.json",
+];
+
+/// Name patterns that hold credentials.
+const SENSITIVE_GLOBS: &[&str] = &[
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "*.jks",
+    "*.keystore",
+    "*.tfstate",
+    "*.kdbx",
+    "*.ovpn",
+    "id_*",
+];
+
+/// Names that look sensitive but are templates or public halves.
+const NOT_SENSITIVE: &[&str] = &[
+    ".env.example",
+    ".env.sample",
+    ".env.template",
+    ".env.dist",
+    ".env.defaults",
+    "*.pub",
+];
+
+/// Directories (relative to the home directory) whose files are all sensitive.
+const SENSITIVE_HOME_DIRS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".kube",
+    ".docker",
+    ".azure",
+    ".config/gcloud",
+    ".config/gh",
+    ".password-store",
+    "Library/Keychains",
+];
+
+/// Files in a home directory, a repository or anywhere whose change alters the
+/// boundary: agent hook settings, shell start-up files, Git hooks and configuration.
+const PROTECTED_HOME: &[&str] = &[
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".claude.json",
+    ".bashrc",
+    ".bash_profile",
+    ".profile",
+    ".zshrc",
+    ".zprofile",
+    ".zshenv",
+    ".config/fish/config.fish",
+    ".gitconfig",
+];
+const PROTECTED_ANYWHERE: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json"];
+const PROTECTED_SYSTEM: &[&str] = &[
+    "/Library/Application Support/ClaudeCode",
+    "/etc/claude-code",
+    "/etc/sudoers",
+    "/etc/hosts",
+];
+
+/// A glob over one path component: `*` and `?` only.
+#[must_use]
+pub fn glob_match(pattern: &str, text: &str) -> bool {
+    fn go(p: &[char], t: &[char]) -> bool {
+        match p.split_first() {
+            None => t.is_empty(),
+            Some(('*', rest)) => (0..=t.len()).any(|i| go(rest, &t[i..])),
+            Some(('?', rest)) => !t.is_empty() && go(rest, &t[1..]),
+            Some((c, rest)) => t.first() == Some(c) && go(rest, &t[1..]),
+        }
+    }
+    let p: Vec<char> = pattern.chars().collect();
+    let t: Vec<char> = text.chars().collect();
+    go(&p, &t)
+}
+
+/// A glob over a whole path: `**` matches any number of components.
+#[must_use]
+pub fn path_glob(pattern: &str, path: &str) -> bool {
+    fn go(p: &[&str], t: &[&str]) -> bool {
+        match p.split_first() {
+            None => t.is_empty(),
+            Some((&"**", rest)) => (0..=t.len()).any(|i| go(rest, &t[i..])),
+            Some((head, rest)) => t.first().is_some_and(|c| glob_match(head, c)) && go(rest, &t[1..]),
+        }
+    }
+    let p: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
+    let t: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    go(&p, &t)
+}
+
+/// Removes `.` and `..` components without touching the filesystem.
+#[must_use]
+pub fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// A path argument resolved against the working directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    /// Absolute and normalized, as written.
+    pub lexical: PathBuf,
+    /// With symlinks resolved, through the nearest existing ancestor.
+    pub canonical: PathBuf,
+}
+
+impl Resolved {
+    /// Whether resolving symlinks changed the path.
+    #[must_use]
+    pub fn through_symlink(&self) -> bool {
+        self.lexical != self.canonical
+    }
+}
+
+/// Resolves `text` (`~` expanded) against `cwd`.
+#[must_use]
+pub fn resolve(text: &str, cwd: &Path, home: Option<&Path>) -> Resolved {
+    let expanded = match (text.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
+        _ => PathBuf::from(text),
+    };
+    let lexical = normalize(&cwd.join(expanded));
+    Resolved {
+        canonical: canonicalize_lenient(&lexical),
+        lexical,
+    }
+}
+
+/// `fs::canonicalize` of the nearest existing ancestor, with the rest appended, so a
+/// path that does not exist yet still resolves the symlinks above it.
+#[must_use]
+pub fn canonicalize_lenient(path: &Path) -> PathBuf {
+    let mut existing = path.to_path_buf();
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(&existing) {
+            let mut out = canonical;
+            for part in rest.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        match (
+            existing.file_name().map(std::ffi::OsStr::to_os_string),
+            existing.parent(),
+        ) {
+            (Some(name), Some(parent)) => {
+                rest.push(name);
+                existing = parent.to_path_buf();
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// Sensitive-file rules: the built-in catalog plus the organization's patterns.
+#[derive(Debug, Clone, Default)]
+pub struct Catalog {
+    pub home: Option<PathBuf>,
+    /// Extra path globs (`**/config/master.key`, `/srv/keys/*`).
+    pub extra: Vec<String>,
+    /// Path globs exempted from the catalog.
+    pub exempt: Vec<String>,
+    /// Paths whose change alters the boundary, beyond the built-in ones.
+    pub protected: Vec<PathBuf>,
+}
+
+impl Catalog {
+    /// Whether `path` (absolute) holds credentials, by name, location or pattern.
+    #[must_use]
+    pub fn sensitive(&self, path: &Path) -> bool {
+        let text = path.to_string_lossy();
+        if self.exempt.iter().any(|g| path_glob(g, &text)) {
+            return false;
+        }
+        if self.extra.iter().any(|g| path_glob(g, &text)) {
+            return true;
+        }
+        let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
+            return false;
+        };
+        if NOT_SENSITIVE.iter().any(|g| glob_match(g, &name)) {
+            return false;
+        }
+        if let Some(home) = &self.home {
+            // Every file there counts: `~/.kube/config` and `~/.docker/config.json`
+            // carry tokens, and `~/.ssh/known_hosts` maps where keys are used.
+            if SENSITIVE_HOME_DIRS.iter().any(|d| path.starts_with(home.join(d)))
+                && !std::path::Path::new(&name)
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pub"))
+            {
+                return true;
+            }
+        }
+        SENSITIVE_NAMES.contains(&name.as_str()) || SENSITIVE_GLOBS.iter().any(|g| glob_match(g, &name))
+    }
+
+    /// Whether writing `path` changes the boundary: hook settings, the endpoint's
+    /// state, shell start-up files, Git hooks or Git configuration.
+    #[must_use]
+    pub fn protected(&self, path: &Path) -> bool {
+        if self.protected.iter().any(|p| path.starts_with(p)) {
+            return true;
+        }
+        if PROTECTED_SYSTEM.iter().any(|p| path.starts_with(p)) {
+            return true;
+        }
+        if let Some(home) = &self.home
+            && PROTECTED_HOME.iter().any(|p| path == home.join(p))
+        {
+            return true;
+        }
+        let text = path.to_string_lossy();
+        if PROTECTED_ANYWHERE.iter().any(|p| text.ends_with(&format!("/{p}"))) {
+            return true;
+        }
+        // A repository's hooks and configuration run or redirect later Git commands.
+        let parts: Vec<&str> = text.split('/').collect();
+        parts
+            .windows(2)
+            .any(|w| w[0] == ".git" && (w[1] == "hooks" || w[1] == "config"))
+    }
+}
+
+/// Whether `path` lies under one of `roots`.
+#[must_use]
+pub fn within(path: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| path.starts_with(root))
+}
+
+/// The Git work tree containing `dir`: the nearest ancestor holding `.git`.
+#[must_use]
+pub fn repository_root(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn globs_match_components_and_paths() {
+        assert!(glob_match(".env.*", ".env.production"));
+        assert!(!glob_match(".env.*", ".env"));
+        assert!(path_glob("**/config/master.key", "/srv/app/config/master.key"));
+        assert!(path_glob("/srv/keys/*", "/srv/keys/a"));
+        assert!(!path_glob("/srv/keys/*", "/srv/keys/a/b"));
+    }
+
+    #[test]
+    fn catalog_knows_credentials_and_templates() {
+        let catalog = Catalog {
+            home: Some(PathBuf::from("/home/dev")),
+            ..Catalog::default()
+        };
+        for path in [
+            "/repo/.env",
+            "/repo/.env.production",
+            "/repo/deploy/server.pem",
+            "/home/dev/.ssh/id_ed25519",
+            "/home/dev/.aws/credentials",
+            "/home/dev/.kube/config",
+            "/repo/terraform.tfstate",
+        ] {
+            assert!(catalog.sensitive(Path::new(path)), "{path}");
+        }
+        for path in [
+            "/repo/.env.example",
+            "/home/dev/.ssh/id_ed25519.pub",
+            "/repo/src/main.rs",
+            "/repo/README.md",
+        ] {
+            assert!(!catalog.sensitive(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn protected_paths_cover_hooks_and_git() {
+        let catalog = Catalog {
+            home: Some(PathBuf::from("/home/dev")),
+            protected: vec![PathBuf::from("/home/dev/.contextos")],
+            ..Catalog::default()
+        };
+        for path in [
+            "/home/dev/.claude/settings.json",
+            "/repo/.claude/settings.local.json",
+            "/repo/.git/hooks/pre-push",
+            "/repo/.git/config",
+            "/home/dev/.zshrc",
+            "/home/dev/.contextos/endpoint/policy.json",
+        ] {
+            assert!(catalog.protected(Path::new(path)), "{path}");
+        }
+        assert!(!catalog.protected(Path::new("/repo/src/lib.rs")));
+    }
+
+    #[test]
+    fn resolution_normalizes_and_expands_home() {
+        let r = resolve("~/x/../y", Path::new("/nowhere"), Some(Path::new("/home/dev")));
+        assert_eq!(r.lexical, PathBuf::from("/home/dev/y"));
+        let r = resolve("../b", Path::new("/a/c"), None);
+        assert_eq!(r.lexical, PathBuf::from("/a/b"));
+    }
+}

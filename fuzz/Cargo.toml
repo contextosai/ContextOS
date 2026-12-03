@@ -15,6 +15,7 @@ contextos-contract = { path = "../crates/contextos-contract" }
 contextos-policy = { path = "../crates/contextos-policy" }
 contextos-embed = { path = "../crates/contextos-embed" }
 contextos-adapters = { path = "../crates/contextos-adapters" }
+contextos-endpoint = { path = "../crates/contextos-endpoint" }
 
 # Its own workspace: the fuzz crate builds on nightly only.
 [workspace]
@@ -43,6 +44,13 @@ bench = false
 [[bin]]
 name = "upstream_response"
 path = "fuzz_targets/upstream_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shell_analysis"
+path = "fuzz_targets/shell_analysis.rs"
 test = false
 doc = false
 bench = false
