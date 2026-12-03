@@ -289,17 +289,19 @@ impl Config {
                 )));
             }
         }
-        // Separation of duties holds per principal, not per key: an evaluator's
-        // principal may not also run or admit agents through another key.
-        let runs = |p: &str| {
-            self.api_keys
-                .iter()
-                .any(|k| k.principal_id == p && k.scopes.iter().any(|s| s == "admit" || s == "dispatch"))
+        // Separation of duties holds per tenant principal, not per key: an evaluator's
+        // principal may not also run or admit agents through another key in the same tenant.
+        let runs = |tenant: &str, principal: &str| {
+            self.api_keys.iter().any(|k| {
+                k.tenant_id == tenant
+                    && k.principal_id == principal
+                    && k.scopes.iter().any(|s| s == "admit" || s == "dispatch")
+            })
         };
         if let Some(key) = self
             .api_keys
             .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "evaluate" || s == "meter") && runs(&k.principal_id))
+            .find(|k| k.scopes.iter().any(|s| s == "evaluate" || s == "meter") && runs(&k.tenant_id, &k.principal_id))
         {
             return Err(ConfigError::Invalid(format!(
                 "principal {} cannot both evaluate or meter and admit or dispatch",
@@ -310,7 +312,7 @@ impl Config {
         if let Some(key) = self
             .api_keys
             .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "break_glass") && runs(&k.principal_id))
+            .find(|k| k.scopes.iter().any(|s| s == "break_glass") && runs(&k.tenant_id, &k.principal_id))
         {
             return Err(ConfigError::Invalid(format!(
                 "principal {} cannot both open break-glass and admit or dispatch",
@@ -321,7 +323,7 @@ impl Config {
         if let Some(key) = self
             .api_keys
             .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "authorize") && runs(&k.principal_id))
+            .find(|k| k.scopes.iter().any(|s| s == "authorize") && runs(&k.tenant_id, &k.principal_id))
         {
             return Err(ConfigError::Invalid(format!(
                 "principal {} cannot both authorize tasks and admit or dispatch",
@@ -332,7 +334,7 @@ impl Config {
         if let Some(key) = self
             .api_keys
             .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "attest") && runs(&k.principal_id))
+            .find(|k| k.scopes.iter().any(|s| s == "attest") && runs(&k.tenant_id, &k.principal_id))
         {
             return Err(ConfigError::Invalid(format!(
                 "principal {} cannot both attest absence and admit or dispatch",
@@ -343,12 +345,25 @@ impl Config {
         if let Some(key) = self
             .api_keys
             .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "config") && runs(&k.principal_id))
+            .find(|k| k.scopes.iter().any(|s| s == "config") && runs(&k.tenant_id, &k.principal_id))
         {
             return Err(ConfigError::Invalid(format!(
                 "principal {} cannot both hold config and admit or dispatch",
                 key.principal_id
             )));
+        }
+        for (section, list) in [
+            ("[kill_switch] global_principals", &self.kill_switch.global_principals),
+            ("[guards] quarantine_releasers", &self.guards.quarantine_releasers),
+        ] {
+            if list
+                .iter()
+                .any(|p| p.tenant_id.trim().is_empty() || p.principal_id.trim().is_empty())
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "{section} entries need non-empty tenant_id and principal_id"
+                )));
+            }
         }
         if self.audit.kms.is_some() != self.audit.signing_seed_env.is_empty() {
             return Err(ConfigError::Invalid(
@@ -426,6 +441,16 @@ mod tests {
         assert_ne!(published, EXAMPLE);
         let error = Config::parse(&published).unwrap_err().to_string();
         assert!(error.contains("published example key"), "{error}");
+        // The same principal_id in another tenant is a distinct principal.
+        let other_tenant = format!(
+            "{EXAMPLE}\n[[api_keys]]\nkey_sha256 = \"sha256:{}\"\ntenant_id = \"tenant_other\"\nprincipal_id = \"svc_orchestrator\"\nscopes = [\"evaluate\"]\n",
+            "2".repeat(64)
+        );
+        assert!(Config::parse(&other_tenant).is_ok());
+        // Empty tenant_id or principal_id in runtime-wide privilege lists is refused.
+        let empty_global =
+            format!("{EXAMPLE}\n[kill_switch]\nglobal_principals = [{{ tenant_id = \"\", principal_id = \"ops\" }}]\n");
+        assert!(Config::parse(&empty_global).is_err());
     }
 }
 

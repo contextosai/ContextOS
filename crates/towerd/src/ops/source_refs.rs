@@ -98,7 +98,7 @@ fn internal_host(host: &str) -> bool {
 
 /// Refuses source references to Tower's own or the system's secrets, and (outside
 /// development mode) URLs on loopback, link-local or metadata hosts.
-pub(super) fn guard(t: &Config, config: &SourceConfig) -> Result<(), ApiError> {
+pub(crate) fn guard(t: &Config, config: &SourceConfig) -> Result<(), ApiError> {
     let reserved = reserved_envs(t);
     for (field, env) in [
         ("token_env", config.token_env.as_deref()),

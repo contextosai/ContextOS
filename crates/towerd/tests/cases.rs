@@ -71,11 +71,30 @@ async fn a_case_carries_evidence_a_timeline_and_a_journalled_report() {
     assert_eq!(listed["cases"].as_array().unwrap().len(), 1);
     assert!(listed["cases"][0].get("timeline").is_none());
 
-    let (status, report) = call(&base, "GET", &path("/report"), "viewer", None).await;
-    assert_eq!(status, 200);
+    let (status, _) = call(&base, "GET", &path("/report"), "viewer", None).await;
+    assert_eq!(status, 405, "GET must not append case_exported to the journal");
+    let (status, report) = call(&base, "POST", &path("/report"), "viewer", None).await;
+    assert_eq!(status, 200, "{report}");
     let digest = report["report_digest"].as_str().unwrap().to_owned();
-    let (_, md) = call(&base, "GET", &path("/report?format=md"), "viewer", None).await;
+    let (status, md) = call(
+        &base,
+        "POST",
+        &path("/report"),
+        "viewer",
+        Some(json!({"format": "markdown"})),
+    )
+    .await;
+    assert_eq!(status, 200);
     assert!(md.as_str().unwrap().contains(&digest));
+    let (status, _) = call(
+        &base,
+        "POST",
+        &path("/report"),
+        "viewer",
+        Some(json!({"format": "pdf"})),
+    )
+    .await;
+    assert_eq!(status, 422);
     let (_, journal) = call(&base, "GET", "/api/journal?limit=500", "viewer", None).await;
     let exported: Vec<&Value> = journal["entries"]
         .as_array()

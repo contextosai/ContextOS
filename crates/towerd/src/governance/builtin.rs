@@ -233,23 +233,28 @@ pub fn builtin(view: &AgentView, now_hour: i64) -> Vec<Finding> {
             json!({"admitted": a.admitted_profiles, "required": view.requirement.profile}),
         ));
     }
-    if view.approval_gates.is_empty() {
-        let unguarded: Vec<&str> = external
-            .iter()
-            .filter(|c| c.irreversible() && !c.human_approved())
-            .map(|c| c.id.as_str())
-            .collect();
-        if !unguarded.is_empty() {
-            out.push(finding(
-                "irreversible_without_approval",
-                "critical",
-                view,
-                format!("{name} can take irreversible external actions with no human approval"),
-                format!("{} — no approval gate in its packs, and the capability's authority is not human_approved.", unguarded.join(", ")),
-                "Add an approval gate for these capabilities, or mark their authority human_approved so every call needs an exact approval.",
-                json!({"capabilities": unguarded}),
-            ));
-        }
+    let unguarded: Vec<&str> = external
+        .iter()
+        .filter(|c| {
+            c.irreversible()
+                && !c.human_approved()
+                && (c.packs.is_empty() || !c.packs.iter().all(|p| view.gated_packs.contains(p)))
+        })
+        .map(|c| c.id.as_str())
+        .collect();
+    if !unguarded.is_empty() {
+        out.push(finding(
+            "irreversible_without_approval",
+            "critical",
+            view,
+            format!("{name} can take irreversible external actions with no human approval"),
+            format!(
+                "{} — no approval gate in every pack that grants it, and the capability's authority is not human_approved.",
+                unguarded.join(", ")
+            ),
+            "Add an approval gate in every pack granting these capabilities, or mark their authority human_approved so every call needs an exact approval.",
+            json!({"capabilities": unguarded}),
+        ));
     }
     if a.unresolved_effects() > 0 {
         out.push(finding(

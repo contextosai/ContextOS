@@ -9,13 +9,13 @@
 //! | `POST /api/cases/{id}/notes` | operator or risk | add a note to the timeline |
 //! | `POST /api/cases/{id}/links` | operator or risk | link evidence: a finding, run, audit entry or agent |
 //! | `POST /api/cases/{id}/status` | operator or risk | move it: open, investigating, contained, resolved, closed (with an owner) |
-//! | `GET /api/cases/{id}/report?format=json\|md` | viewer | the incident report |
+//! | `POST /api/cases/{id}/report` | viewer | export the incident report (`{"format"?: "json" | "markdown"}`, default `"json"`) |
 //!
-//! Every change is in Tower's signed journal. Exporting a report journals its digest
-//! (`case_exported`), so a report someone edits afterwards no longer matches what was
-//! exported. Links name evidence by reference (source and run, audit sequence, finding
-//! id); the report says where to verify each one (`ctx audit-verify`, the runtime's
-//! evidence bundle), and copies no payloads.
+//! Every change is in Tower's signed journal. Exporting a report is a `POST` because it
+//! journals its digest (`case_exported`), keeping `GET` free of side effects, so a report
+//! someone edits afterwards no longer matches what was exported. Links name evidence by
+//! reference (source and run, audit sequence, finding id); the report says where to verify
+//! each one (`ctx audit-verify`, the runtime's evidence bundle), and copies no payloads.
 
 use axum::Router;
 use axum::body::Bytes;
@@ -51,7 +51,7 @@ where
         .route("/api/cases/{id}/notes", post(note::<S, L>))
         .route("/api/cases/{id}/links", post(link::<S, L>))
         .route("/api/cases/{id}/status", post(status::<S, L>))
-        .route("/api/cases/{id}/report", get(report::<S, L>))
+        .route("/api/cases/{id}/report", post(report::<S, L>))
 }
 
 async fn load<S: DocumentStore, L: AppendLog>(t: &crate::Tower<S, L>) -> Result<Vec<Value>, ApiError> {
@@ -365,9 +365,9 @@ pub fn markdown(case: &Value, digest: &str) -> String {
     out
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReportQuery {
+struct ReportBody {
     #[serde(default)]
     format: Option<String>,
 }
@@ -376,9 +376,14 @@ async fn report<S: DocumentStore, L: AppendLog>(
     State(t): State<Shared<S, L>>,
     headers: HeaderMap,
     Path(id): Path<String>,
-    Query(q): Query<ReportQuery>,
+    bytes: Bytes,
 ) -> ApiResult {
     let c = caller(&t, &headers, "viewer")?;
+    let q: ReportBody = if bytes.is_empty() {
+        ReportBody::default()
+    } else {
+        body(&bytes)?
+    };
     let case = load(&t)
         .await?
         .into_iter()
@@ -386,22 +391,28 @@ async fn report<S: DocumentStore, L: AppendLog>(
         .ok_or_else(|| ApiError::not_found("case"))?;
     let format = match q.format.as_deref() {
         None | Some("json") => "json",
-        Some("md") => "md",
-        Some(_) => return Err(ApiError::bad("format is json or md")),
+        Some("markdown") => "markdown",
+        Some(_) => return Err(ApiError::bad("format must be `json` or `markdown`")),
     };
     let digest = sha256_canonical(&case).map_err(|e| ApiError::bad(e.to_string()))?;
     let now = wall_clock();
     t.records
         .note(
             "case_exported",
-            json!({"case_id": id, "report_digest": digest, "by": c.principal_id, "status": case["status"]}),
+            json!({"case_id": id, "format": format, "report_digest": digest, "by": c.principal_id, "status": case["status"]}),
             &now,
         )
         .await?;
     match format {
         "json" => ok(json!({"case": case, "report_digest": digest, "exported_at": now})),
         _ => Ok((
-            [(header::CONTENT_TYPE, "text/markdown; charset=utf-8")],
+            [
+                (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
+                (
+                    header::CONTENT_DISPOSITION,
+                    "attachment; filename=\"contextos-incident-report.md\"",
+                ),
+            ],
             markdown(&case, &digest),
         )
             .into_response()),

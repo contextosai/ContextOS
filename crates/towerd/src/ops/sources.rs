@@ -255,6 +255,14 @@ async fn add<S: DocumentStore, L: AppendLog>(
             if console.contains_key(&id) {
                 return Err(RecordError::Conflict("a source with this id exists"));
             }
+            if console
+                .values()
+                .any(|existing| existing["tenant_id"].as_str() == Some(tenant.as_str()))
+            {
+                return Err(RecordError::Conflict(
+                    "this tenant is already governed by another source",
+                ));
+            }
             console.insert(id.clone(), value.clone());
             Ok(())
         })

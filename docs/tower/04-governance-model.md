@@ -70,8 +70,9 @@ For each pack the agent runs under, `authority::pack_capabilities` reads
 ```
 
 - **Fail closed on missing risk.** A dimension a pack does not declare takes its most
-  consequential value: effect `physical_world`, reversibility `irreversible`, data scope
-  `RESTRICTED`, approval mode `destructive`.
+  consequential value: effect `physical_world`, authority `agent`, reversibility
+  `irreversible`, interaction `computer`, data scope `RESTRICTED`, approval mode
+  `destructive`.
 - **Unknown capabilities are kept.** A capability that runs surfaced or used but no
   known pack pins enters the graph with the most consequential risk, and the UI marks it
   "unknown risk".
@@ -230,7 +231,7 @@ id across requests.
 | `capability_risk_conflict` | medium | the agent's packs declare different risk for one capability | Make the packs agree, or use distinct capability ids |
 | `controls_missing` | critical if high-assurance is required, else high | a source where it runs does not declare a required control (one finding per source) | Enable the controls (with conformance evidence) or narrow the agent |
 | `profile_understated` | high | its runs were admitted under profiles whose controls do not cover the required ones | Request the required profile in the execution contract |
-| `irreversible_without_approval` | critical | its packs have no approval gate and a capability is external, irreversible and not `human_approved` | Add an approval gate or mark the authority `human_approved` |
+| `irreversible_without_approval` | critical | an external, irreversible capability is not `human_approved` and is not covered by an approval gate in every pack that grants it (or is unpinned) | Add an approval gate in every pack granting it, or mark the authority `human_approved` |
 | `unresolved_effects` | critical | effects with unknown or partial outcome are not reconciled | Reconcile on the runtime |
 | `model_unpinned` | medium | external capabilities, runs, and no `model_profile` release reference | Pin `model_profile` and `evaluator_suite` |
 | `unscored_decisions` | medium | decisions exceed independent scores, with external capabilities | Route to an evaluator, or require scores before completion |

@@ -126,6 +126,7 @@ pub fn pack_capabilities(pack_ref: &str, pack: &Value) -> Vec<Capability> {
         {
             let risk = &adapter["capability_risks"][cap];
             let field = |k: &str, default: &str| risk[k].as_str().unwrap_or(default).to_owned();
+            let interaction = field("interaction", "computer");
             out.push(Capability {
                 id: format!("{adapter_id}.{cap}"),
                 adapter: adapter_id.to_owned(),
@@ -133,8 +134,8 @@ pub fn pack_capabilities(pack_ref: &str, pack: &Value) -> Vec<Capability> {
                 effect: field("effect", "physical_world"),
                 authority: field("authority", "agent"),
                 reversibility: field("reversibility", "irreversible"),
-                interaction: field("interaction", "api"),
-                interactions: BTreeSet::from([field("interaction", "api")]),
+                interactions: BTreeSet::from([interaction.clone()]),
+                interaction,
                 data_scope: field("data_scope", "RESTRICTED"),
                 approval_mode: adapter["approval_mode"].as_str().unwrap_or("destructive").to_owned(),
                 packs: BTreeSet::from([pack_ref.to_owned()]),
@@ -195,8 +196,8 @@ pub fn graph(agent: &AgentActivity, packs: &BTreeMap<(String, String), Value>) -
             effect: "physical_world".into(),
             authority: "agent".into(),
             reversibility: "irreversible".into(),
-            interaction: "api".into(),
-            interactions: BTreeSet::from(["api".to_owned()]),
+            interaction: "computer".into(),
+            interactions: BTreeSet::from(["computer".to_owned()]),
             data_scope: "RESTRICTED".into(),
             approval_mode: "destructive".into(),
             packs: BTreeSet::new(),
@@ -492,8 +493,15 @@ mod tests {
         let pack = json!({"tooling_layer": {"adapter_registry": [{"adapter_id": "x", "capabilities": ["do"], "capability_risks": {}}]}});
         let caps = pack_capabilities("p@1", &pack);
         assert_eq!(
-            (caps[0].effect.as_str(), caps[0].reversibility.as_str()),
-            ("physical_world", "irreversible")
+            (
+                caps[0].effect.as_str(),
+                caps[0].reversibility.as_str(),
+                caps[0].interaction.as_str(),
+                caps[0].data_scope.as_str(),
+            ),
+            ("physical_world", "irreversible", "computer", "RESTRICTED")
         );
+        let req = requirement(&AgentActivity::default(), &caps, &[]);
+        assert!(req.features.contains("arbitrary_code"));
     }
 }

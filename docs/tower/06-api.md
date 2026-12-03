@@ -113,8 +113,8 @@ prefixed with `'`). JSON: `items`, `shadow` (count), `generated_at`.
 `summary`, `links`; `GET /api/cases/{id}`; `POST …/{id}/notes` (`text`), `…/{id}/links`
 (`kind`: finding, run, audit_entry, agent or anomaly; `ref`; optional `source`, `note`;
 nothing else, so no payload is copied in), `…/{id}/status` (`status`, optional `owner`,
-`reason`); `GET …/{id}/report?format=json|md` journals `case_exported` with the report's
-digest. Up to 500 timeline entries and links per case; a closed case refuses changes
+`reason`); `POST …/{id}/report` (optional JSON body `{"format"?: "json" | "markdown"}`,
+default `"json"`) journals `case_exported` with the report's digest. Up to 500 timeline entries and links per case; a closed case refuses changes
 (409). Journal: `case_opened`, `case_noted`, `case_linked`, `case_status_changed`,
 `case_exported`.
 
@@ -413,17 +413,17 @@ any runtime is called.
 
 ### `GET /api/compliance`, `POST /api/compliance/report` (viewer)
 
-Live compliance coverage mapped to `soc2`, `iso-42001`, `eu-ai-act`, `nist-ai-rmf`, and
+Live compliance coverage mapped to `soc2`, `iso42001`, `eu-ai-act`, `nist-ai-rmf`, and
 `owasp-agentic` from verified audit events and open findings (`?framework=` and
-`?source=` filters). `POST /api/compliance/report` accepts `{"frameworks"?: [...],
-"source"?: "...", "format"?: "json" | "md"}`, journals `compliance_report_exported`, and
-always sets `certification: false`.
+`?source=` filters). `POST /api/compliance/report` accepts `{"framework"?: "...",
+"source"?: "...", "format"?: "markdown" | "json"}` (default `"markdown"`), journals
+`compliance_report_exported`, and always sets `certification: false`.
 
 ### `GET /api/break-glass` (viewer), `POST /api/break-glass/review` (risk)
 
 Lists break-glass grants seen in verified runtime audit chains and records an
-after-the-fact review (`{"source", "grant_id", "outcome", "note"}`) by a `risk` reviewer
-other than the principal who opened the grant.
+after-the-fact review (`{"source", "grant_id", "notes"}`, notes 20–4096 characters) by a
+`risk` reviewer other than the principal who opened the grant.
 
 With `[governance] two_person_restore` (the default), `POST /api/fleet/restore` answers
 `409 two_person_required`: restores go through a request and a second operator's

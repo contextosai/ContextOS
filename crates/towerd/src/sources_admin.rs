@@ -168,6 +168,20 @@ pub async fn reconcile<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>) -> Resul
         if existing.as_ref().is_some_and(|e| e.config == s.config) {
             continue;
         }
+        if let Err(e) = crate::ops::source_refs::guard(&t.config, &s.config) {
+            if existing.is_some() {
+                t.sources.remove(id);
+            }
+            tracing::warn!(source = %id, error = ?e, "console source failed reference guard");
+            unavailable.insert(
+                id.clone(),
+                Unavailable {
+                    config: s.config.clone(),
+                    error: "source key reference or URL refused by guard".into(),
+                },
+            );
+            continue;
+        }
         match Source::new(s.config.clone()) {
             Ok(source) => {
                 t.sources.upsert(Arc::new(source), Origin::Console);
@@ -213,7 +227,13 @@ pub async fn reconcile<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>) -> Resul
         let done = applied.entry(id.clone()).or_insert((control.retry, control.reload));
         if control.reload > done.1 {
             done.1 = control.reload;
-            let error = listed.source.reload_keys().err().map(|e| format!("reload keys: {e}"));
+            let error = if listed.origin == Origin::Console
+                && crate::ops::source_refs::guard(&t.config, &listed.source.config).is_err()
+            {
+                Some("reload keys: source key reference or URL refused by guard".into())
+            } else {
+                listed.source.reload_keys().err().map(|e| format!("reload keys: {e}"))
+            };
             t.fleet.write().await.source(&id).last_error = error;
             restart.push(id.clone());
         }

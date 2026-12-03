@@ -80,10 +80,15 @@ the UI. `admin` passes every role check but not the separation checks.
 The configuration file holds no secrets: hashes, environment variable names and file
 paths only. Sources added from the console follow the same rule: an admin names where a
 key lives, Tower reads it on each replica, and no API response, record or journal entry
-contains a key.
+contains a key. A console source may not name Tower's own secrets or system variables
+and files, and (outside development mode) may not point at a loopback, link-local or
+metadata host. That check reads the host as written and does not resolve DNS, so a
+name that resolves to an internal address is not caught: restrict Tower's egress at
+the network as well.
 With `[sso]`, people sign in with ID tokens instead of keys. Tower accepts a token only
 if it is signed by a key the issuer publishes, with an allowed asymmetric algorithm,
-names the issuer and Tower's client, and is in date; roles come only from
+names the issuer and Tower's client, and is in date; when `principal_claim` is `email`
+(the default), `email_verified` must be true. Roles come only from
 `[[sso.groups]]`, so signing in grants nothing by itself. The browser never calls the
 identity provider's token endpoint: Tower exchanges the code (PKCE, plus the client
 secret for a confidential client) and returns the token only with the nonce the
