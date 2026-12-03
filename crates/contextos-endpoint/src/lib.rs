@@ -13,6 +13,7 @@ pub mod dispatch;
 pub mod engine;
 pub mod evaluator;
 pub mod executor;
+pub mod fleet;
 pub mod hook;
 pub mod mcp;
 pub mod observation;

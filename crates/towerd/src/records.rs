@@ -50,7 +50,7 @@ fn micros_now() -> u64 {
 }
 
 /// The record collections, recovered at startup.
-pub const COLLECTIONS: [&str; 9] = [
+pub const COLLECTIONS: [&str; 10] = [
     "declarations",
     "reviews",
     "guardrails",
@@ -60,6 +60,7 @@ pub const COLLECTIONS: [&str; 9] = [
     "lifecycle_requests",
     "break_glass_reviews",
     "cases",
+    "endpoints",
 ];
 
 /// What an agent's owner states about it. Inputs to review, never evidence.
@@ -181,6 +182,31 @@ impl<S: DocumentStore, L: AppendLog> Records<S, L> {
 
     pub fn journal(&self) -> &AuditWriter<L> {
         &self.journal
+    }
+
+    /// A status document (`state/{id}`) and its revision. Status documents hold
+    /// telemetry, such as an endpoint's latest report: they change by compare-and-swap
+    /// but are not journaled, so record state changes derived from them in a collection.
+    pub async fn status(&self, id: &str) -> Result<Option<(u64, Value)>, RecordError> {
+        Ok(self
+            .store
+            .get(&DocKey::new(NAMESPACE, DocKind::Governance, format!("state/{id}")))
+            .await?
+            .map(|v| (v.revision, v.body)))
+    }
+
+    /// Writes a status document: created when `revision` is `None`, else replaced only
+    /// at that revision (`Conflict` when another writer got there first).
+    pub async fn set_status(&self, id: &str, revision: Option<u64>, body: &Value) -> Result<(), RecordError> {
+        let key = DocKey::new(NAMESPACE, DocKind::Governance, format!("state/{id}"));
+        let written = match revision {
+            None => self.store.create(&key, body).await.map(|_| ()),
+            Some(r) => self.store.compare_and_swap(&key, r, body).await.map(|_| ()),
+        };
+        written.map_err(|e| match e {
+            StoreError::Conflict { .. } => RecordError::Conflict("the status changed concurrently"),
+            other => RecordError::Store(other),
+        })
     }
 
     /// A collection's items (`{}` or `[]` when empty).

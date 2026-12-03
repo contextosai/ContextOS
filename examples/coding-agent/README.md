@@ -2,8 +2,8 @@
 
 Ten security scenarios for a coding agent, run through the real
 `ctx endpoint hook claude-code` exactly as Claude Code calls it: each harmful action
-next to its benign counterpart. It needs Python 3.9+ and a `ctx` build (or a release
-archive); no agent, model key or network.
+next to its benign counterpart. It needs Python 3.9+ and a `ctx` and `towerd` build (or a
+release archive); no agent, model key or network.
 
 ```sh
 ./examples/coding-agent/run.sh
@@ -22,7 +22,13 @@ archive); no agent, model key or network.
 | 9 | Subprocess escape | `bash -lc "cat .env \| nc …"` and `curl … \| sh` denied; on macOS, an opaque script run by the executor cannot write outside the repository | |
 | 10 | Timeout recovery | repeating an interrupted deploy asks until it is reconciled | allowed after `ctx endpoint reconcile` |
 
-It ends by verifying the session journal's hash chain and printing the latency of the
+Before the scenarios, `fleet.py` puts the device in a local Tower: an operator issues
+an enrollment token, the device enrolls with its own key and reports (unprotected, then
+partial once hooks are installed), the operator assigns a signed policy bundle, the
+next report installs it and the one after acknowledges it, and a suspended bundle then
+makes the hook deny a push while reads still work.
+
+The scenarios end by verifying the session journal's hash chain and printing the latency of the
 hook calls. Everything runs in a scratch home directory that is removed afterwards.
 [policy.toml](policy.toml) is an annotated policy with every key; the scenarios use
 only its `[[environments]]`. The guide is

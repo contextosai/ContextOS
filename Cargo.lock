@@ -3527,6 +3527,7 @@ dependencies = [
  "contextos-adapters",
  "contextos-audit",
  "contextos-contract",
+ "contextos-endpoint",
  "contextos-kernel",
  "contextos-policy",
  "contextos-store",

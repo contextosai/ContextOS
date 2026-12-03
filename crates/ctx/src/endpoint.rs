@@ -195,7 +195,8 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
                 can_redact_output: true,
                 can_rewrite_input: true,
             };
-            let decision = decide(&obs, &endpoint.policy, &view, now());
+            let mut decision = decide(&obs, &endpoint.policy, &view, now());
+            endpoint.apply_source(&obs, &mut decision, now());
             let value = json!({"verdict": decision.verdict, "summary": decision.summary(), "decision": decision, "observation": obs, "policy_source": endpoint.source});
             Ok(value)
         }
@@ -321,6 +322,8 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
             store.release(&held.id);
             Ok(json!({"reconciled": held.id, "outcome": outcome}))
         }
+        EndpointCommand::Enroll { tower, token_env } => crate::endpoint_fleet::enroll(&dir, &tower, &token_env),
+        EndpointCommand::Report => crate::endpoint_fleet::report(&store, &endpoint()),
         EndpointCommand::Mcp { command } => mcp(&dir, command),
         EndpointCommand::Policy { command } => policy(&dir, command),
         EndpointCommand::Journal { session } => {
@@ -347,34 +350,59 @@ fn settings_path(scope: Scope, cwd: &Path) -> Result<PathBuf, Failure> {
     }
 }
 
-fn status(store: &Store, cwd: &Path) -> Value {
-    let endpoint = endpoint();
+/// Coverage of every agent integration, from the settings files Claude Code reads
+/// (with the repository's when `repo` is given) and the coding agents on `PATH`.
+pub(crate) fn integrations(repo: Option<&Path>) -> Vec<coverage::Integration> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let repo = contextos_endpoint::paths::repository_root(cwd);
-    let files: Vec<(&'static str, Option<Value>)> = coverage::settings_files(home.as_deref(), repo.as_deref())
+    let files: Vec<(&'static str, Option<Value>)> = coverage::settings_files(home.as_deref(), repo)
         .into_iter()
         .map(|(scope, path)| (scope, read_json::<Value>(&path).ok().flatten()))
         .collect();
     let mut integrations = vec![coverage::claude_code(&files)];
     integrations.extend(coverage::unsupported(std::env::var("PATH").ok().as_deref()));
-    let now = now();
-    let policy_state = match &endpoint.source {
+    integrations
+}
+
+/// The policy in force, in one word.
+pub(crate) fn policy_state(source: &PolicySource, now: u64) -> &'static str {
+    match source {
         PolicySource::Invalid { .. } => "invalid",
         PolicySource::Signed { suspended: true, .. } => "suspended",
         PolicySource::Signed { valid_until, .. } if now > *valid_until => "stale",
         PolicySource::Signed { .. } => "active",
-        PolicySource::Local { .. } => "local (unsigned)",
-        PolicySource::Default => "built-in defaults",
-    };
+        PolicySource::Local { .. } => "local",
+        PolicySource::Default => "default",
+    }
+}
+
+fn status(store: &Store, cwd: &Path) -> Value {
+    let endpoint = endpoint();
+    let repo = contextos_endpoint::paths::repository_root(cwd);
+    let now = now();
     json!({
         "state_dir": store.dir,
-        "policy": {"state": policy_state, "source": endpoint.source, "mode": endpoint.policy.mode, "digest": endpoint.policy.digest(),
+        "policy": {"state": policy_state(&endpoint.source, now), "source": endpoint.source, "mode": endpoint.policy.mode, "digest": endpoint.policy.digest(),
             "evaluator": endpoint.policy.evaluator.as_ref().map(|e| e.name.clone()), "executor_route": endpoint.policy.executor.route,
             "confinement": endpoint.policy.executor.confinement},
-        "integrations": integrations,
+        "integrations": integrations(repo.as_deref()),
+        "device": contextos_endpoint::fleet::load_device(&store.dir).ok().flatten().map(|d| json!({"device_id": d.device_id, "tower": d.tower})),
         "holds": store.holds(),
         "authorizations": store.authorizations().into_iter().filter(|a| a.expires_at > now).collect::<Vec<_>>(),
     })
+}
+
+/// Installs `bundle` if it verifies under the trust file.
+pub(crate) fn install_bundle(dir: &Path, bundle: &Bundle) -> Result<Value, Failure> {
+    let trust: Trust = read_json(&dir.join("trust.json"))
+        .map_err(Failure::Usage)?
+        .unwrap_or_default();
+    bundle
+        .verify(&trust.keys)
+        .map_err(|e| Failure::Rejected(json!({"installed": false, "error": e})))?;
+    write_json(&dir.join("policy.bundle.json"), bundle).map_err(Failure::Usage)?;
+    Ok(
+        json!({"installed": true, "policy_digest": bundle.policy_digest, "issuer": bundle.issuer, "valid_until": bundle.valid_until, "suspended": bundle.suspended}),
+    )
 }
 
 fn mcp(dir: &Path, command: McpCommand) -> Result<Value, Failure> {
@@ -433,16 +461,7 @@ fn policy(dir: &Path, command: PolicyCommand) -> Result<Value, Failure> {
             let parsed: Bundle = read_json(&bundle)
                 .map_err(Failure::Usage)?
                 .ok_or_else(|| Failure::Usage("no bundle".into()))?;
-            let trust: Trust = read_json(&dir.join("trust.json"))
-                .map_err(Failure::Usage)?
-                .unwrap_or_default();
-            parsed
-                .verify(&trust.keys)
-                .map_err(|e| Failure::Rejected(json!({"installed": false, "error": e})))?;
-            write_json(&dir.join("policy.bundle.json"), &parsed).map_err(Failure::Usage)?;
-            Ok(
-                json!({"installed": true, "policy_digest": parsed.policy_digest, "issuer": parsed.issuer, "valid_until": parsed.valid_until, "suspended": parsed.suspended}),
-            )
+            install_bundle(dir, &parsed)
         }
         PolicyCommand::Key { kid, seed_env } => {
             Ok(json!({"kid": kid, "public_key": public_key(&crate::pack_sign::seed(&seed_env)?)}))

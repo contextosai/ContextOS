@@ -1,0 +1,260 @@
+//! Coding-agent endpoints: an operator issues a token, a device enrolls with its own
+//! key, reports signed by it, receives the assigned bundle and acknowledges it; a
+//! forged, replayed or revoked report is refused, and each state change is journaled.
+
+mod harness;
+
+use contextos_endpoint::bundle::{Bundle, public_key};
+use contextos_endpoint::coverage::Status;
+use contextos_endpoint::fleet::{
+    DeviceKey, ENROLL_SCHEMA, Enrollment, IntegrationReport, PolicyReport, REPORT_SCHEMA, Report,
+};
+use contextos_endpoint::policy::{Mode, Policy};
+use harness::{call, runtime, tower};
+use serde_json::{Value, json};
+
+const SIGNER: [u8; 32] = [9; 32];
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn enrollment(key: &DeviceKey, token: &str) -> Value {
+    let body = Enrollment {
+        token: token.into(),
+        public_key: key.public_key(),
+        hostname: "dev-laptop-17".into(),
+        os: "macos".into(),
+        version: "0.1.0".into(),
+        sent_at: now(),
+    };
+    serde_json::to_value(key.sign(ENROLL_SCHEMA, body).unwrap()).unwrap()
+}
+
+fn report(key: &DeviceKey, sequence: u64, bundle: Option<&str>, status: Status) -> Value {
+    let body = Report {
+        device_id: key.device_id(),
+        sequence,
+        sent_at: now(),
+        version: "0.1.0".into(),
+        policy: PolicyReport {
+            state: if bundle.is_some() { "active" } else { "default" }.into(),
+            mode: Mode::Enforce,
+            policy_digest: "sha256:local".into(),
+            bundle_digest: bundle.map(str::to_owned),
+            valid_until: None,
+            error: None,
+        },
+        integrations: vec![IntegrationReport {
+            agent: "claude-code".into(),
+            status,
+        }],
+        holds: 0,
+        authorizations: 0,
+    };
+    serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap()
+}
+
+fn journaled(journal: &Value, kind: &str) -> usize {
+    journal["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == kind)
+        .count()
+}
+
+#[tokio::test]
+async fn devices_enroll_report_and_acknowledge_the_assigned_policy() {
+    let rt = runtime(&[]).await;
+    let extra = format!(
+        "[endpoints]\npolicy_keys = [{{ kid = \"platform-1\", public_key = \"{}\" }}]\n",
+        public_key(&SIGNER)
+    );
+    let (base, _) = tower(&rt, &extra).await;
+
+    // Only an operator issues tokens; the token is shown once.
+    let issue = json!({"note": "platform team laptops"});
+    let (status, _) = call(
+        &base,
+        "POST",
+        "/api/endpoints/enrollments",
+        "viewer",
+        Some(issue.clone()),
+    )
+    .await;
+    assert_eq!(status, 403);
+    let (status, issued) = call(&base, "POST", "/api/endpoints/enrollments", "oncall-a", Some(issue)).await;
+    assert_eq!(status, 201, "{issued}");
+    let token = issued["token"].as_str().unwrap().to_owned();
+
+    // The enrollment is signed by the key it registers.
+    let key = DeviceKey::from_seed([1; 32]);
+    let mut forged = enrollment(&key, &token);
+    forged["body"]["hostname"] = json!("someone-else");
+    let (status, _) = call(&base, "POST", "/api/endpoints/enroll", "", Some(forged)).await;
+    assert_eq!(status, 401);
+    let (status, _) = call(
+        &base,
+        "POST",
+        "/api/endpoints/enroll",
+        "",
+        Some(enrollment(&key, "cxe_wrong")),
+    )
+    .await;
+    assert_eq!(status, 403);
+    let (status, enrolled) = call(
+        &base,
+        "POST",
+        "/api/endpoints/enroll",
+        "",
+        Some(enrollment(&key, &token)),
+    )
+    .await;
+    assert_eq!(status, 201, "{enrolled}");
+    assert_eq!(enrolled["device_id"], key.device_id());
+    assert_eq!(enrolled["policy_keys"][0]["kid"], "platform-1");
+    // A single-use token enrolls one device.
+    let other = DeviceKey::from_seed([2; 32]);
+    let (status, _) = call(
+        &base,
+        "POST",
+        "/api/endpoints/enroll",
+        "",
+        Some(enrollment(&other, &token)),
+    )
+    .await;
+    assert_eq!(status, 403);
+
+    // Reports: signed by the device key, sequence strictly increasing.
+    let (status, answer) = call(
+        &base,
+        "POST",
+        "/api/endpoints/report",
+        "",
+        Some(report(&key, 1, None, Status::Partial)),
+    )
+    .await;
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer["policy"].is_null(), "no policy assigned yet");
+    let (status, _) = call(
+        &base,
+        "POST",
+        "/api/endpoints/report",
+        "",
+        Some(report(&key, 1, None, Status::Partial)),
+    )
+    .await;
+    assert_eq!(status, 409, "a replayed sequence is refused");
+    let mut tampered = report(&key, 2, None, Status::Partial);
+    tampered["body"]["holds"] = json!(0);
+    tampered["body"]["integrations"][0]["status"] = json!("protected");
+    let (status, _) = call(&base, "POST", "/api/endpoints/report", "", Some(tampered)).await;
+    assert_eq!(status, 401, "a report changed after signing is refused");
+    let (status, _) = call(
+        &base,
+        "POST",
+        "/api/endpoints/report",
+        "",
+        Some(report(&other, 1, None, Status::Protected)),
+    )
+    .await;
+    assert_eq!(status, 401, "an unenrolled key is refused");
+
+    // Tower assigns only a bundle signed by a configured key.
+    let policy = Policy::parse("id = \"developers\"").unwrap();
+    let unsigned_by_us = Bundle::sign(policy.clone(), "elsewhere", "platform-1", &[3; 32], now(), 3600);
+    let (status, _) = call(
+        &base,
+        "PUT",
+        "/api/endpoints/policy",
+        "oncall-a",
+        Some(json!(unsigned_by_us)),
+    )
+    .await;
+    assert_eq!(status, 422);
+    let bundle = Bundle::sign(policy, "platform", "platform-1", &SIGNER, now(), 3600);
+    let (status, _) = call(&base, "PUT", "/api/endpoints/policy", "viewer", Some(json!(bundle))).await;
+    assert_eq!(status, 403);
+    let (status, assigned) = call(&base, "PUT", "/api/endpoints/policy", "oncall-a", Some(json!(bundle))).await;
+    assert_eq!(status, 200, "{assigned}");
+    let digest = bundle.signing_digest();
+    assert_eq!(assigned["digest"], digest);
+
+    // The device gets the bundle until it reports having applied it.
+    let (_, answer) = call(
+        &base,
+        "POST",
+        "/api/endpoints/report",
+        "",
+        Some(report(&key, 2, None, Status::Partial)),
+    )
+    .await;
+    assert_eq!(answer["policy"], json!(bundle));
+    let (_, list) = call(&base, "GET", "/api/endpoints", "viewer", None).await;
+    assert_eq!(list["devices"][0]["policy"]["acknowledged"], false, "{list}");
+    assert!(
+        list["devices"][0]["issues"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("policy_not_acknowledged"))
+    );
+    let (_, answer) = call(
+        &base,
+        "POST",
+        "/api/endpoints/report",
+        "",
+        Some(report(&key, 3, Some(&digest), Status::Protected)),
+    )
+    .await;
+    assert!(answer["policy"].is_null(), "{answer}");
+    let (_, list) = call(&base, "GET", "/api/endpoints", "viewer", None).await;
+    let device = &list["devices"][0];
+    assert_eq!(device["policy"]["acknowledged"], true, "{list}");
+    assert_eq!(device["coverage"], "protected");
+    assert_eq!(device["issues"], json!([]));
+    assert_eq!(list["totals"]["coverage"]["protected"], 1);
+    assert_eq!(list["policy"]["digest"], digest);
+
+    // A revoked device's reports are refused.
+    let (status, _) = call(
+        &base,
+        "POST",
+        &format!("/api/endpoints/{}/revoke", key.device_id()),
+        "oncall-a",
+        Some(json!({"reason": "laptop reported stolen, INC-4471"})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, _) = call(
+        &base,
+        "POST",
+        "/api/endpoints/report",
+        "",
+        Some(report(&key, 4, Some(&digest), Status::Protected)),
+    )
+    .await;
+    assert_eq!(status, 403);
+
+    let (_, journal) = call(&base, "GET", "/api/journal?limit=500", "viewer", None).await;
+    assert_eq!(journaled(&journal, "endpoint_enrollment_issued"), 1);
+    assert_eq!(journaled(&journal, "endpoint_enrolled"), 1);
+    assert_eq!(journaled(&journal, "endpoint_policy_assigned"), 1);
+    assert_eq!(journaled(&journal, "endpoint_revoked"), 1);
+    // Two state changes (first coverage, then acknowledgement and protection); the
+    // unchanged report in between is not journaled.
+    assert_eq!(journaled(&journal, "endpoint_state_changed"), 2, "{journal}");
+}
+
+#[tokio::test]
+async fn without_policy_keys_tower_assigns_nothing() {
+    let rt = runtime(&[]).await;
+    let (base, _) = tower(&rt, "").await;
+    let bundle = Bundle::sign(Policy::parse("").unwrap(), "platform", "k", &SIGNER, now(), 3600);
+    let (status, body) = call(&base, "PUT", "/api/endpoints/policy", "oncall-a", Some(json!(bundle))).await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"]["code"], "no_policy_keys");
+}

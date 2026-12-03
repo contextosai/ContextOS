@@ -47,6 +47,8 @@ pub enum PolicySource {
     Local { path: String },
     /// A bundle verified under a trusted key.
     Signed {
+        /// [`Bundle::signing_digest`]: what Tower's acknowledgement compares.
+        bundle_digest: String,
         issuer: String,
         kid: String,
         valid_until: u64,
@@ -109,6 +111,7 @@ fn load_policy(dir: &Path) -> (Policy, PolicySource) {
             Ok(Some(bundle)) => match bundle.verify(&trust.keys) {
                 Ok(()) => {
                     let source = PolicySource::Signed {
+                        bundle_digest: bundle.signing_digest(),
                         issuer: bundle.issuer.clone(),
                         kid: bundle.kid.clone(),
                         valid_until: bundle.valid_until,
@@ -285,7 +288,7 @@ impl Endpoint {
 
     /// Adds what the policy's own source implies: an invalid policy denies, a stale
     /// one applies its offline verdict, a suspended fleet denies all but reads.
-    fn apply_source(&self, obs: &ActionObservation, decision: &mut Decision, now: u64) {
+    pub fn apply_source(&self, obs: &ActionObservation, decision: &mut Decision, now: u64) {
         let reads_only =
             matches!(obs.tool_kind, ToolKind::FileRead | ToolKind::Search) && !obs.has(OpKind::ReadSensitive);
         match &self.source {

@@ -526,6 +526,39 @@ records what a person did; it grants nothing, and a retried call still goes thro
 policy and approvals. Journal: `escalation_resolution_requested` before the runtime
 is called, `escalation_resolution_result` (with `ok` and any `error`) after.
 
+### Coding-agent endpoints
+
+Developer machines running `ctx endpoint` ([coding agents](../design/coding-agents.md))
+enroll with Tower, report coverage, policy and health, and receive the policy bundle
+operators assign. The registry is the `endpoints` record collection, so enrollments,
+assignments, revocations and the state changes reports reveal are journaled; routine
+reports are not.
+
+| Route | Who | Purpose |
+|---|---|---|
+| `GET /api/endpoints` | viewer | devices with coverage, policy acknowledgement, last report and `issues`; fleet `totals`; the assigned bundle; open enrollment tokens |
+| `POST /api/endpoints/enrollments` | operator | `{"note", "hours"?: 24, "uses"?: 1}` → `201 {"id", "token", "expires_at", "uses"}`; the token is shown once and stored as a hash |
+| `POST /api/endpoints/enroll` | enrollment token, in a body signed by the device key | `{"body": {"token", "public_key", "hostname", "os", "version", "sent_at"}, "signature"}` → `201 {"device_id", "policy", "policy_keys"}` |
+| `POST /api/endpoints/report` | a body signed by an enrolled device key | `{"body": {"device_id", "sequence", "sent_at", "version", "policy", "integrations", "holds", "authorizations"}, "signature"}` → `{"policy"}`: the assigned bundle while the device has not applied it |
+| `PUT /api/endpoints/policy` | operator | a signed bundle (`ctx endpoint policy sign`) that must verify under `[endpoints] policy_keys` and not have expired |
+| `POST /api/endpoints/{id}/revoke` | operator | `{"reason"}` (10+ characters); the device's reports are refused from then on |
+
+Signatures are Ed25519 over the body's canonical JSON under the schema
+`contextos.endpoint.enroll.v1` or `contextos.endpoint.report.v1`. Enrollment is refused
+(`401`) unless the body is signed by the key it registers; a report is refused unless
+signed by the device's key (`401`), with `sent_at` within 300 seconds of Tower's clock
+(`401`) and `sequence` above the last accepted (`409 replayed`); a revoked device gets
+`403 device_revoked`. `PUT /api/endpoints/policy` answers `409 no_policy_keys` when
+`[endpoints] policy_keys` is empty: Tower never signs policy, and endpoints verify each
+bundle again under their own trust file.
+
+A device's `issues`: `revoked`, `never_reported`, `stale` (no report for
+`[endpoints] stale_after_minutes`), `unprotected`, `partial_coverage`,
+`unsupported_agents`, `policy_invalid`, `policy_expired`, `suspended`,
+`policy_not_acknowledged`, `shadow_mode`, `open_holds`. Each `endpoint_state_changed`
+journal entry records a device's new coverage and applied bundle, and whether that
+bundle is the assigned one.
+
 ## Intelligence
 
 | Route | Body | Returns |

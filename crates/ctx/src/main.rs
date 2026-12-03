@@ -14,6 +14,7 @@ mod audit_verify;
 mod chargeback;
 mod endpoint;
 mod endpoint_args;
+mod endpoint_fleet;
 mod evidence_pack;
 mod flow_presets;
 mod import_cerbos;

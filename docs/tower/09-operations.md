@@ -114,6 +114,13 @@ so map those). Keycloak: a group or realm-role mapper on the client.
 | `lifecycle_approval` | `true` | An agent's lifecycle stage changes only through a request approved by a risk reviewer who is not the requester, owner or declarer; a new declaration starts at `proposed`. Suspending or retiring revokes the agent on the runtimes it belongs to that Tower holds a control key for (the sources it was seen on, else those verified to govern the tenant its key names); when there are none the approval is refused with `409 lifecycle_unenforceable` and nothing changes. Set `false` only while migrating scripts that declare agents straight into a stage (docs/tower §4.7) |
 | `two_person_restore` | `true` | Restoring a revoked target needs a second operator: one requests it (`POST /api/revocations/restore-requests`), another approves it, and only the approval acts on the runtimes. `POST /api/fleet/restore` then answers `409 two_person_required`. Revoking always stays one operator's action |
 
+### `[endpoints]`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `policy_keys` | `[]` | `[{kid, public_key}]`: keys endpoint policy bundles are signed with (`ctx endpoint policy key`). Tower assigns only a bundle that verifies under one of them, and gives them to a device at enrollment, which adopts them only if its own trust file is empty. Empty: no bundle can be assigned |
+| `stale_after_minutes` | `1440` | A device with no report for this long is listed with the `stale` issue |
+
 ### `[collector]`
 
 | Key | Default | Meaning |
