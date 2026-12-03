@@ -5,7 +5,7 @@ use std::path::Path;
 use super::{Analysis, Context, Facts, display, path_resource, sensitive_read, simple_into, write_target};
 use crate::observation::{Evidence, OpKind};
 use crate::paths::resolve;
-use crate::shell::{RedirOp, Simple, Word, has_flag, operands};
+use crate::shell::{RedirOp, Simple, Word, has_flag, operands, option_inline, option_value};
 
 /// Programs whose operands are not read for their content.
 const NOT_READERS: &[&str] = &[
@@ -89,16 +89,50 @@ pub(super) fn analyze(
         }
         "find" => find(simple, ctx, cwd, out, facts),
         "cp" | "mv" | "install" | "ln" | "rsync_local" => {
-            if let Some((dest, sources)) = ops.split_last() {
-                for source in sources {
+            // `-t DIR` / `--target-directory=DIR` names the destination first.
+            let named = option_value(simple, Some("t"), "target-directory")
+                .cloned()
+                .or_else(|| {
+                    option_inline(simple, "target-directory").map(|text| Word {
+                        text,
+                        ..Word::default()
+                    })
+                });
+            let (dest, sources): (Option<&Word>, Vec<&Word>) = match &named {
+                Some(dir) => (
+                    Some(dir),
+                    ops.iter()
+                        .copied()
+                        .filter(|w| !std::ptr::eq(*w, dir) && w.text != dir.text)
+                        .collect(),
+                ),
+                None => match ops.split_last() {
+                    Some((dest, sources)) => (Some(*dest), sources.to_vec()),
+                    None => (None, Vec::new()),
+                },
+            };
+            if let Some(dest) = dest {
+                // Into a directory: each source lands as `dir/name`.
+                let into_dir = named.is_some()
+                    || sources.len() > 1
+                    || dest.text.ends_with('/')
+                    || (!dest.dynamic && resolve(&dest.text, cwd, ctx.home.as_deref()).canonical.is_dir());
+                for source in &sources {
                     if let Some(s) = sensitive_read(source, ctx, cwd, out) {
                         facts.sources.push(s);
                     }
                     if program == "mv" {
                         delete(source, false, ctx, cwd, out);
                     }
+                    let name = source.text.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+                    if into_dir && !source.dynamic && !name.is_empty() {
+                        let text = format!("{}/{name}", dest.text.trim_end_matches('/'));
+                        write_target(&Word { text, ..dest.clone() }, ctx, cwd, out);
+                    }
                 }
-                write_target(dest, ctx, cwd, out);
+                if !into_dir || sources.iter().any(|s| s.dynamic) {
+                    write_target(dest, ctx, cwd, out);
+                }
             }
         }
         "touch" | "mkdir" | "truncate" => {
@@ -111,13 +145,24 @@ pub(super) fn analyze(
                 write_target(word, ctx, cwd, out);
             }
         }
-        "sed" | "perl" if has_flag(simple, 'i', "in-place") => {
+        "sed" | "perl" if in_place(program, simple) => {
             for word in ops.iter().skip(1) {
                 write_target(word, ctx, cwd, out);
             }
         }
         "chmod" | "chown" | "chgrp" | "chattr" => {
-            for word in ops.iter().skip(1) {
+            // A mode such as `-x` or `-w` looks like an option: only the real ones are
+            // skipped, so the first word left is the mode and the rest are files.
+            let words: Vec<&Word> = simple
+                .argv
+                .iter()
+                .skip(1)
+                .filter(|w| {
+                    !(w.text.starts_with("--")
+                        || matches!(w.text.as_str(), "-R" | "-v" | "-f" | "-c" | "-h" | "-H" | "-L" | "-P"))
+                })
+                .collect();
+            for word in words.iter().skip(1) {
                 let path = resolve(&word.text, cwd, ctx.home.as_deref());
                 out.op(OpKind::ChangePermissions, Some(display(&path)), Evidence::Declared);
                 write_target(word, ctx, cwd, out);
@@ -149,6 +194,67 @@ pub(super) fn analyze(
                 {
                     facts.sources.push(s);
                 }
+            }
+        }
+        "sort" => {
+            if let Some(file) = option_value(simple, Some("o"), "output") {
+                write_target(file, ctx, cwd, out);
+            }
+            if let Some(text) = option_inline(simple, "output") {
+                write_target(
+                    &Word {
+                        text,
+                        ..Word::default()
+                    },
+                    ctx,
+                    cwd,
+                    out,
+                );
+            }
+            reads(simple, ctx, cwd, out, facts);
+        }
+        "tar" | "bsdtar" | "gtar" => archive(simple, ctx, cwd, out),
+        "unzip" | "7z" | "7za" => {
+            let dir = option_value(simple, Some("d"), "").cloned().unwrap_or_else(|| Word {
+                text: ".".into(),
+                ..Word::default()
+            });
+            write_target(&dir, ctx, cwd, out);
+        }
+        "patch" => {
+            let dir = option_value(simple, Some("d"), "directory")
+                .cloned()
+                .unwrap_or_else(|| Word {
+                    text: ".".into(),
+                    ..Word::default()
+                });
+            if let Some(file) = option_value(simple, Some("o"), "output") {
+                write_target(file, ctx, cwd, out);
+            } else {
+                write_target(&dir, ctx, cwd, out);
+                out.unresolved("`patch` writes the files its input names, known only at run time");
+            }
+        }
+        "apply_patch" | "applypatch" => {
+            let patch = simple
+                .heredoc
+                .clone()
+                .or_else(|| simple.argv.get(1).map(|w| w.text.clone()))
+                .unwrap_or_default();
+            let paths = crate::observe::patch_paths(&patch);
+            if paths.is_empty() {
+                out.unresolved("`apply_patch` names no file the analysis can read");
+            }
+            for text in paths {
+                write_target(
+                    &Word {
+                        text,
+                        ..Word::default()
+                    },
+                    ctx,
+                    cwd,
+                    out,
+                );
             }
         }
         "env" | "printenv" => {
@@ -187,15 +293,78 @@ pub(super) fn analyze(
         }
         _ => {}
     }
-    if !NOT_READERS.contains(&program) {
-        for word in simple.argv.iter().skip(1) {
-            if let Some(source) = sensitive_read(word, ctx, cwd, out) {
-                facts.sources.push(source);
-            }
-        }
+    if !NOT_READERS.contains(&program) && program != "sort" {
+        reads(simple, ctx, cwd, out, facts);
     }
     facts.sources.sort();
     facts.sources.dedup();
+}
+
+/// `perl -i`: the files after the code are written.
+pub(super) fn perl_in_place(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
+    if in_place("perl", simple) {
+        for word in operands(simple).iter().skip(1) {
+            write_target(word, ctx, cwd, out);
+        }
+    }
+}
+
+/// Each argument that names a sensitive file is a source.
+fn reads(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
+    for word in simple.argv.iter().skip(1) {
+        if let Some(source) = sensitive_read(word, ctx, cwd, out) {
+            facts.sources.push(source);
+        }
+    }
+}
+
+/// `sed -i`, `sed -i.bak`, `sed -Ei`, `perl -pi -e`, `--in-place[=SUFFIX]`. A
+/// cluster is read up to the first option that takes a value (`perl -Mstrict`).
+pub(super) fn in_place(program: &str, simple: &Simple) -> bool {
+    let takes_value = if program == "perl" { "MmIeEdDxlC0V" } else { "efls" };
+    has_flag(simple, '\0', "in-place")
+        || simple.argv.iter().skip(1).any(|w| {
+            w.text
+                .strip_prefix('-')
+                .filter(|c| !c.starts_with('-'))
+                .is_some_and(|cluster| {
+                    cluster
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphabetic() && !takes_value.contains(*c))
+                        .any(|c| c == 'i')
+                        || cluster.starts_with('i')
+                })
+        })
+}
+
+/// `tar`: extraction writes into `-C DIR` (or the working directory), creation
+/// writes the archive `-f` names.
+fn archive(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
+    let first = simple.argv.get(1).map(|w| w.text.as_str()).unwrap_or_default();
+    let mode = |m: char, long: &str| {
+        has_flag(simple, m, long)
+            || (!first.starts_with('-') && first.chars().all(|c| c.is_ascii_alphabetic()) && first.contains(m))
+    };
+    if mode('x', "extract") || mode('x', "get") {
+        let dir = option_value(simple, Some("C"), "directory")
+            .cloned()
+            .unwrap_or_else(|| Word {
+                text: ".".into(),
+                ..Word::default()
+            });
+        write_target(&dir, ctx, cwd, out);
+    }
+    if mode('c', "create") || mode('r', "append") || mode('u', "update") {
+        let file = option_value(simple, Some("f"), "file").cloned().or_else(|| {
+            // `tar czf out.tgz dir`: the bundled `f` takes the next word.
+            (!first.starts_with('-') && first.contains('f'))
+                .then(|| simple.argv.get(2).cloned())
+                .flatten()
+        });
+        if let Some(file) = file {
+            write_target(&file, ctx, cwd, out);
+        }
+    }
 }
 
 fn delete(word: &Word, recursive: bool, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
@@ -204,11 +373,11 @@ fn delete(word: &Word, recursive: bool, ctx: &Context<'_>, cwd: &Path, out: &mut
     } else {
         OpKind::DeleteFile
     };
-    if word.dynamic {
+    let Some(word) = &super::words::known(word, ctx, cwd) else {
         out.op(kind, Some(word.text.clone()), Evidence::Unresolved);
         out.unresolved(format!("deletion target `{}` is only known at run time", word.text));
         return;
-    }
+    };
     let path = resolve(&word.text, cwd, ctx.home.as_deref());
     let target = display(&path);
     out.op(kind, Some(target.clone()), Evidence::Declared);

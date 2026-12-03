@@ -152,3 +152,36 @@ async fn ext_authz_fails_closed_on_mismatched_capability_missing_run_or_unsuppor
     assert_eq!(resp.status(), 403);
     assert_eq!(resp.headers().get("x-contextos-verdict").unwrap(), "rejected");
 }
+
+#[tokio::test]
+async fn ext_authz_envelope_claims_cannot_lower_the_approval_needed() {
+    let w = world(&ALL_CONTROLS).await;
+    assert_eq!(admit(&w, &run_body("run_ext_claims", 4200)).await.status(), 201);
+    let client = reqwest::Client::new();
+    let check = |body: Value| {
+        client
+            .post(format!("{}/v1/ext-authz", w.base))
+            .bearer_auth("acme-key")
+            .header("ContextOS-Run-Id", "run_ext_claims")
+            .json(&body)
+            .send()
+    };
+
+    // Declaring the lowest mode does not waive the approval policy requires.
+    let mut call = tool_call("run_ext_claims", "tc_claims_1", 420_000);
+    call["approval_mode_requested"] = json!("read_only");
+    call["approval_mode_effective"] = json!("read_only");
+    let resp = check(call).await.unwrap();
+    assert_eq!(resp.status(), 403);
+    assert_eq!(resp.headers().get("x-contextos-verdict").unwrap(), "approval_required");
+
+    // Understating the capability's ceiling, or claiming another principal, is refused.
+    let mut call = tool_call("run_ext_claims", "tc_claims_2", 420_000);
+    call["approval_mode_highest"] = json!("read_only");
+    let body: Value = check(call).await.unwrap().json().await.unwrap();
+    assert_eq!(body["check"]["reason_codes"][0], "approval_mode_mismatch", "{body}");
+    let mut call = tool_call("run_ext_claims", "tc_claims_3", 420_000);
+    call["principal_chain"] = json!([{"kind": "agent", "id": "agt_other"}]);
+    let body: Value = check(call).await.unwrap().json().await.unwrap();
+    assert_eq!(body["check"]["reason_codes"][0], "principal_chain_mismatch", "{body}");
+}

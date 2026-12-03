@@ -383,7 +383,10 @@ fn status(store: &Store, cwd: &Path) -> Value {
         "state_dir": store.dir,
         "policy": {"state": policy_state(&endpoint.source, now), "source": endpoint.source, "mode": endpoint.policy.mode, "digest": endpoint.policy.digest(),
             "evaluator": endpoint.policy.evaluator.as_ref().map(|e| e.name.clone()), "executor_route": endpoint.policy.executor.route,
-            "confinement": endpoint.policy.executor.confinement},
+            "confinement": endpoint.policy.executor.confinement,
+            // Hook coverage says the agent's calls are decided; this says whether what
+            // the hook cannot read (scripts, build tools, inline code) runs confined.
+            "opaque_code": if endpoint.policy.executor.confines_opaque_code() { "confined" } else { "unconfined" }},
         "integrations": integrations(repo.as_deref()),
         "device": contextos_endpoint::fleet::load_device(&store.dir).ok().flatten().map(|d| json!({"device_id": d.device_id, "tower": d.tower})),
         "holds": store.holds(),

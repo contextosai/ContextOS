@@ -81,12 +81,26 @@ const PROTECTED_HOME: &[&str] = &[
     ".claude.json",
     ".bashrc",
     ".bash_profile",
+    ".bash_login",
+    ".bash_logout",
     ".profile",
     ".zshrc",
     ".zprofile",
     ".zshenv",
+    ".zlogin",
+    ".zlogout",
     ".config/fish/config.fish",
     ".gitconfig",
+    ".config/git/config",
+    ".config/git/attributes",
+    // Package managers run what these configure (`script-shell`, `node-options`).
+    ".npmrc",
+    ".yarnrc",
+    ".yarnrc.yml",
+    // `ProxyCommand`, login commands and who may log in.
+    ".ssh/config",
+    ".ssh/rc",
+    ".ssh/authorized_keys",
 ];
 const PROTECTED_ANYWHERE: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json"];
 const PROTECTED_SYSTEM: &[&str] = &[
@@ -167,38 +181,41 @@ pub fn resolve(text: &str, cwd: &Path, home: Option<&Path>) -> Resolved {
         (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => home.join(rest.trim_start_matches('/')),
         _ => PathBuf::from(text),
     };
-    let lexical = normalize(&cwd.join(expanded));
+    let joined = cwd.join(expanded);
     Resolved {
-        canonical: canonicalize_lenient(&lexical),
-        lexical,
+        lexical: normalize(&joined),
+        // From the path as written: `link/..` is the parent of the link's target, as
+        // the kernel resolves it, not the directory holding the link.
+        canonical: canonicalize_lenient(&joined),
     }
 }
 
-/// `fs::canonicalize` of the nearest existing ancestor, with the rest appended, so a
-/// path that does not exist yet still resolves the symlinks above it.
+/// The path with symlinks resolved one component at a time, as the kernel walks it:
+/// a `..` after a symlink leaves the link's target. Components past the first one
+/// that does not exist are appended as written, with `.` and `..` applied.
 #[must_use]
 pub fn canonicalize_lenient(path: &Path) -> PathBuf {
-    let mut existing = path.to_path_buf();
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(canonical) = std::fs::canonicalize(&existing) {
-            let mut out = canonical;
-            for part in rest.iter().rev() {
-                out.push(part);
+    let mut out = PathBuf::new();
+    let mut exists = true;
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => out.push(component),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
             }
-            return out;
-        }
-        match (
-            existing.file_name().map(std::ffi::OsStr::to_os_string),
-            existing.parent(),
-        ) {
-            (Some(name), Some(parent)) => {
-                rest.push(name);
-                existing = parent.to_path_buf();
+            Component::Normal(name) => {
+                out.push(name);
+                if exists {
+                    match std::fs::canonicalize(&out) {
+                        Ok(real) => out = real,
+                        Err(_) => exists = false,
+                    }
+                }
             }
-            _ => return path.to_path_buf(),
         }
     }
+    out
 }
 
 /// Sensitive-file rules: the built-in catalog plus the organization's patterns.
@@ -263,11 +280,20 @@ impl Catalog {
         if PROTECTED_ANYWHERE.iter().any(|p| text.ends_with(&format!("/{p}"))) {
             return true;
         }
-        // A repository's hooks and configuration run or redirect later Git commands.
+        // A repository's hooks and configuration run or redirect later Git commands,
+        // in its own Git directory and in those of its submodules and worktrees
+        // (`.git/modules/x/hooks`, `.git/worktrees/x/config`) or a bare `x.git`.
         let parts: Vec<&str> = text.split('/').collect();
-        parts
-            .windows(2)
-            .any(|w| w[0] == ".git" && (w[1] == "hooks" || w[1] == "config"))
+        let git_internal = |q: &&str| matches!(*q, "hooks" | "config" | "info" | "commondir" | "gitdir");
+        parts.iter().enumerate().any(|(i, p)| {
+            if *p == ".git" {
+                parts[i + 1..].iter().any(git_internal)
+            } else {
+                // A checkout may be named `x.git` too: only its top level counts.
+                Path::new(p).extension().is_some_and(|e| e.eq_ignore_ascii_case("git"))
+                    && parts.get(i + 1).is_some_and(git_internal)
+            }
+        })
     }
 }
 
@@ -337,10 +363,37 @@ mod tests {
             "/repo/.git/config",
             "/home/dev/.zshrc",
             "/home/dev/.contextos/endpoint/policy.json",
+            "/home/dev/.bash_login",
+            "/home/dev/.npmrc",
+            "/home/dev/.ssh/authorized_keys",
+            "/home/dev/.config/git/config",
+            "/repo/.git/info/attributes",
+            "/repo/.git/modules/vendor/hooks/pre-commit",
+            "/repo/.git/worktrees/fix/config",
+            "/srv/mirror.git/hooks/post-receive",
         ] {
             assert!(catalog.protected(Path::new(path)), "{path}");
         }
-        assert!(!catalog.protected(Path::new("/repo/src/lib.rs")));
+        for path in [
+            "/repo/src/lib.rs",
+            "/src/app.git/src/config/settings.py",
+            "/repo/.git/objects/ab/cd",
+        ] {
+            assert!(!catalog.protected(Path::new(path)), "{path}");
+        }
+    }
+
+    #[test]
+    fn parent_of_a_symlink_is_the_parent_of_its_target() {
+        let base = canonicalize_lenient(&std::env::temp_dir().join(format!("contextos-paths-{}", std::process::id())));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("repo")).unwrap();
+        std::fs::create_dir_all(base.join("home/.ssh")).unwrap();
+        std::os::unix::fs::symlink(base.join("home/.ssh"), base.join("repo/link")).unwrap();
+        let r = resolve("link/../.ssh/id_rsa", &base.join("repo"), None);
+        assert_eq!(r.lexical, base.join("repo/.ssh/id_rsa"));
+        assert_eq!(r.canonical, base.join("home/.ssh/id_rsa"));
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

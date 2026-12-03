@@ -41,6 +41,12 @@ After a tool runs, results that carry credentials are returned redacted
 (`updatedToolOutput`), and the session's labels rise: `secrets` after a sensitive read,
 `untrusted` after web or MCP output.
 
+Reads of credential files (`cat ~/.ssh/id_rsa`, `Read` on `.env`, `Grep` over
+`~/.aws`) are **allowed by default and redacted**, not blocked: `[files]
+sensitive_reads = "redact"`. What ContextOS denies by default is sending what was read
+off the machine. Set `sensitive_reads = "deny"` (or `"ask"`) to stop the reads
+themselves.
+
 ## A policy
 
 Without a policy the built-in defaults apply in enforce mode. Write
@@ -111,6 +117,22 @@ decision (a symlink, kubeconfig context or Git remote); it scrubs the environmen
 targets, and with `confinement = "macos-sandbox"` confines writes to the permitted
 roots and denies the network to commands not decided to use it. A command killed at
 `timeout_secs` is held as above.
+
+Hook coverage and confinement are different things. `protected` in `ctx endpoint
+status` means every tool call is decided; it does not mean that what the hook cannot
+read runs bounded. Scripts, `make` and `npm run` targets, and code generated at run
+time run with your full rights unless every shell command goes through the executor
+(`route = "shell"`) under the macOS sandbox or a container `wrapper`. `status` reports
+this as `policy.opaque_code`: `confined` or `unconfined`. **On Linux, ContextOS has no
+built-in confinement**: use a container `wrapper` (for example `["bwrap", …]` or
+`["docker", "run", …]`) with `route = "shell"`, or treat opaque code as unconfined.
+
+The same holds for ContextOS's own state. The hook denies the routes it can see to
+`~/.contextos/endpoint` (`ctx endpoint approve` under any program name, inline code
+and script files that name an administrative subcommand or the state directory), but
+unconfined code running as you can write approvals and trust there directly. Where
+that matters, confine opaque code as above and provision `trust.json` and the policy
+bundle read-only (owned by root, through MDM).
 
 ## A contextual evaluator
 

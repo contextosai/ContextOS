@@ -140,7 +140,7 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
     match sub.text.as_str() {
         "push" => push(&rest, ctx, root.as_deref(), out),
         "commit" | "merge" | "rebase" | "am" | "cherry-pick" | "revert" => {
-            if flag(&["--no-verify"]) || (sub.text == "commit" && rest.iter().any(|w| w.text == "-n")) {
+            if flag(&["--no-verify"]) || (sub.text == "commit" && rest.iter().any(|w| commit_skips_hooks(&w.text))) {
                 out.op(OpKind::GitSkipHooks, Some(sub.text.clone()), Evidence::Declared);
             }
         }
@@ -166,8 +166,36 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
         {
             out.op(OpKind::DiscardWork, Some("clean".into()), Evidence::Declared);
         }
-        "checkout" | "restore" if rest.iter().any(|w| w.text == "." || w.text == "--") && !flag(&["-b", "-B"]) => {
-            out.op(OpKind::DiscardWork, Some(format!("{} .", sub.text)), Evidence::Declared);
+        "checkout" | "restore" | "switch" if discards(&sub.text, &rest, &dir) => {
+            out.op(OpKind::DiscardWork, Some(sub.text.clone()), Evidence::Declared);
+        }
+        // History that only the reflog or unreachable objects still hold.
+        "reflog"
+            if rest
+                .first()
+                .is_some_and(|w| matches!(w.text.as_str(), "expire" | "delete")) =>
+        {
+            out.op(OpKind::DiscardWork, Some("reflog expire".into()), Evidence::Declared);
+        }
+        "gc" | "prune" if sub.text == "prune" || flag(&["--prune"]) => {
+            out.op(
+                OpKind::DiscardWork,
+                Some(format!("{} --prune", sub.text)),
+                Evidence::Declared,
+            );
+        }
+        "worktree"
+            if rest.first().is_some_and(|w| w.text == "remove")
+                && rest.iter().any(|w| matches!(w.text.as_str(), "-f" | "--force")) =>
+        {
+            out.op(
+                OpKind::DiscardWork,
+                Some("worktree remove --force".into()),
+                Evidence::Declared,
+            );
+        }
+        "update-ref" if flag(&["-d", "--stdin"]) => {
+            out.op(OpKind::DiscardWork, Some("update-ref -d".into()), Evidence::Declared);
         }
         "stash"
             if rest
@@ -210,6 +238,50 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
             out.op(OpKind::NetworkFetch, host, Evidence::Declared);
         }
         _ => {}
+    }
+}
+
+/// `git commit -n`, `-an`, `-anm msg`: `n` in a short cluster before an option that
+/// takes the rest of the cluster as its value.
+fn commit_skips_hooks(text: &str) -> bool {
+    text.strip_prefix('-')
+        .filter(|c| !c.starts_with('-'))
+        .is_some_and(|cluster| {
+            cluster
+                .chars()
+                .take_while(|c| !"mFCctuS".contains(*c))
+                .any(|c| c == 'n')
+        })
+}
+
+/// Whether `checkout`, `restore` or `switch` overwrites uncommitted work: forced,
+/// `.` or `--`, a tree-ish and paths, or a single argument that is a file.
+fn discards(sub: &str, rest: &[&Word], dir: &Path) -> bool {
+    let forced = rest
+        .iter()
+        .any(|w| matches!(w.text.as_str(), "-f" | "--force" | "--discard-changes"));
+    let positional: Vec<&str> = rest
+        .iter()
+        .map(|w| w.text.as_str())
+        .filter(|t| !t.starts_with('-'))
+        .collect();
+    match sub {
+        "switch" => forced,
+        "restore" => {
+            // `--staged` alone only unstages.
+            let staged_only = rest.iter().any(|w| matches!(w.text.as_str(), "--staged" | "-S"))
+                && !rest.iter().any(|w| matches!(w.text.as_str(), "--worktree" | "-W"));
+            !staged_only && !positional.is_empty()
+        }
+        _ => {
+            if rest.iter().any(|w| matches!(w.text.as_str(), "-b" | "-B" | "--orphan")) {
+                return false;
+            }
+            forced
+                || rest.iter().any(|w| w.text == "--" || w.text == ".")
+                || positional.len() > 1
+                || positional.first().is_some_and(|p| dir.join(p).is_file())
+        }
     }
 }
 

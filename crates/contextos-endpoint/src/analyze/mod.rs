@@ -7,12 +7,14 @@
 //! that the command is harmless. Sensitive data read by one command taints what the
 //! later commands of its pipeline, and the command consuming a substitution, send.
 
+mod admin;
 mod cloud;
 mod fs;
 mod git;
 mod interp;
 mod net;
 mod publish;
+mod words;
 
 pub use net::host_of;
 
@@ -27,6 +29,7 @@ use crate::shell::{Script, Simple, Word, parse};
 pub type EnvironmentOf<'a> = &'a dyn Fn(ResourceKind, &str) -> Option<String>;
 
 /// What the analyzers may read about the machine.
+#[derive(Clone)]
 pub struct Context<'a> {
     pub cwd: PathBuf,
     pub home: Option<PathBuf>,
@@ -38,6 +41,9 @@ pub struct Context<'a> {
     pub environments: EnvironmentOf<'a>,
     /// Program names of the endpoint's own command line (`ctx`).
     pub admin_programs: Vec<String>,
+    /// Whether `$HOME`, `$USER` and the other stable variables may be expanded from
+    /// `env`; false for a line that reassigns one.
+    pub stable_env: bool,
 }
 
 impl std::fmt::Debug for Context<'_> {
@@ -139,6 +145,17 @@ const MAX_DEPTH: usize = 6;
 pub fn analyze_command(command: &str, ctx: &Context<'_>) -> Analysis {
     let script = parse(command);
     let mut out = Analysis::default();
+    let local;
+    let ctx = if words::reassigns_stable(command) {
+        out.unresolved("the command reassigns $HOME or another variable naming the user's directories");
+        local = Context {
+            stable_env: false,
+            ..ctx.clone()
+        };
+        &local
+    } else {
+        ctx
+    };
     for note in script.all_unparsed() {
         out.unresolved(format!("shell text not read: {note}"));
     }
@@ -154,18 +171,14 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
         return last;
     }
     let mut cwd = cwd.to_path_buf();
+    let mut dirs = words::Dirs::default();
     for pipeline in &script.pipelines {
         let mut tainted: Vec<String> = Vec::new();
         let mut fetched = false;
         let count = pipeline.commands.len();
         for (i, command) in pipeline.commands.iter().enumerate() {
             // `cd dir` changes where later commands of the line resolve paths.
-            if command.program() == Some("cd") && !command.argv.iter().skip(1).any(|w| w.dynamic) {
-                if let Some(dir) = command.argv.get(1) {
-                    cwd = resolve(&dir.text, &cwd, ctx.home.as_deref()).lexical;
-                } else if let Some(home) = &ctx.home {
-                    cwd.clone_from(home);
-                }
+            if dirs.change(command, ctx, &mut cwd, out) {
                 continue;
             }
             let mut nested_sources = Vec::new();
@@ -201,7 +214,7 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
                     out.unresolved("a shell or interpreter runs code from its input");
                 }
             }
-            if nested_sources.iter().any(|s| s == "network") && command.program().is_some_and(is_shell) {
+            if nested_sources.iter().any(|s| s == "network") && command.program().is_some_and(runs_code) {
                 out.op(OpKind::ExecuteDownloaded, None, Evidence::Declared);
             }
             fetched |= facts.fetches;
@@ -216,6 +229,16 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
         }
     }
     last
+}
+
+/// Programs that run code given as an argument or from a substitution's output:
+/// `bash <(curl …)`, `source <(curl …)`, `eval "$(curl …)"`.
+fn runs_code(program: &str) -> bool {
+    is_shell(program)
+        || matches!(
+            program,
+            "source" | "." | "eval" | "python" | "python3" | "node" | "perl" | "ruby" | "php" | "deno" | "bun"
+        )
 }
 
 pub(crate) fn is_shell(program: &str) -> bool {
@@ -364,9 +387,12 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
     }
     if ctx.admin_programs.iter().any(|p| p == &program) && simple.argv.get(1).is_some_and(|w| w.text == "endpoint") {
         let sub = simple.argv.get(2).map(|w| w.text.as_str()).unwrap_or_default();
-        if !matches!(sub, "status" | "check" | "hook" | "exec" | "holds" | "journal") {
+        if admin::changes_state(sub) {
             out.op(OpKind::EndpointAdmin, Some(sub.to_string()), Evidence::Declared);
         }
+        return facts;
+    }
+    if admin::argv(simple, &program, out) {
         return facts;
     }
     match program.as_str() {
@@ -379,6 +405,9 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
             cloud::analyze(&program, simple, ctx, cwd, out, &mut facts);
         }
         "python" | "python3" | "node" | "perl" | "ruby" | "php" | "deno" | "bun" | "osascript" | "Rscript" => {
+            if program == "perl" {
+                fs::perl_in_place(simple, ctx, cwd, out);
+            }
             interp::interpreter(&program, simple, ctx, cwd, out, &mut facts);
         }
         "eval" => {
@@ -387,11 +416,17 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
         }
         "source" | "." => {
             if let Some(word) = simple.argv.get(1) {
+                let Some(word) = words::known(word, ctx, cwd) else {
+                    out.op(OpKind::DynamicCode, Some(word.text.clone()), Evidence::Unresolved);
+                    out.unresolved(format!("`{program}` runs `{}`, known only at run time", word.text));
+                    return facts;
+                };
                 let path = resolve(&word.text, cwd, ctx.home.as_deref());
                 if ctx.catalog.sensitive(&path.canonical) || ctx.catalog.sensitive(&path.lexical) {
                     out.op(OpKind::ReadSensitive, Some(display(&path)), Evidence::Declared);
                 } else {
                     out.op(OpKind::OpaqueScript, Some(word.text.clone()), Evidence::Declared);
+                    admin::script(&word.text, ctx, cwd, out);
                 }
             }
         }
@@ -404,6 +439,7 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
                 Some(program_word.text.clone()),
                 Evidence::Declared,
             );
+            admin::script(&program_word.text, ctx, cwd, out);
         }
         _ => fs::analyze(&program, simple, ctx, cwd, out, &mut facts),
     }
@@ -422,11 +458,11 @@ pub(crate) fn write_target(word: &Word, ctx: &Context<'_>, cwd: &Path, out: &mut
     ) {
         return;
     }
-    if word.dynamic || word.glob {
+    let Some(word) = words::known(word, ctx, cwd).filter(|w| !w.glob) else {
         out.op(OpKind::WriteFile, Some(word.text.clone()), Evidence::Unresolved);
         out.unresolved(format!("write target `{}` is only known at run time", word.text));
         return;
-    }
+    };
     let path = resolve(&word.text, cwd, ctx.home.as_deref());
     let target = display(&path);
     out.op(OpKind::WriteFile, Some(target.clone()), Evidence::Declared);
@@ -451,9 +487,19 @@ pub fn path_resource(path: &Resolved, out: &mut Analysis) {
 
 /// If `word` names a sensitive file, records the read and returns its path.
 pub(crate) fn sensitive_read(word: &Word, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) -> Option<String> {
-    if word.dynamic || word.text.starts_with('-') && word.text.len() > 1 {
+    if word.text.starts_with('-') && word.text.len() > 1 {
         return None;
     }
+    let Some(word) = &words::known(word, ctx, cwd) else {
+        // Only known at run time: it may name a credential file, so it is a source
+        // whose printing and egress the policy judges.
+        if word.text == "<stdin>" {
+            return None;
+        }
+        out.op(OpKind::ReadSensitive, Some(word.text.clone()), Evidence::Unresolved);
+        out.unresolved(format!("reads `{}`, known only at run time", word.text));
+        return Some(format!("`{}`", word.text));
+    };
     let text = word.text.trim_start_matches('@');
     if text.is_empty() || text.contains("://") {
         return None;
