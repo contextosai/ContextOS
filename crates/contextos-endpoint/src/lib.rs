@@ -6,6 +6,7 @@
 //! ([`secrets`]) and decides it against the organization's policy.
 
 pub mod analyze;
+pub mod approver;
 pub mod bundle;
 pub mod coverage;
 pub mod decide;

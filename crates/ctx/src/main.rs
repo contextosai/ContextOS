@@ -13,6 +13,7 @@ mod audit_pack;
 mod audit_verify;
 mod chargeback;
 mod endpoint;
+mod endpoint_approver;
 mod endpoint_args;
 mod endpoint_fleet;
 mod evidence_pack;

@@ -54,7 +54,11 @@ minor versions may break APIs and every break is listed.
   Approvals (`ctx endpoint approve`) bind one action digest once, also when hooks
   decide it concurrently. `ctx endpoint` under another program name, and inline code
   or script files that name its administrative subcommands or state directory, are
-  denied as `endpoint_admin`. Consequential actions
+  denied as `endpoint_admin`. Approver keys (`ctx endpoint approver init|trust`):
+  once `trust.json` lists approvers, approvals and task authorizations count only when
+  signed by one, with a key kept encrypted under a passphrase (Argon2id,
+  XChaCha20-Poly1305), so code running as the developer cannot grant itself anything
+  by writing the state directory. Consequential actions
   with an unknown outcome are held until `ctx endpoint reconcile`.
 - A contextual evaluator (`[evaluator]`, command or HTTPS) answering the action
   monitor's `{"suspicion", "reason_codes"}` contract; it can only tighten a decision.

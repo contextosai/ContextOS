@@ -28,6 +28,11 @@ pub struct TaskAuthorization {
     pub granted_by: String,
     pub granted_at: u64,
     pub expires_at: u64,
+    /// The approver whose key signed it (see [`crate::approver`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 /// The state of an MCP server's configuration against its pin.

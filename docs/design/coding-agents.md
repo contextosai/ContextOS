@@ -261,8 +261,12 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
 - The state directory (approvals, authorizations, trust, the installed bundle) is
   protected from the routes the analysis sees: `ctx endpoint` under any program name,
   inline code and scripts that name it. Unconfined code running as the same user can
-  still write it directly, approving its own action. Confine opaque code, or provision
-  the trust file and bundle read-only through MDM, where that matters.
+  still write it directly. Approver keys close that for grants: once `trust.json` lists
+  approvers, an approval or task authorization counts only when signed by one, with a
+  key encrypted under a passphrase the agent does not know (Argon2id,
+  XChaCha20-Poly1305). That holds as long as `trust.json` itself is out of reach:
+  provision it, and the policy bundle, read-only through MDM. Holds are files too;
+  unconfined code can remove one, which loses the reminder but grants nothing.
 - Inline interpreter analysis is heuristic and graded `inferred`.
 - Reads of credential files are allowed and their output redacted by default
   (`sensitive_reads = "redact"`); egress of what was read is denied. Set `"deny"` or

@@ -108,6 +108,8 @@ impl Harness {
                 granted_by: "dev".into(),
                 granted_at: now(),
                 expires_at: now() + 3600,
+                kid: None,
+                signature: None,
             })
             .unwrap();
     }
@@ -245,6 +247,8 @@ fn approvals_bind_the_exact_action_once() {
             granted_at: now(),
             expires_at: now() + 600,
             note: String::new(),
+            kid: None,
+            signature: None,
         })
         .unwrap();
     assert_eq!(h.bash("git push origin main --no-verify"), "ask");
@@ -360,6 +364,8 @@ fn an_approval_is_used_by_exactly_one_concurrent_decision() {
             granted_at: now(),
             expires_at: now() + 600,
             note: String::new(),
+            kid: None,
+            signature: None,
         })
         .unwrap();
     let winners: usize = std::thread::scope(|s| {
@@ -415,4 +421,61 @@ fn code_that_names_the_state_directory_is_refused() {
         "deny"
     );
     assert_eq!(h.bash("python3 -c 'print(1)'"), "allow");
+}
+
+#[test]
+fn with_approvers_trusted_only_signed_grants_count() {
+    let h = Harness::new("approvers", POLICY);
+    let key = crate::fleet::DeviceKey::from_seed([5; 32]);
+    crate::store::write_json(
+        &h.state.join("trust.json"),
+        &crate::engine::Trust {
+            keys: Vec::new(),
+            approvers: vec![crate::bundle::TrustedKey {
+                kid: "dev".into(),
+                public_key: key.public_key(),
+            }],
+        },
+    )
+    .unwrap();
+    let store = Store::new(h.state.clone());
+    let command = "git push origin main";
+    let digest = crate::observation::action_digest("Bash", &json!({"command": command}), &h.repo.to_string_lossy());
+    let approval = || crate::store::Approval {
+        action_digest: digest.clone(),
+        granted_by: "dev".into(),
+        granted_at: now(),
+        expires_at: now() + 600,
+        note: String::new(),
+        kid: None,
+        signature: None,
+    };
+    // Written by anyone running as the developer: ignored.
+    store.approve(&approval()).unwrap();
+    assert_eq!(h.bash(command), "ask");
+    let mut signed = approval();
+    crate::approver::sign_approval(&mut signed, "dev", &key).unwrap();
+    store.approve(&signed).unwrap();
+    assert_eq!(h.bash(command), "allow");
+
+    // The same for a task authorization.
+    h.authorize(&["production"], &[OpKind::CloudMutate]);
+    assert!(
+        store
+            .authorization_for(Some(&h.repo.to_string_lossy()), now())
+            .is_none()
+    );
+    let mut auth = store.authorizations_unchecked().pop().unwrap();
+    crate::approver::sign_authorization(&mut auth, "dev", &key).unwrap();
+    store.grant(&auth).unwrap();
+    assert!(
+        store
+            .authorization_for(Some(&h.repo.to_string_lossy()), now())
+            .is_some()
+    );
+
+    // A trust file that cannot be read accepts nothing unsigned either.
+    std::fs::write(h.state.join("trust.json"), "{not json").unwrap();
+    store.approve(&approval()).unwrap();
+    assert_eq!(h.bash(command), "ask");
 }
