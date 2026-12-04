@@ -125,6 +125,15 @@ impl Default for ExecutorConfig {
 }
 
 impl ExecutorConfig {
+    /// Whether scripts, build tools and inline code the hook cannot read run confined:
+    /// every shell command goes through the executor, under the macOS sandbox or a
+    /// container wrapper. Otherwise they run with the user's full rights, on Linux in
+    /// particular, where ContextOS has no built-in confinement.
+    #[must_use]
+    pub fn confines_opaque_code(&self) -> bool {
+        self.route == Route::Shell && (self.confinement != Confinement::None || !self.wrapper.is_empty())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.timeout_secs == 0 || self.ticket_ttl_secs == 0 {
             return Err("executor: timeout_secs and ticket_ttl_secs must be positive".into());

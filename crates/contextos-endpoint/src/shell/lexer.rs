@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use super::braces;
 use super::{RedirOp, Word};
 
 #[derive(Debug)]
@@ -87,7 +88,7 @@ impl Lexer {
                     if op == RedirOp::HereDoc {
                         self.skip_blanks();
                         let (word, _) = self.word();
-                        pending.push((word.text.clone(), strip));
+                        pending.push((braces::plain(&word.text), strip));
                         out.push(Token::Redir(None, op));
                         out.push(Token::Word(word, Vec::new()));
                     } else {
@@ -219,6 +220,8 @@ impl Lexer {
                     subs.push(text);
                 }
                 '<' | '>' => break,
+                // A line continuation joins the word's halves, as the shell does.
+                '\\' if self.peek(1) == Some('\n') => self.pos += 2,
                 '\\' => {
                     self.pos += 1;
                     if let Some(next) = self.peek(0) {
@@ -257,6 +260,10 @@ impl Lexer {
                 '*' | '?' | '[' => {
                     word.glob = true;
                     word.text.push(c);
+                    self.pos += 1;
+                }
+                '{' | '}' | ',' => {
+                    word.text.push(braces::mark(c));
                     self.pos += 1;
                 }
                 _ => {
@@ -315,6 +322,8 @@ impl Lexer {
                 let text = self.balanced('(', ')');
                 let _ = write!(word.text, "$({text})");
                 word.dynamic = true;
+                // Arithmetic runs the substitutions inside it.
+                subs.extend(nested_subs(&text));
             }
             Some('(') => {
                 self.pos += 1;
@@ -328,6 +337,8 @@ impl Lexer {
                 let text = self.balanced('{', '}');
                 let _ = write!(word.text, "${{{text}}}");
                 word.dynamic = true;
+                // `${x:-$(cmd)}` runs `cmd`.
+                subs.extend(nested_subs(&text));
             }
             Some('\'') => {
                 self.pos += 2;
@@ -430,6 +441,37 @@ impl Lexer {
         self.errors.push("unterminated backquote".into());
         text
     }
+}
+
+/// The scripts of the command and process substitutions inside the text of an
+/// arithmetic or parameter expansion, at any depth. Quoting is not honoured, so a
+/// quoted `$(…)` is read too: reading more is the safe side for analysis.
+pub(super) fn nested_subs(text: &str) -> Vec<String> {
+    let mut lexer = Lexer::new(text);
+    let mut out = Vec::new();
+    while let Some(c) = lexer.peek(0) {
+        match (c, lexer.peek(1), lexer.peek(2)) {
+            ('\\', _, _) => lexer.pos += 2,
+            ('`', _, _) => {
+                lexer.pos += 1;
+                out.push(lexer.until_backtick());
+            }
+            ('$', Some('('), Some('(')) => {
+                lexer.pos += 1;
+                out.extend(nested_subs(&lexer.balanced('(', ')')));
+            }
+            ('$' | '<' | '>', Some('('), _) => {
+                lexer.pos += 1;
+                out.push(lexer.balanced('(', ')'));
+            }
+            ('$', Some('{'), _) => {
+                lexer.pos += 1;
+                out.extend(nested_subs(&lexer.balanced('{', '}')));
+            }
+            _ => lexer.pos += 1,
+        }
+    }
+    out
 }
 
 /// Gives each here-document's body to the command it feeds: the word after a

@@ -2,13 +2,15 @@
 //!
 //! It splits a command line into pipelines of simple commands, with their environment
 //! assignments, redirections, here-document bodies and the scripts nested in command
-//! and process substitutions. It never expands anything: a word that depends on a
+//! and process substitutions. Brace expansion, which needs no run-time value, is done
+//! as the shell does it; nothing else is expanded: a word that depends on a
 //! variable, a substitution or arithmetic is marked `dynamic`, and an unquoted glob is
 //! marked `glob`, so the analyzers can say what they could not resolve instead of
 //! guessing. Compound commands (`if`, `for`, `while`, groups and subshells) are
 //! flattened into their simple commands, which is what the analysis needs: every
 //! command that may run.
 
+mod braces;
 mod lexer;
 
 use lexer::{Lexer, Token};
@@ -172,23 +174,34 @@ fn build(tokens: Vec<Token>, depth: usize, script: &mut Script) {
                 for text in substitutions {
                     current.nested.push(parse_at(&text, depth + 1));
                 }
+                let plain = Word {
+                    text: braces::plain(&word.text),
+                    ..word.clone()
+                };
                 if let Some((fd, op)) = pending_redirect.take() {
                     if op == RedirOp::HereDoc {
-                        current.heredoc = Some(word.text.clone());
+                        current.heredoc = Some(plain.text.clone());
+                        current.redirects.push(Redirect { fd, op, target: plain });
+                    } else {
+                        // A target that expands to several words is an error in the
+                        // shell; each is recorded, so none is missed.
+                        for target in expand_word(word) {
+                            current.redirects.push(Redirect { fd, op, target });
+                        }
                     }
-                    current.redirects.push(Redirect { fd, op, target: word });
                     continue;
                 }
                 if current.argv.is_empty() {
-                    if let Some((name, value)) = assignment(&word) {
+                    // Assignments are not brace-expanded.
+                    if let Some((name, value)) = assignment(&plain) {
                         current.env.push((name, value));
                         continue;
                     }
-                    if !word.quoted && KEYWORDS.contains(&word.text.as_str()) {
+                    if !plain.quoted && KEYWORDS.contains(&plain.text.as_str()) {
                         continue;
                     }
                 }
-                current.argv.push(word);
+                current.argv.extend(expand_word(word));
             }
             Token::Redir(fd, op) => pending_redirect = Some((fd, op)),
             Token::Pipe => flush(&mut current, &mut pipeline),
@@ -206,6 +219,22 @@ fn build(tokens: Vec<Token>, depth: usize, script: &mut Script) {
     flush(&mut current, &mut pipeline);
     if !pipeline.commands.is_empty() {
         script.pipelines.push(pipeline);
+    }
+}
+
+/// The words one word brace-expands to; a word with too many is kept whole and
+/// marked a pattern.
+fn expand_word(word: Word) -> Vec<Word> {
+    if !braces::has_marks(&word.text) {
+        return vec![word];
+    }
+    match braces::expand(&word.text) {
+        Some(texts) => texts.into_iter().map(|text| Word { text, ..word.clone() }).collect(),
+        None => vec![Word {
+            text: braces::plain(&word.text),
+            glob: true,
+            ..word
+        }],
     }
 }
 

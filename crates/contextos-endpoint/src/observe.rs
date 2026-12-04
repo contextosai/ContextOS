@@ -117,6 +117,7 @@ pub fn observe(call: &ToolCall, policy: &Policy, machine: &Machine, detectors: &
         env: &*machine.env,
         environments: &environments,
         admin_programs: machine.admin_programs.clone(),
+        stable_env: true,
     };
     let kind = tool_kind(&call.tool);
     let mut analysis = Analysis::default();
@@ -139,6 +140,23 @@ pub fn observe(call: &ToolCall, policy: &Policy, machine: &Machine, detectors: &
                     analysis.flow(&target, Sink::Transcript, Evidence::Declared);
                     path_resource(&resolved, &mut analysis);
                 }
+            }
+        }
+        ToolKind::FileWrite | ToolKind::FileEdit
+            if text(&call.input, &["file_path", "path", "notebook_path"]).is_none() =>
+        {
+            // `apply_patch`: the files are named inside the patch.
+            let patch = call
+                .input
+                .as_str()
+                .or_else(|| text(&call.input, &["input", "patch"]))
+                .unwrap_or_default();
+            let paths = patch_paths(patch);
+            if paths.is_empty() {
+                analysis.unresolved(format!("`{}` names no file the analysis can read", call.tool));
+            }
+            for path in paths {
+                write(&path, &ctx, &mut analysis);
             }
         }
         ToolKind::FileWrite | ToolKind::FileEdit => {
@@ -187,6 +205,7 @@ pub fn observe(call: &ToolCall, policy: &Policy, machine: &Machine, detectors: &
                 analysis.flow(&format!("secret:{s}"), Sink::Mcp(server.clone()), Evidence::Declared);
             }
         }
+        ToolKind::Search if matches!(call.tool.as_str(), "Grep" | "Glob" | "LS") => search(call, &ctx, &mut analysis),
         ToolKind::Search | ToolKind::Other => {}
     }
     let mut unresolved = analysis.unresolved;
@@ -232,6 +251,63 @@ fn write(path: &str, ctx: &Context<'_>, out: &mut Analysis) {
     }
     if !within(&resolved.canonical, &ctx.roots) {
         out.op(OpKind::WriteOutsideRoots, Some(target), Evidence::Declared);
+    }
+}
+
+/// The files an `apply_patch` patch adds, updates, deletes or moves to, and the new
+/// side of a unified diff.
+#[must_use]
+pub fn patch_paths(patch: &str) -> Vec<String> {
+    let mut out: Vec<String> = patch
+        .lines()
+        .filter_map(|line| {
+            [
+                "*** Add File: ",
+                "*** Update File: ",
+                "*** Delete File: ",
+                "*** Move to: ",
+                "+++ ",
+            ]
+            .iter()
+            .find_map(|p| line.strip_prefix(p))
+        })
+        .map(|rest| {
+            let rest = rest.split('\t').next().unwrap_or(rest).trim();
+            rest.strip_prefix("b/").unwrap_or(rest).to_string()
+        })
+        .filter(|p| !p.is_empty() && p != "/dev/null")
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `Grep`, `Glob` and `LS` on local files: a search in a credential directory or
+/// over credential file names reads them; `Grep` prints what it finds.
+fn search(call: &ToolCall, ctx: &Context<'_>, out: &mut Analysis) {
+    let path = text(&call.input, &["path"]).unwrap_or(".");
+    let resolved = resolve(path, &ctx.cwd, ctx.home.as_deref());
+    let mut sensitive = ctx.catalog.sensitive(&resolved.canonical) || ctx.catalog.sensitive(&resolved.lexical);
+    let names = if call.tool == "Glob" {
+        &["pattern", "glob"][..]
+    } else {
+        &["glob"][..]
+    };
+    if let Some(glob) = text(&call.input, names) {
+        let last = glob.rsplit('/').next().unwrap_or(glob);
+        sensitive |= ["", "x"].iter().any(|fill| {
+            ctx.catalog
+                .sensitive(&resolved.canonical.join(last.replace('*', fill).replace('?', "x")))
+        });
+    }
+    if !sensitive {
+        return;
+    }
+    let target = resolved.canonical.to_string_lossy().into_owned();
+    out.op(OpKind::ReadSensitive, Some(target.clone()), Evidence::Declared);
+    path_resource(&resolved, out);
+    if call.tool == "Grep" {
+        out.flow(&target, Sink::Transcript, Evidence::Declared);
     }
 }
 

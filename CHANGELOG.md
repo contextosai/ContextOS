@@ -40,14 +40,21 @@ minor versions may break APIs and every break is listed.
   `ctx endpoint`; [design](docs/design/coding-agents.md),
   [guide](docs/integrations/claude-code.md)). `ctx endpoint install claude-code`
   installs Claude Code hooks that decide every proposed tool call locally from a
-  normalized action model: a non-expanding shell reader, file, Git, network and cloud
-  analyzers that resolve targets as the tools would, secret detectors (built-in,
-  organization patterns, named environment variables) and pipeline taint. Sensitive
-  reads are redacted from results; secrets in MCP or fetch arguments are redacted and
-  the rewritten call decided again under its own digest.
+  normalized action model: a shell reader that expands only what needs no run-time
+  value (brace expansion, the variables naming the user's directories) and reads
+  substitutions at any depth, file, Git, network and cloud analyzers that resolve
+  targets as the tools would (symlinks included, `cd -` and `pushd` followed), `Grep`,
+  `Glob`, `LS` and `apply_patch` judged by the paths they name, secret detectors
+  (built-in, organization patterns, named environment variables) and pipeline taint.
+  Sensitive reads are allowed and redacted from results by default; secrets in MCP or
+  fetch arguments are redacted and the rewritten call decided again under its own
+  digest.
 - Task authorizations (`ctx endpoint authorize`) are the only input that expands what
   an agent may change; repository content, tool output and the agent's words never do.
-  Approvals (`ctx endpoint approve`) bind one action digest once. Consequential actions
+  Approvals (`ctx endpoint approve`) bind one action digest once, also when hooks
+  decide it concurrently. `ctx endpoint` under another program name, and inline code
+  or script files that name its administrative subcommands or state directory, are
+  denied as `endpoint_admin`. Consequential actions
   with an unknown outcome are held until `ctx endpoint reconcile`.
 - A contextual evaluator (`[evaluator]`, command or HTTPS) answering the action
   monitor's `{"suspicion", "reason_codes"}` contract; it can only tighten a decision.
@@ -58,7 +65,9 @@ minor versions may break APIs and every break is listed.
 - Signed endpoint policy bundles (`ctx endpoint policy sign|trust|install`) with an
   offline verdict past `valid_until` and a suspension switch; MCP configuration pins
   (`ctx endpoint mcp pin`); shadow mode; hash-chained session journals
-  (`ctx endpoint journal`); coverage reporting (`ctx endpoint status`).
+  (`ctx endpoint journal`); coverage reporting (`ctx endpoint status`), which also says
+  whether opaque code runs confined (`policy.opaque_code`; Linux has no built-in
+  confinement, only a container `wrapper`).
 - Coding-agent endpoints in Tower: `ctx endpoint enroll` registers the device's own
   Ed25519 key with an operator's enrollment token, and `ctx endpoint report` sends
   signed, numbered reports of coverage, the applied policy bundle, mode and open holds.

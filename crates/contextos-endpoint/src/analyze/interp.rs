@@ -25,7 +25,11 @@ pub(super) fn shell(
     let mut i = 1;
     while i < args.len() {
         let t = args[i].text.as_str();
-        if t.starts_with('-') && !t.starts_with("--") && t.contains('c') {
+        if t.starts_with('-')
+            && !t.starts_with("--")
+            && t.contains('c')
+            && t.chars().skip(1).all(|c| c.is_ascii_alphabetic())
+        {
             let Some(script) = args.get(i + 1) else {
                 return facts;
             };
@@ -44,11 +48,23 @@ pub(super) fn shell(
             facts.fetches |= inner.fetches;
             return facts;
         }
-        if t == "-s" || t.starts_with('-') && t.len() > 1 {
+        // Options whose value is the next word: `-o pipefail`, `+O extglob`.
+        if matches!(t, "-o" | "+o" | "-O" | "+O" | "--rcfile" | "--init-file") {
+            i += 2;
+            continue;
+        }
+        if t.len() > 1 && t.starts_with(['-', '+']) {
             i += 1;
             continue;
         }
+        if args[i].dynamic {
+            // `bash <(curl …)` or `bash "$script"`: the script is only known at run time.
+            out.op(OpKind::DynamicCode, Some(args[i].text.clone()), Evidence::Unresolved);
+            out.unresolved("a shell runs a script known only at run time");
+            return facts;
+        }
         out.op(OpKind::OpaqueScript, Some(args[i].text.clone()), Evidence::Declared);
+        super::admin::script(&args[i].text, ctx, cwd, out);
         return facts;
     }
     facts.executes_stdin = true;
@@ -133,6 +149,7 @@ pub(super) fn interpreter(
             continue;
         }
         out.op(OpKind::OpaqueScript, Some(args[i].text.clone()), Evidence::Declared);
+        super::admin::script(&args[i].text, ctx, cwd, out);
         return;
     }
     if simple.heredoc.is_some() {
@@ -147,6 +164,7 @@ pub(super) fn interpreter(
 fn inline(code: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
     let p = patterns();
     out.op(OpKind::InlineCode, None, Evidence::Inferred);
+    super::admin::text(code, ctx, out);
     let mut sensitive = Vec::new();
     for cap in p.literal.captures_iter(code) {
         let text = &cap[1];

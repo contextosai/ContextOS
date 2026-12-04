@@ -243,19 +243,41 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
 
 ## Limits
 
-- The shell reader does not execute or expand. Aliases, functions and `PATH`
-  shadowing defined in the agent's shell are not seen; a program named by a variable
-  is `dynamic_code`.
-- Script bodies, Makefiles and package scripts are opaque. The executor's sandbox (or
-  a container `wrapper`) bounds what they can write and reach; the hook alone does not.
+- The shell reader does not execute. It expands what needs no run-time value (brace
+  expansion, line continuations) and the variables that name the user's directories
+  (`$HOME`, `$USER`, `$TMPDIR`, `$XDG_CONFIG_HOME`, `$PWD`) unless the line reassigns
+  them; every other variable leaves its word `unresolved`. It reads the substitutions
+  nested in arithmetic and parameter expansions, and follows `cd`, `cd -`, `pushd` and
+  `popd`; a directory change it cannot follow leaves relative paths judged as outside
+  the roots. Aliases, functions and `PATH` shadowing defined in the agent's shell are
+  not seen; a program named by a variable is `dynamic_code`.
+- Script bodies, Makefiles and package scripts are opaque: the analysis reads a small
+  script file only for references to `ctx endpoint`'s administrative subcommands and
+  its state directory. The executor's sandbox (or a container `wrapper`) with
+  `route = "shell"` bounds what opaque code can write and reach; the hook alone does
+  not, and `ctx endpoint status` reports which (`policy.opaque_code`).
+- **ContextOS has no built-in confinement on Linux.** There, opaque code runs with the
+  user's rights unless a container `wrapper` is configured.
+- The state directory (approvals, authorizations, trust, the installed bundle) is
+  protected from the routes the analysis sees: `ctx endpoint` under any program name,
+  inline code and scripts that name it. Unconfined code running as the same user can
+  still write it directly, approving its own action. Confine opaque code, or provision
+  the trust file and bundle read-only through MDM, where that matters.
 - Inline interpreter analysis is heuristic and graded `inferred`.
+- Reads of credential files are allowed and their output redacted by default
+  (`sensitive_reads = "redact"`); egress of what was read is denied. Set `"deny"` or
+  `"ask"` to stop the reads.
+- `Grep`, `Glob` and `LS` are judged by the paths and file patterns they search;
+  tools ContextOS does not know (`Task`, `TodoWrite`, a new tool) are allowed with an
+  `unresolved` note, since the calls a subagent makes reach the hook themselves.
 - MCP pins cover the server's launch configuration as the agent's settings files
   describe it. A changed tool description behind an unchanged configuration is not
   visible to a hook; route such servers through the gateway's MCP proxy, which pins
   tool definitions.
 - The journal is tamper-evident (hash chained), not tamper-proof: the agent runs as
   the same user, which is why writes to the state directory are denied to it.
-- One agent integration (Claude Code) and macOS confinement in this milestone. Other
+- One agent integration (Claude Code) and macOS confinement in this milestone (Linux
+  through a container `wrapper` only). Other
   agents are reported as `unsupported` rather than counted as covered.
 
 ## Delivery

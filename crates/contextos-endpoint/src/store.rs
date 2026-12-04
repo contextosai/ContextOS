@@ -278,9 +278,30 @@ impl Store {
             .is_some_and(|a| a.expires_at > now)
     }
 
-    /// Uses up the approval of `digest`.
-    pub fn consume_approval(&self, digest: &str) {
-        let _ = std::fs::remove_file(self.approval_path(digest));
+    /// Uses up the approval of `digest`: when hooks decide the same action at once,
+    /// exactly one gets `true`. The claim is an exclusive create of a marker named for
+    /// the grant (`O_EXCL` is atomic; concurrent unlinks are not reliably exclusive),
+    /// so an approval granted again later can be used again.
+    #[must_use]
+    pub fn consume_approval(&self, digest: &str) -> bool {
+        let path = self.approval_path(digest);
+        let Ok(Some(approval)) = read_json::<Approval>(&path) else {
+            return false;
+        };
+        let used = self.dir.join("approvals").join("used");
+        if std::fs::create_dir_all(&used).is_err() {
+            return false;
+        }
+        let marker = used.join(format!("{}.{}", safe(digest), approval.granted_at));
+        let claimed = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(marker)
+            .is_ok();
+        if claimed {
+            let _ = std::fs::remove_file(&path);
+        }
+        claimed
     }
 
     pub fn holds(&self) -> Vec<Hold> {
@@ -410,8 +431,9 @@ mod tests {
         assert!(s.approved("sha256:ab", 50));
         assert!(!s.approved("sha256:ab", 100));
         assert!(!s.approved("sha256:cd", 50));
-        s.consume_approval("sha256:ab");
+        assert!(s.consume_approval("sha256:ab"));
         assert!(!s.approved("sha256:ab", 50));
+        assert!(!s.consume_approval("sha256:ab"), "used once");
     }
 
     #[test]

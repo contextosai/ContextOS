@@ -250,8 +250,11 @@ impl Endpoint {
                 }
                 _ => None,
             };
-            if approved {
-                store.consume_approval(&obs.action_digest);
+            if approved && !store.consume_approval(&obs.action_digest) {
+                // Another decision used the approval first: it was for one action.
+                decision.reasons.retain(|r| r.code != "approved");
+                decision.verdict = decision.reasons.iter().map(|r| r.verdict).max().unwrap_or(Verdict::Allow);
+                decision.add("approval_used", Verdict::Ask, "the approval of this action was already used");
             }
             if decision.verdict != Verdict::Deny && caps.rewrite_input
                 && let Some(input) = self.route(&obs, call, &tool_call_id, now)? {

@@ -26,6 +26,7 @@ fuzz_target!(|data: &[u8]| {
         env: &env,
         environments: &environments,
         admin_programs: vec!["ctx".into()],
+        stable_env: true,
     };
     let first = analyze_command(command, &ctx);
     let second = analyze_command(command, &ctx);
