@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::Failure;
 use crate::endpoint_args::{EndpointCommand, McpCommand, PolicyCommand, Reconciled, Scope};
 
-fn state_dir() -> PathBuf {
+pub(crate) fn state_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("CONTEXTOS_ENDPOINT_HOME") {
         return PathBuf::from(dir);
     }

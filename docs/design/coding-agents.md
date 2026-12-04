@@ -1,8 +1,7 @@
 # ContextOS for coding agents
 
-Status: first milestone built (`crates/contextos-endpoint`, `ctx endpoint`,
-`examples/coding-agent`). Fleet operations in Tower and scanner findings are planned in
-[Delivery](#delivery).
+Status: built (`crates/contextos-endpoint`, `ctx endpoint`, `examples/coding-agent`,
+Tower `/api/endpoints`, `ctx scan-findings`); see [Delivery](#delivery).
 
 ## Problem
 
@@ -293,4 +292,4 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
 | 3 | Controlled executor and scoped credentials | Built: tickets, re-resolution, scrubbed environment, scoped credentials, macOS sandbox, timeout holds |
 | 4 | Contextual evaluator through the monitor contract | Built: command and HTTPS transports, restrictive only |
 | 5 | Managed endpoint fleet in Tower | Built: signed bundles with offline and suspension rules; enrollment with device keys, signed and numbered reports, bundle assignment and acknowledgement, coverage and health issues in Tower (`/api/endpoints`) |
-| 6 | Scanner findings and remediation workflow | Planned |
+| 6 | Scanner findings and remediation workflow | Built: `ctx scan-findings` reads SARIF into a ledger kept with the repository, records fixes (commit, change, tests, a reviewer other than the author, and the verified endpoint journal of the agent session that made it), accepted risks and false positives, and gates a release with its evidence ([guide](../GUIDE.md#gate-on-security-scanner-findings)) |
