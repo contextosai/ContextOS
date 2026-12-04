@@ -93,6 +93,25 @@ journal). The approval covers that action once:
 ctx endpoint approve sha256:… --for 10m
 ```
 
+**Require an approver's signature.** Approvals and task authorizations are files in
+`~/.contextos/endpoint`. Code the hook cannot read (a script, a build target) runs as
+you and could write one. To make them yours alone, create an approver key, encrypted
+under a passphrase you type, and trust it:
+
+```sh
+ctx endpoint approver init --kid alice          # asks for a passphrase (12+ characters)
+ctx endpoint approver trust --kid alice --public-key …
+```
+
+From then on `approve` and `authorize` ask for the passphrase and sign, and the hook
+ignores any approval or authorization that is not signed by a trusted approver
+(`ctx endpoint status` lists them under `approvers`). The key file lives in
+`~/.contextos/approvers`, outside the state directory. The passphrase is the secret:
+type it in your terminal, not in the agent's session, and use `--passphrase-env` only
+for automation the agent does not run. The trust file is then what protects the
+scheme: provision `trust.json` read-only (owned by root, through MDM), with the
+approvers' public keys, so code running as you cannot add its own.
+
 **Reconcile a hold.** A consequential action whose outcome is unknown (interrupted,
 timed out, or never reported back) holds its target: a repeat asks with
 `prior_outcome_unknown`. Check what happened, then:

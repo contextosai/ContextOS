@@ -101,6 +101,10 @@ pub struct Endpoint {
 pub struct Trust {
     #[serde(default)]
     pub keys: Vec<TrustedKey>,
+    /// Approvers whose signature an approval or task authorization needs; none means
+    /// any approval in the state directory counts (see [`crate::approver`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvers: Vec<TrustedKey>,
 }
 
 fn load_policy(dir: &Path) -> (Policy, PolicySource) {

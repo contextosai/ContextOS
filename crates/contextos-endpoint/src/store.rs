@@ -192,6 +192,11 @@ pub struct Approval {
     pub expires_at: u64,
     #[serde(default)]
     pub note: String,
+    /// The approver whose key signed it (see [`crate::approver`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kid: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 /// The state directory.
@@ -236,8 +241,33 @@ impl Store {
         Ok(out)
     }
 
-    pub fn authorizations(&self) -> Vec<TaskAuthorization> {
+    /// The approvers the trust file lists. An unreadable trust file is read as one
+    /// whose approvers nobody can satisfy, so nothing is accepted unsigned.
+    #[must_use]
+    pub fn approvers(&self) -> Vec<crate::bundle::TrustedKey> {
+        match read_json::<crate::engine::Trust>(&self.dir.join("trust.json")) {
+            Ok(trust) => trust.map(|t| t.approvers).unwrap_or_default(),
+            Err(_) => vec![crate::bundle::TrustedKey {
+                kid: "<unreadable trust file>".into(),
+                public_key: String::new(),
+            }],
+        }
+    }
+
+    /// Every task authorization on disk, signed or not.
+    #[must_use]
+    pub fn authorizations_unchecked(&self) -> Vec<TaskAuthorization> {
         list(&self.dir.join("authorizations"))
+    }
+
+    /// The task authorizations that count: signed by a trusted approver, when the
+    /// trust file lists any.
+    pub fn authorizations(&self) -> Vec<TaskAuthorization> {
+        let approvers = self.approvers();
+        list::<TaskAuthorization>(&self.dir.join("authorizations"))
+            .into_iter()
+            .filter(|a| crate::approver::authorization_valid(a, &approvers))
+            .collect()
     }
 
     /// The most recent unexpired authorization covering `repository`.
@@ -269,13 +299,14 @@ impl Store {
         write_json(&self.approval_path(&approval.action_digest), approval)
     }
 
-    /// Whether an unexpired approval of `digest` exists.
+    /// Whether an unexpired approval of `digest` exists, signed by a trusted approver
+    /// when the trust file lists any.
     #[must_use]
     pub fn approved(&self, digest: &str, now: u64) -> bool {
         read_json::<Approval>(&self.approval_path(digest))
             .ok()
             .flatten()
-            .is_some_and(|a| a.expires_at > now)
+            .is_some_and(|a| a.expires_at > now && crate::approver::approval_valid(&a, &self.approvers()))
     }
 
     /// Uses up the approval of `digest`: when hooks decide the same action at once,
@@ -426,6 +457,8 @@ mod tests {
             granted_at: 1,
             expires_at: 100,
             note: String::new(),
+            kid: None,
+            signature: None,
         })
         .unwrap();
         assert!(s.approved("sha256:ab", 50));

@@ -254,6 +254,7 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
             operations,
             repo,
             duration: d,
+            signer,
         } => {
             let operations: Vec<OpKind> = operations
                 .iter()
@@ -261,7 +262,7 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
                 .collect::<Result<_, _>>()?;
             let repo_dir = cwd(repo.as_ref())?;
             let repository = contextos_endpoint::paths::repository_root(&repo_dir).unwrap_or(repo_dir);
-            let auth = TaskAuthorization {
+            let mut auth = TaskAuthorization {
                 id: fresh_id("auth"),
                 task,
                 repository: Some(repository.to_string_lossy().into_owned()),
@@ -270,7 +271,12 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
                 granted_by: user(),
                 granted_at: now(),
                 expires_at: now() + duration(&d)?,
+                kid: None,
+                signature: None,
             };
+            if let Some((kid, key)) = crate::endpoint_approver::signing_key(&store, &signer)? {
+                contextos_endpoint::approver::sign_authorization(&mut auth, &kid, &key).map_err(Failure::Usage)?;
+            }
             store.grant(&auth).map_err(Failure::Usage)?;
             Ok(json!({"authorization": auth}))
         }
@@ -283,19 +289,25 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
             digest,
             duration: d,
             note,
+            signer,
         } => {
             if !contextos_contract::canonical::is_sha256_digest(&digest) {
                 return Err(Failure::Usage(
                     "approve takes an action digest (sha256:…) from `ctx endpoint check` or the journal".into(),
                 ));
             }
-            let approval = Approval {
+            let mut approval = Approval {
                 action_digest: digest,
                 granted_by: user(),
                 granted_at: now(),
                 expires_at: now() + duration(&d)?,
                 note,
+                kid: None,
+                signature: None,
             };
+            if let Some((kid, key)) = crate::endpoint_approver::signing_key(&store, &signer)? {
+                contextos_endpoint::approver::sign_approval(&mut approval, &kid, &key).map_err(Failure::Usage)?;
+            }
             store.approve(&approval).map_err(Failure::Usage)?;
             Ok(json!({"approval": approval, "note": "single use: it covers this exact action once"}))
         }
@@ -326,6 +338,7 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
         EndpointCommand::Report => crate::endpoint_fleet::report(&store, &endpoint()),
         EndpointCommand::Mcp { command } => mcp(&dir, command),
         EndpointCommand::Policy { command } => policy(&dir, command),
+        EndpointCommand::Approver { command } => crate::endpoint_approver::command(&store, command),
         EndpointCommand::Journal { session } => {
             let path = store.session_dir(&session).join("journal.jsonl");
             match verify_journal(&path) {
@@ -390,6 +403,9 @@ fn status(store: &Store, cwd: &Path) -> Value {
         "integrations": integrations(repo.as_deref()),
         "device": contextos_endpoint::fleet::load_device(&store.dir).ok().flatten().map(|d| json!({"device_id": d.device_id, "tower": d.tower})),
         "holds": store.holds(),
+        // Approvals and authorizations need one of these signatures; none listed means
+        // any grant written to the state directory counts.
+        "approvers": store.approvers().into_iter().map(|k| k.kid).collect::<Vec<_>>(),
         "authorizations": store.authorizations().into_iter().filter(|a| a.expires_at > now).collect::<Vec<_>>(),
     })
 }

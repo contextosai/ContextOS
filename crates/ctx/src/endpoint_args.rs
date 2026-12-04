@@ -106,6 +106,8 @@ pub enum EndpointCommand {
         /// How long it lasts (`30m`, `2h`, `1d`).
         #[arg(long = "for", default_value = "2h")]
         duration: String,
+        #[command(flatten)]
+        signer: Signer,
     },
     /// Revoke a task authorization.
     Revoke { id: String },
@@ -116,6 +118,13 @@ pub enum EndpointCommand {
         duration: String,
         #[arg(long, default_value = "")]
         note: String,
+        #[command(flatten)]
+        signer: Signer,
+    },
+    /// Approver keys: what approvals and task authorizations must be signed with.
+    Approver {
+        #[command(subcommand)]
+        command: ApproverCommand,
     },
     /// List actions held because their outcome is unknown.
     Holds,
@@ -140,6 +149,36 @@ pub enum EndpointCommand {
     },
     /// Verify a session journal's hash chain.
     Journal { session: String },
+}
+
+/// How an approval or authorization is signed, when the trust file lists approvers.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct Signer {
+    /// The approver key to sign with (default: the only one in ~/.contextos/approvers).
+    #[arg(long)]
+    pub approver: Option<String>,
+    /// Read the passphrase from this environment variable instead of the terminal.
+    /// For automation outside an agent session only: an agent sees its environment.
+    #[arg(long)]
+    pub passphrase_env: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum ApproverCommand {
+    /// Create an approver key, encrypted under a passphrase you type.
+    Init {
+        #[arg(long)]
+        kid: String,
+        #[command(flatten)]
+        signer: Signer,
+    },
+    /// Require approvals and authorizations signed by this key (adds it to trust.json).
+    Trust {
+        #[arg(long)]
+        kid: String,
+        #[arg(long)]
+        public_key: String,
+    },
 }
 
 #[derive(Subcommand)]
