@@ -21,6 +21,8 @@ pub mod observation;
 pub mod observe;
 pub mod paths;
 pub mod policy;
+#[cfg(test)]
+mod route_tests;
 pub mod secrets;
 pub mod shell;
 pub mod store;

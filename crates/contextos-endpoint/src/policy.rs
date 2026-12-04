@@ -347,6 +347,18 @@ pub struct Policy {
     pub executor: crate::executor::ExecutorConfig,
     #[serde(default)]
     pub privacy: Privacy,
+    #[serde(default)]
+    pub approvals: Approvals,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Approvals {
+    /// Approvals and task authorizations count only when signed by an approver the
+    /// trust file lists; with none listed, none count. Set it in a signed policy
+    /// bundle so removing the trust file cannot turn signatures off.
+    #[serde(default)]
+    pub require_signed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

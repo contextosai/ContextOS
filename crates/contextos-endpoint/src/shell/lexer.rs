@@ -36,16 +36,17 @@ impl Lexer {
     pub(super) fn tokens(&mut self) -> Vec<Token> {
         let mut out = Vec::new();
         // Here-document delimiters waiting for the next newline.
-        let mut pending: Vec<(String, bool)> = Vec::new();
-        let mut bodies: Vec<String> = Vec::new();
+        // (delimiter, strip tabs, delimiter quoted)
+        let mut pending: Vec<(String, bool, bool)> = Vec::new();
+        let mut bodies: Vec<(String, bool)> = Vec::new();
         while let Some(c) = self.peek(0) {
             match c {
                 ' ' | '\t' => self.pos += 1,
                 '\\' if self.peek(1) == Some('\n') => self.pos += 2,
                 '\n' => {
                     self.pos += 1;
-                    for (delimiter, strip) in std::mem::take(&mut pending) {
-                        bodies.push(self.heredoc_body(&delimiter, strip));
+                    for (delimiter, strip, quoted) in std::mem::take(&mut pending) {
+                        bodies.push((self.heredoc_body(&delimiter, strip), quoted));
                     }
                     out.push(Token::Newline);
                 }
@@ -88,7 +89,7 @@ impl Lexer {
                     if op == RedirOp::HereDoc {
                         self.skip_blanks();
                         let (word, _) = self.word();
-                        pending.push((braces::plain(&word.text), strip));
+                        pending.push((braces::plain(&word.text), strip, word.quoted));
                         out.push(Token::Redir(None, op));
                         out.push(Token::Word(word, Vec::new()));
                     } else {
@@ -110,7 +111,7 @@ impl Lexer {
                 }
             }
         }
-        for (delimiter, _) in pending {
+        for (delimiter, _, _) in pending {
             self.errors.push(format!("here-document `{delimiter}` has no body"));
         }
         attach_bodies(&mut out, bodies);
@@ -347,15 +348,7 @@ impl Lexer {
                     self.pos += 1;
                     match c {
                         '\'' => return,
-                        '\\' => {
-                            let next = self.peek(0).unwrap_or('\\');
-                            self.pos += 1;
-                            word.text.push(match next {
-                                'n' => '\n',
-                                't' => '\t',
-                                other => other,
-                            });
-                        }
+                        '\\' => self.ansi_escape(word),
                         other => word.text.push(other),
                     }
                 }
@@ -380,6 +373,58 @@ impl Lexer {
                 self.pos += 1;
             }
         }
+    }
+
+    /// One escape of a `$'…'` word, the cursor after its backslash, decoded as bash
+    /// does: `$'\x72m'` is `rm`. An escape that cannot be decoded makes the word
+    /// dynamic rather than guessed.
+    fn ansi_escape(&mut self, word: &mut Word) {
+        let Some(c) = self.peek(0) else {
+            return;
+        };
+        self.pos += 1;
+        let decoded = match c {
+            'a' => Some('\u{7}'),
+            'b' => Some('\u{8}'),
+            'e' | 'E' => Some('\u{1b}'),
+            'f' => Some('\u{c}'),
+            'n' => Some('\n'),
+            'r' => Some('\r'),
+            't' => Some('\t'),
+            'v' => Some('\u{b}'),
+            '0'..='7' => {
+                self.pos -= 1;
+                self.digits(8, 3).and_then(char::from_u32)
+            }
+            'x' => self.digits(16, 2).and_then(char::from_u32),
+            'u' => self.digits(16, 4).and_then(char::from_u32),
+            'U' => self.digits(16, 8).and_then(char::from_u32),
+            'c' => {
+                let control = self.peek(0).map(|c| char::from_u32(u32::from(c) & 0x1f));
+                self.pos += 1;
+                control.flatten()
+            }
+            other => Some(other),
+        };
+        match decoded {
+            Some(ch) => word.text.push(ch),
+            None => word.dynamic = true,
+        }
+    }
+
+    /// Up to `max` digits in `radix` at the cursor, as a number.
+    fn digits(&mut self, radix: u32, max: usize) -> Option<u32> {
+        let mut value = 0u32;
+        let mut n = 0;
+        while n < max {
+            let Some(d) = self.peek(0).and_then(|c| c.to_digit(radix)) else {
+                break;
+            };
+            value = value * radix + d;
+            self.pos += 1;
+            n += 1;
+        }
+        (n > 0).then_some(value)
     }
 
     /// The text between `open` (at the cursor) and its matching `close`, skipping
@@ -475,14 +520,18 @@ pub(super) fn nested_subs(text: &str) -> Vec<String> {
 }
 
 /// Gives each here-document's body to the command it feeds: the word after a
-/// here-document redirect is its delimiter, replaced by the body as a literal.
-pub(super) fn attach_bodies(tokens: &mut [Token], bodies: Vec<String>) {
+/// here-document redirect is its delimiter, replaced by the body as a literal. With
+/// an unquoted delimiter the shell runs the body's substitutions, so they are read.
+pub(super) fn attach_bodies(tokens: &mut [Token], bodies: Vec<(String, bool)>) {
     let mut bodies = bodies.into_iter();
     let mut i = 0;
     while i + 1 < tokens.len() {
         if matches!(tokens[i], Token::Redir(_, RedirOp::HereDoc)) {
-            let body = bodies.next().unwrap_or_default();
-            tokens[i + 1] = Token::Word(Word::literal(&body), Vec::new());
+            let (body, quoted) = bodies.next().unwrap_or_default();
+            let subs = if quoted { Vec::new() } else { nested_subs(&body) };
+            let mut word = Word::literal(&body);
+            word.quoted = quoted;
+            tokens[i + 1] = Token::Word(word, subs);
         }
         i += 1;
     }

@@ -1,7 +1,8 @@
 //! What the analyzers can know about a word before it runs: stable variables
 //! expanded, and the working directory that `cd`, `pushd` and `popd` leave.
 
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
 
 use super::{Analysis, Context};
 use crate::paths::resolve;
@@ -29,11 +30,64 @@ pub(crate) fn reassigns_stable(command: &str) -> bool {
     })
 }
 
-/// `word` with its stable variables (`$HOME`, `${USER}`) expanded, or `None` when
-/// another part of it is only known at run time.
+/// `word` with its stable variables (`$HOME`, `${USER}`) and tilde expanded, or
+/// `None` when another part of it is only known at run time: a variable, a
+/// substitution, `~user`, `~-`, or a `..` after a directory that does not exist yet
+/// (it may be a symlink the same line creates).
 pub(crate) fn known(word: &Word, ctx: &Context<'_>, cwd: &Path) -> Option<Word> {
+    let word = variables(word, ctx, cwd)?;
+    let word = tilde(word, ctx, cwd)?;
+    (!parent_of_missing(&word.text, cwd, ctx.home.as_deref())).then_some(word)
+}
+
+/// `~+` is the working directory and `~USER` the current user's home; other forms
+/// (`~-`, another user's home) are only known at run time.
+fn tilde(word: Word, ctx: &Context<'_>, cwd: &Path) -> Option<Word> {
+    let Some(rest) = word.text.strip_prefix('~') else {
+        return Some(word);
+    };
+    let (name, after) = rest.split_once('/').map_or((rest, ""), |(n, a)| (n, a));
+    let base = match name {
+        "" => return Some(word),
+        "+" => cwd.to_path_buf(),
+        user if (ctx.env)("USER").is_some_and(|u| u == user) => ctx.home.clone()?,
+        _ => return None,
+    };
+    let text = if after.is_empty() && !rest.contains('/') {
+        base.to_string_lossy().into_owned()
+    } else {
+        format!("{}/{after}", base.to_string_lossy().trim_end_matches('/'))
+    };
+    Some(Word { text, ..word })
+}
+
+/// Whether a `..` in `text` follows a directory that does not exist when analysed.
+fn parent_of_missing(text: &str, cwd: &Path, home: Option<&Path>) -> bool {
+    if !text.contains("..") {
+        return false;
+    }
+    let expanded = match (text.strip_prefix("~/"), home) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(text),
+    };
+    let mut prefix = PathBuf::new();
+    for component in cwd.join(expanded).components() {
+        if component == Component::ParentDir && std::fs::symlink_metadata(&prefix).is_err() {
+            return true;
+        }
+        prefix.push(component);
+    }
+    false
+}
+
+fn variables(word: &Word, ctx: &Context<'_>, cwd: &Path) -> Option<Word> {
     if !word.dynamic {
         return Some(word.clone());
+    }
+    // `$(pwd)` is the working directory, as `$PWD` is.
+    if ctx.stable_env && word.text.contains("$(pwd)") {
+        let text = word.text.replace("$(pwd)", "$PWD");
+        return variables(&Word { text, ..word.clone() }, ctx, cwd);
     }
     // Dynamic without a variable: a substitution or a value from standard input.
     if !ctx.stable_env || !word.text.contains('$') {
@@ -77,6 +131,82 @@ pub(crate) fn known(word: &Word, ctx: &Context<'_>, cwd: &Path) -> Option<Word> 
         dynamic: false,
         ..word.clone()
     })
+}
+
+/// Variables a line assigns before using them (`d=~/.contextos; echo x > $d/f`): a
+/// value known when analysed is substituted into later words; one that is not keeps
+/// those words dynamic.
+#[derive(Debug, Default)]
+pub(crate) struct Locals(BTreeMap<String, Option<String>>);
+
+impl Locals {
+    /// Records the variables `command` assigns in the shell itself: a bare
+    /// `NAME=value`, or `export`, `local`, `declare`, `readonly` or `typeset` of one.
+    pub(crate) fn record(&mut self, command: &Simple, ctx: &Context<'_>, cwd: &Path) {
+        let declared: Vec<(String, Word)> = match command.program() {
+            None => command.env.clone(),
+            Some("export" | "local" | "declare" | "readonly" | "typeset") => command
+                .argv
+                .iter()
+                .skip(1)
+                .filter_map(|w| {
+                    let (name, value) = w.text.split_once('=')?;
+                    let valid = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                    valid.then(|| {
+                        (
+                            name.to_string(),
+                            Word {
+                                text: value.into(),
+                                ..w.clone()
+                            },
+                        )
+                    })
+                })
+                .collect(),
+            Some(_) => return,
+        };
+        for (name, value) in declared {
+            let value = known(&value, ctx, cwd).filter(|w| !w.glob).map(|w| w.text);
+            self.0.insert(name, value);
+        }
+    }
+
+    /// `command` with the known values substituted into its dynamic words.
+    pub(crate) fn apply(&self, command: &Simple) -> Simple {
+        let mut out = command.clone();
+        if self.0.is_empty() {
+            return out;
+        }
+        let substitute = |word: &mut Word| {
+            if !word.dynamic {
+                return;
+            }
+            for (name, value) in &self.0 {
+                let Some(value) = value else { continue };
+                word.text = word.text.replace(&format!("${{{name}}}"), value);
+                let mut rest = word.text.as_str();
+                let mut built = String::new();
+                let pattern = format!("${name}");
+                while let Some(i) = rest.find(&pattern) {
+                    let after = &rest[i + pattern.len()..];
+                    built.push_str(&rest[..i]);
+                    if after.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                        built.push_str(&pattern);
+                    } else {
+                        built.push_str(value);
+                    }
+                    rest = after;
+                }
+                built.push_str(rest);
+                word.text = built;
+            }
+            word.dynamic = ["$", "`", "<(", ">("].iter().any(|m| word.text.contains(m));
+        };
+        out.argv.iter_mut().for_each(substitute);
+        out.redirects.iter_mut().for_each(|r| substitute(&mut r.target));
+        out.env.iter_mut().for_each(|(_, w)| substitute(w));
+        out
+    }
 }
 
 /// The directory stack a line's `cd`, `pushd` and `popd` move along.

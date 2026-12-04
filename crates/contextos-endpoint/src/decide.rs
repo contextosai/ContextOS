@@ -181,6 +181,13 @@ pub fn decide(obs: &ActionObservation, policy: &Policy, view: &SessionView, now:
                     }
                 }
             }
+            // As for a deletion: a write whose target is only known at run time could
+            // be to a protected file or the boundary's own state.
+            OpKind::WriteFile if op.evidence == Evidence::Unresolved => d.add(
+                "write_unresolved",
+                rules.unresolved_consequential,
+                format!("writes `{target}`, known only at run time"),
+            ),
             OpKind::ExecuteDownloaded => d.add(
                 "execute_downloaded",
                 rules.execute_downloaded,

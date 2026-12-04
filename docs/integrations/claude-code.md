@@ -112,6 +112,21 @@ for automation the agent does not run. The trust file is then what protects the
 scheme: provision `trust.json` read-only (owned by root, through MDM), with the
 approvers' public keys, so code running as you cannot add its own.
 
+Once approvers have been listed, the state directory keeps an `approvers.required`
+marker: a trust file that later lists none, or is gone, accepts nothing unsigned, and
+`ctx endpoint status` reports `approver_state: missing`. An administrator who means to
+turn signatures off removes the marker too. Both are files code running as you could
+delete; to make the requirement hold regardless, set it in a signed policy bundle:
+
+```toml
+[approvals]
+require_signed = true
+```
+
+Keep the passphrase out of the agent's reach: `--passphrase-env` reads it from an
+environment variable, which is for automation that runs outside any agent session.
+Do not export it from a shell profile; an agent's commands see that environment.
+
 **Reconcile a hold.** A consequential action whose outcome is unknown (interrupted,
 timed out, or never reported back) holds its target: a repeat asks with
 `prior_outcome_unknown`. Check what happened, then:
