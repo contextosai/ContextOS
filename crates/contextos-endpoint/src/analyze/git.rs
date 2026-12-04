@@ -207,6 +207,10 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
         "branch" if flag(&["-D", "--delete"]) && flag(&["--force", "-D"]) => {
             out.op(OpKind::DiscardWork, Some("branch -D".into()), Evidence::Declared);
         }
+        // `git apply p.diff` writes the files the patch names.
+        "apply" if !flag(&["--check", "--stat", "--numstat", "--summary"]) || flag(&["--apply"]) => {
+            apply(simple, &rest, ctx, &dir, out);
+        }
         "filter-branch" | "filter-repo" | "replace" => {
             out.op(OpKind::DiscardWork, Some(sub.text.clone()), Evidence::Declared);
         }
@@ -238,6 +242,50 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
             out.op(OpKind::NetworkFetch, host, Evidence::Declared);
         }
         _ => {}
+    }
+}
+
+/// `git apply`: the files named in each patch it reads, or an unresolved write when
+/// the patch cannot be read before it runs.
+fn apply(simple: &Simple, rest: &[&Word], ctx: &Context<'_>, dir: &Path, out: &mut Analysis) {
+    let files: Vec<&Word> = rest
+        .iter()
+        .copied()
+        .filter(|w| !w.text.starts_with('-') || w.text == "-")
+        .collect();
+    let mut patches = Vec::new();
+    if files.is_empty() || files.iter().any(|w| w.text == "-") {
+        match &simple.heredoc {
+            Some(body) => patches.push(body.clone()),
+            None => patches.push(String::new()),
+        }
+    }
+    for word in files.iter().filter(|w| w.text != "-") {
+        let text = super::words::known(word, ctx, dir)
+            .filter(|w| !w.glob)
+            .map(|w| resolve(&w.text, dir, ctx.home.as_deref()).canonical)
+            .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .unwrap_or_default();
+        patches.push(text);
+    }
+    for patch in patches {
+        let paths = crate::observe::patch_paths(&patch);
+        if paths.is_empty() {
+            out.op(OpKind::WriteFile, Some("git apply".into()), Evidence::Unresolved);
+            out.unresolved("`git apply` writes the files its patch names, which could not be read");
+        }
+        for text in paths {
+            super::write_target(
+                &Word {
+                    text,
+                    ..Word::default()
+                },
+                ctx,
+                dir,
+                out,
+            );
+        }
     }
 }
 

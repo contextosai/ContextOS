@@ -243,13 +243,21 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
 ## Limits
 
 - The shell reader does not execute. It expands what needs no run-time value (brace
-  expansion, line continuations) and the variables that name the user's directories
-  (`$HOME`, `$USER`, `$TMPDIR`, `$XDG_CONFIG_HOME`, `$PWD`) unless the line reassigns
-  them; every other variable leaves its word `unresolved`. It reads the substitutions
-  nested in arithmetic and parameter expansions, and follows `cd`, `cd -`, `pushd` and
-  `popd`; a directory change it cannot follow leaves relative paths judged as outside
-  the roots. Aliases, functions and `PATH` shadowing defined in the agent's shell are
-  not seen; a program named by a variable is `dynamic_code`.
+  expansion, line continuations, `$'…'` escapes, `~` and `~+`), the variables that
+  name the user's directories (`$HOME`, `$USER`, `$TMPDIR`, `$XDG_CONFIG_HOME`,
+  `$PWD`, `$(pwd)`), and variables the same line assigns a known value
+  (`d=~/.config; … $d/x`); every other variable, `~user` and `~-` leave their word
+  `unresolved`, as does a `..` after a directory that does not exist yet (the line may
+  create it as a symlink). It reads the substitutions nested in arithmetic and
+  parameter expansions and in unquoted here-documents, the scripts a shell reads from
+  a here-document or here-string, and follows `cd`, `cd -`, `pushd` and `popd`; a
+  directory change it cannot follow leaves relative paths judged as outside the
+  roots. An `alias` definition is read as the command it runs; aliases, functions and
+  `PATH` shadowing already defined in the agent's shell are not seen. A program named
+  by a variable is `dynamic_code`.
+- A write or deletion whose target is only known at run time asks
+  (`write_unresolved`, `delete_unresolved`), and so does running a script the same
+  line writes.
 - Script bodies, Makefiles and package scripts are opaque: the analysis reads a small
   script file only for references to `ctx endpoint`'s administrative subcommands and
   its state directory. The executor's sandbox (or a container `wrapper`) with
@@ -266,7 +274,14 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
   XChaCha20-Poly1305). That holds as long as `trust.json` itself is out of reach:
   provision it, and the policy bundle, read-only through MDM. Holds are files too;
   unconfined code can remove one, which loses the reminder but grants nothing.
-- Inline interpreter analysis is heuristic and graded `inferred`.
+- Inline interpreter code (`python -c`, `node -e`, `perl -e`, `ruby -e`, `php -r`,
+  and the same fed on standard input) is read by pattern, not executed: literal paths
+  given to delete, write, copy and `open(…, "w")` calls are judged as the shell's
+  would be, and a literal command given to `os.system`, `subprocess`,
+  `child_process` and their kin is read as a shell line. The same calls on a value
+  built at run time ask (`dynamic_code`, `write_unresolved`, `delete_unresolved`).
+  Code that reaches the file system another way (a library, `getattr`, encoded text)
+  is not seen: on Linux nothing confines it (see above).
 - Reads of credential files are allowed and their output redacted by default
   (`sensitive_reads = "redact"`); egress of what was read is denied. Set `"deny"` or
   `"ask"` to stop the reads.

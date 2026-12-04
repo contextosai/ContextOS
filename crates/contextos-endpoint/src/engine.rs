@@ -443,7 +443,7 @@ impl Endpoint {
                     result.redacted = Some(copy);
                 }
             }
-            let text = response_text(response);
+            let text = crate::observe::response_text(response);
             if !text.is_empty() {
                 let (clean, _) = self.detectors.redact(&text);
                 let source = if obs.tool_kind == ToolKind::FileRead
@@ -579,23 +579,6 @@ pub fn summarize(obs: &ActionObservation) -> String {
     }
 }
 
-fn response_text(response: &Value) -> String {
-    match response {
-        Value::String(s) => s.clone(),
-        Value::Object(map) => ["stdout", "content", "result", "text", "output"]
-            .iter()
-            .find_map(|k| map.get(*k).and_then(Value::as_str).map(str::to_string))
-            .or_else(|| {
-                map.get("file")
-                    .and_then(|f| f.get("content"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            })
-            .unwrap_or_default(),
-        _ => String::new(),
-    }
-}
-
 #[cfg(test)]
 #[path = "engine_tests.rs"]
-mod tests;
+pub(crate) mod tests;

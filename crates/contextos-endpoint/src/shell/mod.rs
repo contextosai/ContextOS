@@ -307,11 +307,27 @@ pub fn option_value<'a>(simple: &'a Simple, short: Option<&str>, long: &str) -> 
 /// The text of `--name=value` options, which [`option_value`] does not split.
 #[must_use]
 pub fn option_inline(simple: &Simple, long: &str) -> Option<String> {
+    option_joined(simple, None, long).map(|w| w.text)
+}
+
+/// The value of `--name=value` or `-xvalue`, as a word that keeps what is known of
+/// it: `--output=$HOME/.bashrc` is as dynamic as the word it came from.
+#[must_use]
+pub fn option_joined(simple: &Simple, short: Option<&str>, long: &str) -> Option<Word> {
     let prefix = format!("--{long}=");
-    simple
-        .argv
-        .iter()
-        .find_map(|w| w.text.strip_prefix(&prefix).map(str::to_string))
+    let short = short.map(|s| format!("-{s}"));
+    simple.argv.iter().skip(1).find_map(|w| {
+        let value = w.text.strip_prefix(&prefix).or_else(|| {
+            let s = short.as_deref()?;
+            w.text
+                .strip_prefix(s)
+                .filter(|rest| !rest.is_empty() && !w.text.starts_with("--"))
+        })?;
+        Some(Word {
+            text: value.to_string(),
+            ..w.clone()
+        })
+    })
 }
 
 #[cfg(test)]

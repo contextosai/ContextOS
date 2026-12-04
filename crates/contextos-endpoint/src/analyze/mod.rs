@@ -172,11 +172,15 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
     }
     let mut cwd = cwd.to_path_buf();
     let mut dirs = words::Dirs::default();
+    let mut locals = words::Locals::default();
     for pipeline in &script.pipelines {
         let mut tainted: Vec<String> = Vec::new();
         let mut fetched = false;
         let count = pipeline.commands.len();
         for (i, command) in pipeline.commands.iter().enumerate() {
+            let applied = locals.apply(command);
+            let command = &applied;
+            locals.record(command, ctx, &cwd);
             // `cd dir` changes where later commands of the line resolve paths.
             if dirs.change(command, ctx, &mut cwd, out) {
                 continue;
@@ -242,10 +246,7 @@ fn runs_code(program: &str) -> bool {
 }
 
 pub(crate) fn is_shell(program: &str) -> bool {
-    matches!(
-        program,
-        "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "ash" | "busybox"
-    )
+    matches!(program, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "ash")
 }
 
 /// Programs that only run the command they are given.
@@ -270,6 +271,7 @@ const WRAPPERS: &[&str] = &[
     "watch",
     "gtimeout",
     "script",
+    "busybox",
 ];
 
 /// Options of wrappers that take a value.
@@ -385,14 +387,7 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
     if is_shell(&program) {
         return interp::shell(simple, ctx, cwd, out, depth, facts);
     }
-    if ctx.admin_programs.iter().any(|p| p == &program) && simple.argv.get(1).is_some_and(|w| w.text == "endpoint") {
-        let sub = simple.argv.get(2).map(|w| w.text.as_str()).unwrap_or_default();
-        if admin::changes_state(sub) {
-            out.op(OpKind::EndpointAdmin, Some(sub.to_string()), Evidence::Declared);
-        }
-        return facts;
-    }
-    if admin::argv(simple, &program, out) {
+    if admin::command(simple, &program, ctx, out) {
         return facts;
     }
     match program.as_str() {
@@ -408,8 +403,11 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
             if program == "perl" {
                 fs::perl_in_place(simple, ctx, cwd, out);
             }
-            interp::interpreter(&program, simple, ctx, cwd, out, &mut facts);
+            interp::interpreter(&program, simple, ctx, cwd, out, &mut facts, depth);
         }
+        "su" | "runuser" => return interp::su(simple, ctx, cwd, out, depth),
+        // An alias runs its text wherever its name is used later.
+        "alias" => interp::aliases(simple, ctx, cwd, out, depth),
         "eval" => {
             out.op(OpKind::DynamicCode, Some("eval".into()), Evidence::Unresolved);
             out.unresolved("`eval` builds its command at run time");

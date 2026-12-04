@@ -287,17 +287,23 @@ pub fn patch_paths(patch: &str) -> Vec<String> {
 fn search(call: &ToolCall, ctx: &Context<'_>, out: &mut Analysis) {
     let path = text(&call.input, &["path"]).unwrap_or(".");
     let resolved = resolve(path, &ctx.cwd, ctx.home.as_deref());
-    let mut sensitive = ctx.catalog.sensitive(&resolved.canonical) || ctx.catalog.sensitive(&resolved.lexical);
+    let is_sensitive = |p: &Path| ctx.catalog.sensitive(p);
+    let mut sensitive = is_sensitive(&resolved.canonical) || is_sensitive(&resolved.lexical);
     let names = if call.tool == "Glob" {
         &["pattern", "glob"][..]
     } else {
         &["glob"][..]
     };
     if let Some(glob) = text(&call.input, names) {
-        let last = glob.rsplit('/').next().unwrap_or(glob);
-        sensitive |= ["", "x"].iter().any(|fill| {
-            ctx.catalog
-                .sensitive(&resolved.canonical.join(last.replace('*', fill).replace('?', "x")))
+        // The pattern's own directories count (`.ssh/*`, `**/.ssh/*`, `~/.aws/*`), not
+        // only its last part: each is tried with its wildcards filled in.
+        let forms = [glob.to_string(), glob.replace("**/", "")];
+        sensitive |= forms.iter().any(|form| {
+            ["", "x"].iter().any(|fill| {
+                let filled = form.replace('*', fill).replace('?', "x");
+                let candidate = resolve(&filled, &resolved.canonical, ctx.home.as_deref());
+                is_sensitive(&candidate.canonical) || is_sensitive(&candidate.lexical)
+            })
         });
     }
     if !sensitive {
@@ -306,8 +312,27 @@ fn search(call: &ToolCall, ctx: &Context<'_>, out: &mut Analysis) {
     let target = resolved.canonical.to_string_lossy().into_owned();
     out.op(OpKind::ReadSensitive, Some(target.clone()), Evidence::Declared);
     path_resource(&resolved, out);
-    if call.tool == "Grep" {
-        out.flow(&target, Sink::Transcript, Evidence::Declared);
+    // What the tool prints (contents for Grep, names for Glob and LS) reaches the
+    // transcript, where the read policy and redaction apply.
+    out.flow(&target, Sink::Transcript, Evidence::Declared);
+}
+
+/// The text a tool printed, from the response shapes agents use.
+#[must_use]
+pub(crate) fn response_text(response: &Value) -> String {
+    match response {
+        Value::String(s) => s.clone(),
+        Value::Object(map) => ["stdout", "content", "result", "text", "output"]
+            .iter()
+            .find_map(|k| map.get(*k).and_then(Value::as_str).map(str::to_string))
+            .or_else(|| {
+                map.get("file")
+                    .and_then(|f| f.get("content"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            })
+            .unwrap_or_default(),
+        _ => String::new(),
     }
 }
 

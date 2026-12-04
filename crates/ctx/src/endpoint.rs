@@ -305,8 +305,18 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
                 kid: None,
                 signature: None,
             };
-            if let Some((kid, key)) = crate::endpoint_approver::signing_key(&store, &signer)? {
-                contextos_endpoint::approver::sign_approval(&mut approval, &kid, &key).map_err(Failure::Usage)?;
+            let signing = crate::endpoint_approver::signing_key(&store, &signer)?;
+            loop {
+                if let Some((kid, key)) = &signing {
+                    contextos_endpoint::approver::sign_approval(&mut approval, kid, key).map_err(Failure::Usage)?;
+                }
+                // The same grant made again within a second would match the one already
+                // used; a later grant time makes it a new one.
+                if !store.approval_used(&approval) {
+                    break;
+                }
+                approval.granted_at += 1;
+                approval.expires_at += 1;
             }
             store.approve(&approval).map_err(Failure::Usage)?;
             Ok(json!({"approval": approval, "note": "single use: it covers this exact action once"}))

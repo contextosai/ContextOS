@@ -44,6 +44,36 @@ const INERT: &[&str] = &[
     "echo", "printf", "grep", "egrep", "rg", "ag", "git", "man", "less", "cat",
 ];
 
+/// `ctx endpoint …` under its own name, including a subcommand known only at run
+/// time (`ctx $X approve`, `ctx endpoint $SUB`), then under any other name. True
+/// when the command was judged here.
+pub(crate) fn command(simple: &Simple, program: &str, ctx: &Context<'_>, out: &mut Analysis) -> bool {
+    if ctx.admin_programs.iter().any(|p| p == program) {
+        let args = &simple.argv;
+        match args.get(1) {
+            Some(w) if w.text == "endpoint" => {
+                let sub = args.get(2);
+                if sub.is_some_and(|s| s.dynamic || changes_state(&s.text)) {
+                    let text = sub.map(|s| s.text.clone()).unwrap_or_default();
+                    out.op(OpKind::EndpointAdmin, Some(text), Evidence::Declared);
+                }
+                return true;
+            }
+            Some(w) if w.dynamic => {
+                if let Some(sub) = args.iter().skip(2).find(|a| !a.dynamic && changes_state(&a.text)) {
+                    out.op(OpKind::EndpointAdmin, Some(sub.text.clone()), Evidence::Declared);
+                } else {
+                    out.op(OpKind::DynamicCode, Some(w.text.clone()), Evidence::Unresolved);
+                    out.unresolved(format!("`{program}` runs a subcommand known only at run time"));
+                }
+                return true;
+            }
+            _ => {}
+        }
+    }
+    argv(simple, program, out)
+}
+
 /// `anything endpoint approve …`: the command line of `ctx` under any name.
 pub(crate) fn argv(simple: &Simple, program: &str, out: &mut Analysis) -> bool {
     if INERT.contains(&program) {
@@ -89,8 +119,19 @@ pub(crate) fn text(code: &str, ctx: &Context<'_>, out: &mut Analysis) {
 }
 
 /// A script file the agent runs: read for references when it is small and exists.
+/// One the same command line writes is not on disk yet to be read: it is code known
+/// only at run time (`echo … > a.sh; sh a.sh`).
 pub(crate) fn script(path: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
     let file = resolve(path, cwd, ctx.home.as_deref()).canonical;
+    let target = file.to_string_lossy();
+    let written = out
+        .operations
+        .iter()
+        .any(|o| o.kind == OpKind::WriteFile && o.target.as_deref() == Some(&*target));
+    if written {
+        out.op(OpKind::DynamicCode, Some(path.into()), Evidence::Unresolved);
+        out.unresolved(format!("runs `{path}`, which this command writes"));
+    }
     let readable = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MAX_SCRIPT);
     if let Some(code) = readable.then(|| std::fs::read_to_string(&file).ok()).flatten() {
         text(&code, ctx, out);

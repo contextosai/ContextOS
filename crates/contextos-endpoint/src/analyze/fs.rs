@@ -5,7 +5,7 @@ use std::path::Path;
 use super::{Analysis, Context, Facts, display, path_resource, sensitive_read, simple_into, write_target};
 use crate::observation::{Evidence, OpKind};
 use crate::paths::resolve;
-use crate::shell::{RedirOp, Simple, Word, has_flag, operands, option_inline, option_value};
+use crate::shell::{RedirOp, Simple, Word, has_flag, operands, option_joined, option_value};
 
 /// Programs whose operands are not read for their content.
 const NOT_READERS: &[&str] = &[
@@ -92,12 +92,7 @@ pub(super) fn analyze(
             // `-t DIR` / `--target-directory=DIR` names the destination first.
             let named = option_value(simple, Some("t"), "target-directory")
                 .cloned()
-                .or_else(|| {
-                    option_inline(simple, "target-directory").map(|text| Word {
-                        text,
-                        ..Word::default()
-                    })
-                });
+                .or_else(|| option_joined(simple, Some("t"), "target-directory"));
             let (dest, sources): (Option<&Word>, Vec<&Word>) = match &named {
                 Some(dir) => (
                     Some(dir),
@@ -200,20 +195,39 @@ pub(super) fn analyze(
             if let Some(file) = option_value(simple, Some("o"), "output") {
                 write_target(file, ctx, cwd, out);
             }
-            if let Some(text) = option_inline(simple, "output") {
-                write_target(
-                    &Word {
-                        text,
-                        ..Word::default()
-                    },
-                    ctx,
-                    cwd,
-                    out,
-                );
+            if let Some(file) = option_joined(simple, Some("o"), "output") {
+                write_target(&file, ctx, cwd, out);
             }
             reads(simple, ctx, cwd, out, facts);
         }
         "tar" | "bsdtar" | "gtar" => archive(simple, ctx, cwd, out),
+        // `awk -i inplace PROGRAM FILE…` (gawk) rewrites the files.
+        "awk" | "gawk"
+            if simple
+                .argv
+                .windows(2)
+                .any(|w| w[0].text == "-i" && w[1].text == "inplace")
+                || simple
+                    .argv
+                    .iter()
+                    .any(|w| w.text == "-iinplace" || w.text == "--include=inplace") =>
+        {
+            let words: Vec<&Word> = simple
+                .argv
+                .iter()
+                .skip(1)
+                .filter(|w| !w.text.starts_with('-') && w.text != "inplace")
+                .collect();
+            for word in words.iter().skip(1) {
+                write_target(word, ctx, cwd, out);
+            }
+        }
+        // Line editors write the file they edit.
+        "ed" | "ex" | "red" => {
+            for word in ops {
+                write_target(word, ctx, cwd, out);
+            }
+        }
         "unzip" | "7z" | "7za" => {
             let dir = option_value(simple, Some("d"), "").cloned().unwrap_or_else(|| Word {
                 text: ".".into(),
@@ -228,7 +242,13 @@ pub(super) fn analyze(
                     text: ".".into(),
                     ..Word::default()
                 });
-            if let Some(file) = option_value(simple, Some("o"), "output") {
+            if let Some(file) = option_value(simple, Some("o"), "output")
+                .cloned()
+                .or_else(|| option_joined(simple, Some("o"), "output"))
+            {
+                write_target(&file, ctx, cwd, out);
+            } else if let Some(file) = ops.first() {
+                // `patch FILE < diff` patches FILE.
                 write_target(file, ctx, cwd, out);
             } else {
                 write_target(&dir, ctx, cwd, out);
@@ -367,7 +387,7 @@ fn archive(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
     }
 }
 
-fn delete(word: &Word, recursive: bool, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
+pub(super) fn delete(word: &Word, recursive: bool, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
     let kind = if recursive || word.glob {
         OpKind::DeleteRecursive
     } else {

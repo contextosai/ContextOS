@@ -334,8 +334,13 @@ fn stable_variables_and_braces_resolve_paths() {
     ] {
         assert!(declared(&f.analyze(line), OpKind::ReadSensitive), "{line}");
     }
-    // Reassigned on the line, or never known: the read is unresolved, not ignored.
-    for line in ["HOME=/tmp/x; cat $HOME/.ssh/id_rsa", "cat $KEYFILE"] {
+    // Assigned earlier on the line: the value is used.
+    assert!(declared(
+        &f.analyze("HOME=/tmp/x; cat $HOME/.ssh/id_rsa"),
+        OpKind::ReadSensitive
+    ));
+    // Never known: the read is unresolved, not ignored.
+    for line in ["cat $KEYFILE", "HOME=$(mktemp -d); cat $HOME/.ssh/id_rsa"] {
         let a = f.analyze(line);
         assert!(
             a.operations

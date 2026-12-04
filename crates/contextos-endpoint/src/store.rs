@@ -319,11 +319,10 @@ impl Store {
         let Ok(Some(approval)) = read_json::<Approval>(&path) else {
             return false;
         };
-        let used = self.dir.join("approvals").join("used");
-        if std::fs::create_dir_all(&used).is_err() {
+        let marker = self.claim_marker(&approval);
+        if marker.parent().is_none_or(|d| std::fs::create_dir_all(d).is_err()) {
             return false;
         }
-        let marker = used.join(format!("{}.{}", safe(digest), approval.granted_at));
         let claimed = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -333,6 +332,29 @@ impl Store {
             let _ = std::fs::remove_file(&path);
         }
         claimed
+    }
+
+    /// The marker that claims `approval`: named for its whole content, so only an
+    /// identical approval (the same grant) is already used.
+    fn claim_marker(&self, approval: &Approval) -> PathBuf {
+        let content = serde_json::to_value(approval).unwrap_or_default();
+        let hash = contextos_contract::canonical::sha256_canonical(&content)
+            .unwrap_or_else(|_| contextos_contract::canonical::sha256_text(&content.to_string()));
+        let short = hash
+            .trim_start_matches("sha256:")
+            .get(..16)
+            .unwrap_or_default()
+            .to_string();
+        self.dir
+            .join("approvals")
+            .join("used")
+            .join(format!("{}.{short}", safe(&approval.action_digest)))
+    }
+
+    /// Whether `approval`, as it stands, was already used.
+    #[must_use]
+    pub fn approval_used(&self, approval: &Approval) -> bool {
+        self.claim_marker(approval).exists()
     }
 
     pub fn holds(&self) -> Vec<Hold> {

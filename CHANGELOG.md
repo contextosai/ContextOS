@@ -34,6 +34,27 @@ minor versions may break APIs and every break is listed.
 - Separation-of-duties checks in the runtime configuration compare tenant and principal
   together, and empty ids in `global_principals` or `quarantine_releasers` are refused.
 
+### Changed
+
+- Coding-agent endpoint analysis, from the 4 December review: a shell or interpreter
+  fed a here-document or here-string runs that text, and it is now read; `$'…'`
+  escapes are decoded; substitutions in unquoted here-documents are read; `~user`,
+  `~-` and a `..` after a directory that does not exist yet are unresolved; a value a
+  line assigns to a variable is used later on the line; a write to a target known
+  only at run time asks (`write_unresolved`), as does running a script the same line
+  writes. `busybox`, `su -c` and `runuser -c` are looked through; a container's
+  bind-mounted host paths are judged as writes (or reads, when read-only). Inline
+  interpreter code: literal paths given to delete and write calls are judged, literal
+  commands given to process calls are read as shell lines, and the same calls on run-
+  time values ask. `--opt=$VAR` and `-oVALUE` keep their variables; `patch FILE`,
+  `git apply`, `awk -i inplace` and `ed` are writes. `ctx $X …` and `ctx endpoint
+  $SUB` are judged as administrative; `alias` definitions are read. `.envrc`,
+  `.npmrc` and `.yarnrc` anywhere, a `.git` file, and `~/.aws`, `~/.netrc`,
+  `~/.pypirc`, `~/.docker/config.json`, `~/.kube/config`, `~/.config/gh/hosts.yml`
+  and `~/.gnupg` are protected. `Glob` and `LS` in credential directories, and search
+  patterns that reach one, are sensitive reads. Re-granting an approval within the
+  same second makes a new grant instead of one already used.
+
 ### Added
 
 - `ctx scan-findings` (import, resolve, status, gate): security scanners' SARIF 2.1.0

@@ -101,8 +101,28 @@ const PROTECTED_HOME: &[&str] = &[
     ".ssh/config",
     ".ssh/rc",
     ".ssh/authorized_keys",
+    // Credentials and the contexts later commands act on.
+    ".aws/credentials",
+    ".aws/config",
+    ".netrc",
+    ".pypirc",
+    ".docker/config.json",
+    ".kube/config",
+    ".config/gh/hosts.yml",
+    ".config/gcloud/configurations",
+    ".gnupg",
 ];
-const PROTECTED_ANYWHERE: &[&str] = &[".claude/settings.json", ".claude/settings.local.json", ".mcp.json"];
+/// Files that change what runs wherever they are: direnv runs `.envrc` on entering
+/// its directory, package managers follow a project's `.npmrc` and `.yarnrc`.
+const PROTECTED_ANYWHERE: &[&str] = &[
+    ".claude/settings.json",
+    ".claude/settings.local.json",
+    ".mcp.json",
+    ".envrc",
+    ".npmrc",
+    ".yarnrc",
+    ".yarnrc.yml",
+];
 const PROTECTED_SYSTEM: &[&str] = &[
     "/Library/Application Support/ClaudeCode",
     "/etc/claude-code",
@@ -272,7 +292,7 @@ impl Catalog {
             return true;
         }
         if let Some(home) = &self.home
-            && PROTECTED_HOME.iter().any(|p| path == home.join(p))
+            && PROTECTED_HOME.iter().any(|p| path.starts_with(home.join(p)))
         {
             return true;
         }
@@ -284,6 +304,10 @@ impl Catalog {
         // in its own Git directory and in those of its submodules and worktrees
         // (`.git/modules/x/hooks`, `.git/worktrees/x/config`) or a bare `x.git`.
         let parts: Vec<&str> = text.split('/').collect();
+        // `.git` itself: a `.git` file points Git at another directory and its hooks.
+        if parts.last() == Some(&".git") {
+            return true;
+        }
         let git_internal = |q: &&str| matches!(*q, "hooks" | "config" | "info" | "commondir" | "gitdir");
         parts.iter().enumerate().any(|(i, p)| {
             if *p == ".git" {

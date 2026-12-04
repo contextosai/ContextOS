@@ -25,7 +25,7 @@ pub(super) fn analyze(
         "gcloud" | "gsutil" => gcloud(program, simple, ctx, out),
         "az" => az(simple, out),
         "pulumi" => pulumi(simple, out),
-        "docker" | "podman" => super::publish::container(simple, out),
+        "docker" | "podman" => super::publish::container(simple, ctx, cwd, out),
         _ => super::publish::publish(program, simple, ctx, out),
     }
 }
