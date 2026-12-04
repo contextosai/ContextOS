@@ -53,7 +53,10 @@ minor versions may break APIs and every break is listed.
   `~/.pypirc`, `~/.docker/config.json`, `~/.kube/config`, `~/.config/gh/hosts.yml`
   and `~/.gnupg` are protected. `Glob` and `LS` in credential directories, and search
   patterns that reach one, are sensitive reads. Re-granting an approval within the
-  same second makes a new grant instead of one already used.
+  same second makes a new grant instead of one already used. Once approvers were
+  listed, a trust file that lists none or is gone accepts no unsigned approval or
+  authorization (`approver_state: missing` in `ctx endpoint status`), and
+  `[approvals] require_signed = true` requires signatures from the policy itself.
 
 ### Added
 

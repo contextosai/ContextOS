@@ -152,7 +152,7 @@ fn exec(ticket: &str) -> ExitCode {
 
 fn run(command: EndpointCommand) -> Result<Value, Failure> {
     let dir = state_dir();
-    let store = Store::new(dir.clone());
+    let store = Store::new(dir.clone()).requiring_signed(endpoint().policy.approvals.require_signed);
     match command {
         EndpointCommand::Hook { .. } | EndpointCommand::Exec { .. } => unreachable!("handled in main"),
         EndpointCommand::Check {
@@ -414,8 +414,10 @@ fn status(store: &Store, cwd: &Path) -> Value {
         "device": contextos_endpoint::fleet::load_device(&store.dir).ok().flatten().map(|d| json!({"device_id": d.device_id, "tower": d.tower})),
         "holds": store.holds(),
         // Approvals and authorizations need one of these signatures; none listed means
-        // any grant written to the state directory counts.
+        // any grant written to the state directory counts. `missing`: signatures are
+        // required and no usable approver is listed, so no grant counts.
         "approvers": store.approvers().into_iter().map(|k| k.kid).collect::<Vec<_>>(),
+        "approver_state": store.approver_state(),
         "authorizations": store.authorizations().into_iter().filter(|a| a.expires_at > now).collect::<Vec<_>>(),
     })
 }

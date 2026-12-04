@@ -165,7 +165,7 @@ impl Endpoint {
             }
         };
         Self {
-            store: Store::new(dir),
+            store: Store::new(dir).requiring_signed(policy.approvals.require_signed),
             policy,
             source,
             machine,

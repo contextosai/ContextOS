@@ -259,3 +259,54 @@ fn a_regranted_approval_is_a_new_one() {
         "the same grant only once"
     );
 }
+
+#[test]
+fn signatures_stay_required_once_approvers_were_listed() {
+    let unsigned = |h: &Harness| {
+        let digest = crate::observation::action_digest(
+            "Bash",
+            &json!({"command": "git push origin main"}),
+            &h.repo.to_string_lossy(),
+        );
+        Store::new(h.state.clone())
+            .approve(&Approval {
+                action_digest: digest,
+                granted_by: "dev".into(),
+                granted_at: crate::engine::now(),
+                expires_at: crate::engine::now() + 600,
+                note: String::new(),
+                kid: None,
+                signature: None,
+            })
+            .unwrap();
+    };
+    // No approvers ever: an approval file counts, as before.
+    let h = harness("approvers-none");
+    unsigned(&h);
+    assert_eq!(h.bash("git push origin main"), "allow");
+
+    // Approvers listed, then the trust file removed: nothing unsigned counts.
+    let h = harness("approvers-removed");
+    let key = crate::fleet::DeviceKey::from_seed([6; 32]);
+    let trust = crate::engine::Trust {
+        keys: Vec::new(),
+        approvers: vec![crate::bundle::TrustedKey {
+            kid: "dev".into(),
+            public_key: key.public_key(),
+        }],
+    };
+    crate::store::write_json(&h.state.join("trust.json"), &trust).unwrap();
+    assert_eq!(Store::new(h.state.clone()).approver_state(), "listed");
+    std::fs::remove_file(h.state.join("trust.json")).unwrap();
+    unsigned(&h);
+    assert_eq!(h.bash("git push origin main"), "ask");
+    assert_eq!(Store::new(h.state.clone()).approver_state(), "missing");
+
+    // The policy requires signatures: none listed means none count.
+    let h = Harness::new(
+        "approvers-policy",
+        &format!("{ROOTS}[approvals]\nrequire_signed = true\n"),
+    );
+    unsigned(&h);
+    assert_eq!(h.bash("git push origin main"), "ask");
+}

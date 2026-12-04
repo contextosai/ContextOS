@@ -203,12 +203,28 @@ pub struct Approval {
 #[derive(Debug, Clone)]
 pub struct Store {
     pub dir: PathBuf,
+    /// The policy requires signed approvals and authorizations.
+    pub require_signed: bool,
 }
+
+/// Left in the state directory once approvers were listed: a trust file that later
+/// lists none, or is gone, then accepts nothing unsigned.
+const APPROVERS_SEEN: &str = "approvers.required";
 
 impl Store {
     #[must_use]
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir }
+        Self {
+            dir,
+            require_signed: false,
+        }
+    }
+
+    /// This store, with the policy's `[approvals] require_signed`.
+    #[must_use]
+    pub fn requiring_signed(mut self, required: bool) -> Self {
+        self.require_signed = required;
+        self
     }
 
     #[must_use]
@@ -241,16 +257,46 @@ impl Store {
         Ok(out)
     }
 
-    /// The approvers the trust file lists. An unreadable trust file is read as one
-    /// whose approvers nobody can satisfy, so nothing is accepted unsigned.
+    /// The approvers the trust file lists. When it lists none, but the policy
+    /// requires signatures or approvers were listed before, or when it cannot be
+    /// read, the answer is one approver nobody can satisfy, so nothing is accepted
+    /// unsigned.
     #[must_use]
     pub fn approvers(&self) -> Vec<crate::bundle::TrustedKey> {
-        match read_json::<crate::engine::Trust>(&self.dir.join("trust.json")) {
-            Ok(trust) => trust.map(|t| t.approvers).unwrap_or_default(),
-            Err(_) => vec![crate::bundle::TrustedKey {
-                kid: "<unreadable trust file>".into(),
+        let unsatisfiable = |why: &str| {
+            vec![crate::bundle::TrustedKey {
+                kid: format!("<{why}>"),
                 public_key: String::new(),
-            }],
+            }]
+        };
+        let seen = self.dir.join(APPROVERS_SEEN);
+        match read_json::<crate::engine::Trust>(&self.dir.join("trust.json")) {
+            Ok(Some(trust)) if !trust.approvers.is_empty() => {
+                if !seen.exists() {
+                    let _ = std::fs::write(
+                        &seen,
+                        "Approvers were listed in trust.json: approvals need their signature until an administrator removes this file.\n",
+                    );
+                }
+                trust.approvers
+            }
+            Ok(_) if self.require_signed => {
+                unsatisfiable("the policy requires signed approvals and no approver is listed")
+            }
+            Ok(_) if seen.exists() => unsatisfiable("approvers were listed and the trust file no longer lists them"),
+            Ok(_) => Vec::new(),
+            Err(_) => unsatisfiable("unreadable trust file"),
+        }
+    }
+
+    /// `none` (grants need no signature), `listed`, or `missing` (signatures are
+    /// required and no usable approver is listed).
+    #[must_use]
+    pub fn approver_state(&self) -> &'static str {
+        match self.approvers().first() {
+            None => "none",
+            Some(k) if k.public_key.is_empty() => "missing",
+            Some(_) => "listed",
         }
     }
 
