@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::Failure;
 use crate::scan_args::{Disposition as Decided, ScanFindingsCommand};
 use crate::scan_sarif::{Observed, SEVERITIES, rank};
+use crate::scan_sign::{Signature, same_person};
 
 pub(crate) const LEDGER_SCHEMA: &str = "contextos.scan_findings.v1";
 
@@ -31,6 +32,11 @@ pub(crate) struct ScanRecord {
     pub at: String,
     pub report_sha256: String,
     pub results: usize,
+    /// The ids of the findings the scan reported.
+    #[serde(default)]
+    pub findings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<Signature>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,6 +83,16 @@ pub(crate) enum Disposition {
 }
 
 impl Disposition {
+    /// Who the decision names as deciding it: the reviewer of a fix or of a false
+    /// positive, the approver of a risk.
+    pub(crate) fn decider(&self) -> Option<&str> {
+        match self {
+            Self::Fixed { reviewed_by, .. } => reviewed_by.as_deref(),
+            Self::Accepted { approved_by, .. } => Some(approved_by),
+            Self::FalsePositive { reviewed_by, .. } => Some(reviewed_by),
+        }
+    }
+
     pub(crate) fn state(&self) -> &'static str {
         match self {
             Self::Fixed { .. } => "fixed",
@@ -96,6 +112,9 @@ pub(crate) struct Finding {
     pub present: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disposition: Option<Disposition>,
+    /// The decider's signature over the finding and its disposition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_signature: Option<Signature>,
     /// Every disposition recorded or withdrawn, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub history: Vec<Value>,
@@ -156,6 +175,7 @@ impl Ledger {
                     last_seen: seen.clone(),
                     present: true,
                     disposition: None,
+                    decision_signature: None,
                     history: Vec::new(),
                 };
                 self.findings.insert(id, finding);
@@ -219,7 +239,16 @@ fn save(path: &Path, ledger: &Ledger) -> Result<(), Failure> {
         .map_err(|e| usage(format!("{}: {e}", path.display())))
 }
 
-fn import(sarif: &[PathBuf], ledger_path: &Path, commit: &str) -> Result<Value, Failure> {
+fn import(
+    sarif: &[PathBuf],
+    ledger_path: &Path,
+    commit: &str,
+    signing: Option<(&str, &str)>,
+) -> Result<Value, Failure> {
+    let key = signing
+        .map(|(env, kid)| crate::scan_sign::seed_key(env).map(|k| (kid, k)))
+        .transpose()
+        .map_err(usage)?;
     let mut ledger = load(ledger_path, true)?;
     let at = now();
     let mut imported = Vec::new();
@@ -228,13 +257,18 @@ fn import(sarif: &[PathBuf], ledger_path: &Path, commit: &str) -> Result<Value, 
         let report: Value = serde_json::from_slice(&bytes).map_err(|e| usage(format!("{}: {e}", path.display())))?;
         let digest = format!("sha256:{}", hex::encode(Sha256::digest(&bytes)));
         for scan in crate::scan_sarif::read(&report).map_err(|e| usage(format!("{}: {e}", path.display())))? {
-            let record = ScanRecord {
+            let mut record = ScanRecord {
                 scanner: scan.scanner.clone(),
                 commit: commit.into(),
                 at: at.clone(),
                 report_sha256: digest.clone(),
                 results: scan.results.len(),
+                findings: scan.results.iter().map(|o| o.id.clone()).collect(),
+                signature: None,
             };
+            if let Some((kid, key)) = &key {
+                crate::scan_sign::sign_scan(&mut record, kid, key).map_err(usage)?;
+            }
             imported.push(json!({"scanner": record.scanner, "results": record.results}));
             ledger.fold(scan, record);
         }
@@ -245,7 +279,11 @@ fn import(sarif: &[PathBuf], ledger_path: &Path, commit: &str) -> Result<Value, 
         .filter(|f| f.present && f.first_seen.at == at)
         .count();
     save(ledger_path, &ledger)?;
-    Ok(json!({"imported": imported, "new_findings": new, "summary": summary(&ledger)}))
+    let mut result = json!({"imported": imported, "new_findings": new, "summary": summary(&ledger)});
+    if let Some((kid, key)) = &key {
+        result["signed_by"] = json!({"kid": kid, "public_key": key.public_key()});
+    }
+    Ok(result)
 }
 
 fn verify_session(session: &str) -> Result<AgentSession, Failure> {
@@ -274,7 +312,7 @@ fn decide(decided: Decided, at: String) -> Result<Disposition, Failure> {
             reviewed_by,
             agent_session,
         } => {
-            if reviewed_by.as_deref() == Some(author.as_str()) {
+            if reviewed_by.as_deref().is_some_and(|r| same_person(r, &author)) {
                 return Err(usage("the reviewer must not be the author of the fix"));
             }
             let agent_session = agent_session.as_deref().map(verify_session).transpose()?;
@@ -294,7 +332,7 @@ fn decide(decided: Decided, at: String) -> Result<Disposition, Failure> {
             approved_by,
             until,
         } => {
-            if approved_by == requested_by {
+            if same_person(&approved_by, &requested_by) {
                 return Err(usage(
                     "a risk acceptance must be approved by someone other than who asked",
                 ));
@@ -321,7 +359,12 @@ fn decide(decided: Decided, at: String) -> Result<Disposition, Failure> {
     })
 }
 
-fn resolve(id: &str, ledger_path: &Path, decided: Decided) -> Result<Value, Failure> {
+fn resolve(
+    id: &str,
+    ledger_path: &Path,
+    signer: &crate::endpoint_args::Signer,
+    decided: Decided,
+) -> Result<Value, Failure> {
     let mut ledger = load(ledger_path, false)?;
     let finding = ledger
         .findings
@@ -332,15 +375,31 @@ fn resolve(id: &str, ledger_path: &Path, decided: Decided) -> Result<Value, Fail
         if finding.disposition.take().is_none() {
             return Err(usage(format!("finding {id} is already open")));
         }
+        finding.decision_signature = None;
         finding
             .history
             .push(json!({"state": "reopened", "reason": reason, "at": at}));
     } else {
         let disposition = decide(decided, at)?;
-        finding
-            .history
-            .push(serde_json::to_value(&disposition).unwrap_or_default());
+        let signature = match &signer.approver {
+            Some(kid) => {
+                if !disposition.decider().is_some_and(|d| same_person(d, kid)) {
+                    return Err(usage(format!(
+                        "approver {kid} is not who the decision names as deciding it (the reviewer or approver)"
+                    )));
+                }
+                let key = crate::endpoint_approver::open_key(kid, signer)?;
+                Some(crate::scan_sign::sign_decision(id, &disposition, kid, &key).map_err(usage)?)
+            }
+            None => None,
+        };
+        let mut entry = serde_json::to_value(&disposition).unwrap_or_default();
+        if let Some(s) = &signature {
+            entry["signed_by"] = json!(s.kid);
+        }
+        finding.history.push(entry);
         finding.disposition = Some(disposition);
+        finding.decision_signature = signature;
     }
     let result = json!({"finding": finding});
     save(ledger_path, &ledger)?;
@@ -383,19 +442,48 @@ fn status(ledger_path: &Path) -> Result<Value, Failure> {
 
 fn run(command: ScanFindingsCommand) -> Result<Value, Failure> {
     match command {
-        ScanFindingsCommand::Import { sarif, ledger, commit } => import(&sarif, &ledger, &commit),
+        ScanFindingsCommand::Import {
+            sarif,
+            ledger,
+            commit,
+            signing_key_env,
+            kid,
+        } => import(
+            &sarif,
+            &ledger,
+            &commit,
+            signing_key_env.as_deref().map(|e| (e, kid.as_str())),
+        ),
         ScanFindingsCommand::Resolve {
             id,
             ledger,
+            signer,
             disposition,
-        } => resolve(&id, &ledger, disposition),
+        } => resolve(&id, &ledger, &signer, disposition),
         ScanFindingsCommand::Status { ledger } => status(&ledger),
         ScanFindingsCommand::Gate {
             ledger,
             commit,
             policy,
             out,
-        } => crate::scan_gate::gate(&ledger, &commit, policy.as_deref(), out.as_deref()),
+            signing_key_env,
+            kid,
+        } => crate::scan_gate::gate(&crate::scan_gate::GateArgs {
+            ledger: &ledger,
+            commit: commit.as_deref(),
+            policy: policy.as_deref(),
+            out: out.as_deref(),
+            signing: signing_key_env.as_deref().map(|e| (e, kid.as_str())),
+        }),
+        ScanFindingsCommand::VerifyEvidence { evidence, public_key } => {
+            let bytes = std::fs::read(&evidence).map_err(|e| usage(format!("{}: {e}", evidence.display())))?;
+            let value: Value =
+                serde_json::from_slice(&bytes).map_err(|e| usage(format!("{}: {e}", evidence.display())))?;
+            match crate::scan_sign::verify_evidence(&value, &public_key) {
+                Ok(()) => Ok(json!({"verified": true, "commit": value["commit"], "passed": value["passed"]})),
+                Err(e) => Err(Failure::Rejected(json!({"verified": false, "error": e}))),
+            }
+        }
     }
 }
 

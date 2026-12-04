@@ -2050,6 +2050,45 @@ It exits 1, with the failures, when:
   past `max_accept_days` (`acceptance_too_long`) or was approved by who asked
   (`self_approved`).
 
+Names are compared without case or spacing, so `Agent` reviewing `agent`'s fix is
+self-review. Without `--commit`, the gate releases the checked-out commit
+(`git rev-parse HEAD`); a `--commit` that is not the checked-out one fails as
+`not_head`.
+
+**Who can write the ledger.** The ledger is a file in the repository, so on its own
+the gate is only as strong as the review of changes to it: anyone could import an
+empty scan labelled with the release commit, or name a reviewer who never looked.
+Signatures move that trust to keys:
+
+```sh
+# In CI, where the scanners run: sign each scan with a seed only CI holds.
+ctx scan-findings import --sarif semgrep.sarif --ledger security/findings.json \
+  --commit "$(git rev-parse HEAD)" --signing-key-env SCAN_SIGNING_SEED --kid ci
+
+# A reviewer signs their own decision with their approver key
+# (`ctx endpoint approver init --kid maria`); the key id must be the reviewer named.
+ctx scan-findings resolve f_3a… --ledger security/findings.json --approver maria fixed \
+  --commit 9c1e… --change https://github.com/acme/app/pull/88 \
+  --tests https://ci.example.com/runs/512 --author "claude-code session fix-1" --reviewed-by maria
+
+# CI gates and signs the evidence; anyone can check it later.
+ctx scan-findings gate --ledger security/findings.json --policy scan-policy.json \
+  --out release/scan-evidence.json --signing-key-env SCAN_SIGNING_SEED --kid ci
+ctx scan-findings verify-evidence --evidence release/scan-evidence.json --public-key …
+# policy: {"scan_keys": [{"kid": "ci", "public_key": "…"}],
+#          "decision_keys": [{"kid": "maria", "public_key": "…"}, …],
+#          "require_links": true}
+```
+
+With `scan_keys`, each scanner's latest scan must be signed by one of them
+(`scan_unsigned`), and the ledger's open findings for it must be exactly the ones the
+signed scan reported (`ledger_mismatch`): an unsigned empty scan, or a finding edited
+out by hand, fails. With `decision_keys`, every fix, acceptance and false positive
+must be signed by the person it names as deciding it (`decision_unsigned`). With
+`require_links`, a blocking fix's change and test evidence must be `https://` links
+(`fix_unlinked`). Keep the policy file where changes to it need a security owner's
+review (CODEOWNERS on the path, or CI configuration).
+
 The evidence (`contextos.release_evidence.scan_findings.v1`) is written either way:
 the latest scan of each scanner with its report digest, the findings by state and
 severity, every fix, acceptance and false positive with who decided it, the failures,
