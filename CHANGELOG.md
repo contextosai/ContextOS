@@ -5,6 +5,16 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+## 0.1.0-alpha.25 - 2026-12-04
+
+Twenty-fifth alpha: ContextOS for coding agents on the developer's machine
+(`ctx endpoint`) and security scanner findings as release evidence
+(`ctx scan-findings`), an Envoy and agentgateway `ext_authz` backend, GenAI
+token-usage metrics, OPA and Cerbos policy import, `ctx adapter-check` and Tower's
+compliance readiness console, with fixes from a repository-wide review and two
+reviews of the endpoint. Several configuration and API changes break callers; see the
+[release notes](docs/releases/v0.1.0-alpha.25.md) before upgrading.
+
 ### Breaking
 
 - `[kill_switch] global_principals` and `[guards] quarantine_releasers` list
@@ -60,6 +70,38 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Envoy and `agentgateway` HTTP `ext_authz` backend (`POST /v1/ext-authz`): adapts
+  Envoy-compatible HTTP `ext_authz` checks (ContextOS tool-call envelopes, MCP JSON-RPC
+  `tools/call` bodies, or raw JSON arguments with `ContextOS-Capability`) to
+  `check_tool_call`, returning `200 OK` on `allow` and `403 Forbidden` otherwise with
+  `X-ContextOS-Check-Only: true`, `X-ContextOS-Verdict`, `X-ContextOS-Action-Digest`, and
+  `X-ContextOS-Not-Evaluated` (threat T73). `POST /v1/ext-authz/{path}` serves an Envoy
+  `path_prefix` of `/v1/ext-authz`, which appends the original request path (ignored).
+- OpenTelemetry GenAI token-usage metrics and metered token split: `POST
+  /v1/runs/{id}/usage/settle` accepts optional `input_tokens` and `output_tokens`
+  (validated against `tokens` and recorded in `usage_settled`), exported as
+  `gen_ai_client_token_usage` (`gen_ai.client.token.usage`) with bounded labels
+  `gen_ai_operation_name`, `gen_ai_token_type` (`input`/`output`), and configured
+  `gen_ai_request_model` (or `unpinned`). Updated `examples/metering-proxy` and the
+  Python and TypeScript clients.
+- OPA and Cerbos policy importer (`ctx import-policy`): translates a documented,
+  deterministic subset of OPA JSON decision tables and Cerbos `api.cerbos.dev/v1`
+  `resourcePolicy` documents into schema-validated, fail-closed `context-pack.v2` packs
+  with deny-precedence bundles, default-deny fallback, and an optional starter `ctx test`
+  suite (`--tests-out`), failing closed on unsupported Rego/CEL constructs and on OPA rule
+  `priority`, which deny precedence would not honour (threat T74).
+- Automated adapter conformance verifier (`ctx adapter-check`): verifies a signed audit
+  export offline against the four mandatory framework integration scenarios (`refusal`,
+  `approval_pause`, `duplicate_delivery`, `lost_response`) with optional Markdown report
+  export for CI (threat T75).
+- Tower live compliance readiness console and persisted collector checkpoints:
+  `GET /api/compliance`, `POST /api/compliance/report` (Markdown/JSON export journalled as
+  `compliance_report_exported`), and the Tower UI Compliance page map live verified audit
+  events across SOC 2, EU AI Act, ISO/IEC 42001, NIST AI RMF, and OWASP Agentic without
+  claiming certification; `towerd` also persists checksummed fleet checkpoints checked
+  against pinned anchors so restarts resume from the last verified entry; a checkpoint
+  whose anchor is past its pin is refused, and sources removed in the console are dropped
+  from the fleet model (threat T76).
 - `ctx scan-findings` (import, resolve, status, gate): security scanners' SARIF 2.1.0
   reports folded into a findings ledger kept with the repository, with stable ids
   across scans; fixes recorded with the commit, change, test evidence, a reviewer
@@ -158,38 +200,6 @@ See the [release notes](docs/releases/v0.1.0-alpha.24.md) before upgrading.
 
 ### Added
 
-- Envoy and `agentgateway` HTTP `ext_authz` backend (`POST /v1/ext-authz`): adapts
-  Envoy-compatible HTTP `ext_authz` checks (ContextOS tool-call envelopes, MCP JSON-RPC
-  `tools/call` bodies, or raw JSON arguments with `ContextOS-Capability`) to
-  `check_tool_call`, returning `200 OK` on `allow` and `403 Forbidden` otherwise with
-  `X-ContextOS-Check-Only: true`, `X-ContextOS-Verdict`, `X-ContextOS-Action-Digest`, and
-  `X-ContextOS-Not-Evaluated` (threat T73). `POST /v1/ext-authz/{path}` serves an Envoy
-  `path_prefix` of `/v1/ext-authz`, which appends the original request path (ignored).
-- OpenTelemetry GenAI token-usage metrics and metered token split: `POST
-  /v1/runs/{id}/usage/settle` accepts optional `input_tokens` and `output_tokens`
-  (validated against `tokens` and recorded in `usage_settled`), exported as
-  `gen_ai_client_token_usage` (`gen_ai.client.token.usage`) with bounded labels
-  `gen_ai_operation_name`, `gen_ai_token_type` (`input`/`output`), and configured
-  `gen_ai_request_model` (or `unpinned`). Updated `examples/metering-proxy` and the
-  Python and TypeScript clients.
-- OPA and Cerbos policy importer (`ctx import-policy`): translates a documented,
-  deterministic subset of OPA JSON decision tables and Cerbos `api.cerbos.dev/v1`
-  `resourcePolicy` documents into schema-validated, fail-closed `context-pack.v2` packs
-  with deny-precedence bundles, default-deny fallback, and an optional starter `ctx test`
-  suite (`--tests-out`), failing closed on unsupported Rego/CEL constructs and on OPA rule
-  `priority`, which deny precedence would not honour (threat T74).
-- Automated adapter conformance verifier (`ctx adapter-check`): verifies a signed audit
-  export offline against the four mandatory framework integration scenarios (`refusal`,
-  `approval_pause`, `duplicate_delivery`, `lost_response`) with optional Markdown report
-  export for CI (threat T75).
-- Tower live compliance readiness console and persisted collector checkpoints:
-  `GET /api/compliance`, `POST /api/compliance/report` (Markdown/JSON export journalled as
-  `compliance_report_exported`), and the Tower UI Compliance page map live verified audit
-  events across SOC 2, EU AI Act, ISO/IEC 42001, NIST AI RMF, and OWASP Agentic without
-  claiming certification; `towerd` also persists checksummed fleet checkpoints checked
-  against pinned anchors so restarts resume from the last verified entry; a checkpoint
-  whose anchor is past its pin is refused, and sources removed in the console are dropped
-  from the fleet model (threat T76).
 - `[privacy] subject_key_env`: digest data subjects with HMAC-SHA256 under a deployment
   key (`hmac-sha256:…`) instead of plain SHA-256, so a guessed account number or e-mail
   address cannot be confirmed against the audit chain. `match_unkeyed_subjects` keeps
