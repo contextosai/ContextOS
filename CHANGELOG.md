@@ -5,6 +5,17 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Added
+
+- Linux confinement for the coding-agent executor: `[executor] confinement =
+  "linux-bubblewrap"` runs each command under bubblewrap with the filesystem read-only
+  except the permitted roots, a fresh `/dev` and `/proc`, its own PID namespace, and
+  no network unless the command was decided to use it. `bwrap` is taken only from
+  `/usr/bin` or `/usr/local/bin`; when it is missing the command is refused, and when
+  namespaces are refused it fails, rather than running unconfined. `ctx endpoint
+  status` reports such policies as `opaque_code: confined`. From the 4 December
+  review.
+
 ## 0.1.0-alpha.25 - 2026-12-04
 
 Twenty-fifth alpha: ContextOS for coding agents on the developer's machine

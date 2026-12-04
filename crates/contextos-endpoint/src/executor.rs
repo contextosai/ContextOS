@@ -11,7 +11,8 @@
 //!    (a symlink swapped, a kubeconfig switched, a remote re-pointed);
 //! 3. runs it with a scrubbed environment (`env_allow`) plus only the scoped
 //!    credentials whose operations and hosts match the decided action;
-//! 4. optionally under a confinement (`macos-sandbox`, or an operator `wrapper` such
+//! 4. optionally under a confinement (`macos-sandbox`, `linux-bubblewrap`, or an
+//!    operator `wrapper` such
 //!    as a container runner) that limits writes to the permitted roots and denies
 //!    the network to commands that were not decided to use it;
 //! 5. kills the process group at `timeout_secs`, redacts secrets from the output and
@@ -53,7 +54,13 @@ pub enum Confinement {
     None,
     /// macOS `sandbox-exec` with a generated profile.
     MacosSandbox,
+    /// Linux bubblewrap (`bwrap`): the filesystem read-only except the permitted
+    /// roots, and no network unless the command was decided to use it.
+    LinuxBubblewrap,
 }
+
+/// Where `bwrap` is taken from: system locations only, never the agent's `PATH`.
+const BWRAP: &[&str] = &["/usr/bin/bwrap", "/usr/local/bin/bwrap"];
 
 /// A credential the executor injects only into commands that need it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,9 +133,9 @@ impl Default for ExecutorConfig {
 
 impl ExecutorConfig {
     /// Whether scripts, build tools and inline code the hook cannot read run confined:
-    /// every shell command goes through the executor, under the macOS sandbox or a
-    /// container wrapper. Otherwise they run with the user's full rights, on Linux in
-    /// particular, where ContextOS has no built-in confinement.
+    /// every shell command goes through the executor, under the macOS sandbox,
+    /// bubblewrap on Linux, or a container wrapper. Otherwise they run with the
+    /// user's full rights.
     #[must_use]
     pub fn confines_opaque_code(&self) -> bool {
         self.route == Route::Shell && (self.confinement != Confinement::None || !self.wrapper.is_empty())
@@ -151,6 +158,9 @@ impl ExecutorConfig {
         }
         if self.confinement == Confinement::MacosSandbox && !cfg!(target_os = "macos") {
             return Err("executor: macos-sandbox confinement needs macOS".into());
+        }
+        if self.confinement == Confinement::LinuxBubblewrap && !cfg!(target_os = "linux") {
+            return Err("executor: linux-bubblewrap confinement needs Linux".into());
         }
         Ok(())
     }
@@ -213,6 +223,30 @@ pub fn sandbox_profile(ticket: &Ticket) -> String {
     profile
 }
 
+/// The bubblewrap arguments that confine a ticket's command: the filesystem mounted
+/// read-only with the permitted roots writable (the temporary directory only if it is
+/// one), and a fresh `/dev` and `/proc`. The command runs in its own PID namespace and
+/// session, dies with the executor, and has no network unless the ticket was decided
+/// to use it.
+#[must_use]
+pub fn bubblewrap_args(bwrap: &str, ticket: &Ticket) -> Vec<String> {
+    let mut args: Vec<String> = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+        .map(String::from)
+        .to_vec();
+    for root in &ticket.roots {
+        let root = crate::paths::canonicalize_lenient(Path::new(root))
+            .to_string_lossy()
+            .into_owned();
+        args.extend(["--bind-try".into(), root.clone(), root]);
+    }
+    args.extend(["--unshare-pid", "--die-with-parent", "--new-session"].map(String::from));
+    if !ticket.network {
+        args.push("--unshare-net".into());
+    }
+    args.extend(["--chdir".into(), ticket.cwd.clone(), "--".into()]);
+    args
+}
+
 /// Reads a scoped credential's value.
 fn credential_value(c: &ScopedCredential) -> Option<String> {
     if let Some(var) = &c.from_env {
@@ -249,9 +283,28 @@ const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
 pub fn run(config: &ExecutorConfig, ticket: &Ticket) -> (Outcome, Vec<u8>, Vec<u8>) {
     let mut argv: Vec<String> = config.wrapper.clone();
     let profile;
-    if config.confinement == Confinement::MacosSandbox {
-        profile = sandbox_profile(ticket);
-        argv.extend(["/usr/bin/sandbox-exec".into(), "-p".into(), profile]);
+    match config.confinement {
+        Confinement::MacosSandbox => {
+            profile = sandbox_profile(ticket);
+            argv.extend(["/usr/bin/sandbox-exec".into(), "-p".into(), profile]);
+        }
+        Confinement::LinuxBubblewrap => {
+            // Missing bubblewrap refuses the command rather than running it unconfined.
+            let Some(bwrap) = BWRAP.iter().find(|p| Path::new(p).is_file()) else {
+                return (
+                    Outcome::Refused {
+                        reason: format!(
+                            "linux-bubblewrap confinement: bwrap not found at {}",
+                            BWRAP.join(" or ")
+                        ),
+                    },
+                    Vec::new(),
+                    Vec::new(),
+                );
+            };
+            argv.extend(bubblewrap_args(bwrap, ticket));
+        }
+        Confinement::None => {}
     }
     argv.extend(["/bin/sh".into(), "-c".into(), ticket.command.clone()]);
     let mut command = Command::new(&argv[0]);
@@ -401,6 +454,72 @@ mod tests {
         assert_eq!(outcome, Outcome::Completed { code: 0 });
         assert_eq!(String::from_utf8_lossy(&out).trim(), "done");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn bubblewrap_arguments() {
+        let mut t = ticket("make", Path::new("/work/app"));
+        t.roots = vec!["/work/app".into()];
+        let args = bubblewrap_args("/usr/bin/bwrap", &t);
+        let line = args.join(" ");
+        assert!(
+            line.starts_with("/usr/bin/bwrap --ro-bind / / --dev /dev --proc /proc"),
+            "{line}"
+        );
+        assert!(line.contains("--bind-try /work/app /work/app"), "{line}");
+        assert!(line.contains("--unshare-net"), "{line}");
+        assert!(line.ends_with("--chdir /work/app --"), "{line}");
+        t.network = true;
+        assert!(!bubblewrap_args("/usr/bin/bwrap", &t).contains(&"--unshare-net".to_string()));
+        let invalid = ExecutorConfig {
+            confinement: Confinement::LinuxBubblewrap,
+            ..ExecutorConfig::default()
+        };
+        assert_eq!(invalid.validate().is_ok(), cfg!(target_os = "linux"));
+    }
+
+    /// Runs where bubblewrap is installed and may create namespaces; elsewhere it
+    /// checks that the command is refused rather than run unconfined.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bubblewrap_confines_writes_and_network() {
+        let base = std::env::temp_dir().join(format!("contextos-bwrap-{}", std::process::id()));
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = crate::paths::canonicalize_lenient(&root);
+        let config = ExecutorConfig {
+            confinement: Confinement::LinuxBubblewrap,
+            ..ExecutorConfig::default()
+        };
+        let mut t = ticket("echo ok > inside.txt", &root);
+        t.roots = vec![root.to_string_lossy().into_owned()];
+        let outcome = run(&config, &t).0;
+        let required = std::env::var_os("CONTEXTOS_REQUIRE_BWRAP").is_some();
+        if !required && !BWRAP.iter().any(|p| Path::new(p).is_file()) {
+            assert!(matches!(outcome, Outcome::Refused { .. }), "{outcome:?}");
+            return;
+        }
+        if !required && outcome != (Outcome::Completed { code: 0 }) {
+            eprintln!("bubblewrap cannot create namespaces here: {outcome:?}");
+            return;
+        }
+        assert_eq!(outcome, Outcome::Completed { code: 0 });
+        assert!(root.join("inside.txt").exists());
+        let outside = crate::paths::canonicalize_lenient(&base).join("outside.txt");
+        t.command = format!("echo escape > '{}'", outside.display());
+        assert!(matches!(run(&config, &t).0, Outcome::Failed { .. }));
+        assert!(!outside.exists());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        t.command = format!("bash -c 'echo > /dev/tcp/127.0.0.1/{port}'");
+        assert_eq!(
+            run(&ExecutorConfig::default(), &t).0,
+            Outcome::Completed { code: 0 },
+            "control: unconfined"
+        );
+        assert!(matches!(run(&config, &t).0, Outcome::Failed { .. }), "network denied");
+        t.network = true;
+        assert_eq!(run(&config, &t).0, Outcome::Completed { code: 0 }, "network decided");
     }
 
     #[cfg(target_os = "macos")]

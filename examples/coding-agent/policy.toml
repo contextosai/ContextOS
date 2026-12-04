@@ -103,8 +103,9 @@ drift = "deny"
 route = "off"
 timeout_secs = 600
 ticket_ttl_secs = 60
-# "macos-sandbox" confines writes to the roots and denies the network to commands
-# not decided to use it. Elsewhere, name a container runner in `wrapper`.
+# "macos-sandbox" (macOS) or "linux-bubblewrap" (Linux, needs `bwrap` installed)
+# confines writes to the roots and denies the network to commands not decided to
+# use it. A container runner can also be named in `wrapper`.
 confinement = "none"
 wrapper = []
 env_allow = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL", "TZ"]
