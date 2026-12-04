@@ -18,6 +18,13 @@ pub enum ScanFindingsCommand {
         /// The commit the scan read.
         #[arg(long)]
         commit: String,
+        /// Sign each scan with the 32-byte seed (hex) in this environment variable:
+        /// the scanner's CI run holds it, and the gate's `scan_keys` trust it.
+        #[arg(long)]
+        signing_key_env: Option<String>,
+        /// The key id the signature carries.
+        #[arg(long, default_value = "ci")]
+        kid: String,
     },
     /// Record what was decided about a finding: fixed (with the change, its tests and
     /// an independent review), an accepted risk (with an approver and an expiry), or a
@@ -26,6 +33,10 @@ pub enum ScanFindingsCommand {
         id: String,
         #[arg(long)]
         ledger: PathBuf,
+        /// Sign the decision with this approver key (`ctx endpoint approver init`):
+        /// its id must be the person the decision names as deciding it.
+        #[command(flatten)]
+        signer: crate::endpoint_args::Signer,
         #[command(subcommand)]
         disposition: Disposition,
     },
@@ -41,9 +52,10 @@ pub enum ScanFindingsCommand {
     Gate {
         #[arg(long)]
         ledger: PathBuf,
-        /// The commit being released: every scanner's latest scan must be of it.
+        /// The commit being released (default: `git rev-parse HEAD`); it must be the
+        /// checked-out commit, and every scanner's latest scan must be of it.
         #[arg(long)]
-        commit: String,
+        commit: Option<String>,
         /// `{block_severity?, require_tests?, require_review?, max_accept_days?,
         /// require_fix_link?}`; defaults when absent.
         #[arg(long)]
@@ -51,6 +63,18 @@ pub enum ScanFindingsCommand {
         /// Where to write the release evidence (JSON).
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Sign the evidence with the 32-byte seed (hex) in this environment variable.
+        #[arg(long)]
+        signing_key_env: Option<String>,
+        #[arg(long, default_value = "ci")]
+        kid: String,
+    },
+    /// Check a signed release evidence file against the public key that signed it.
+    VerifyEvidence {
+        #[arg(long)]
+        evidence: PathBuf,
+        #[arg(long)]
+        public_key: String,
     },
 }
 

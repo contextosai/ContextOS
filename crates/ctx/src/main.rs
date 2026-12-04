@@ -33,6 +33,7 @@ mod scan_args;
 mod scan_findings;
 mod scan_gate;
 mod scan_sarif;
+mod scan_sign;
 mod simulate;
 mod trajectory;
 

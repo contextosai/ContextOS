@@ -69,7 +69,13 @@ minor versions may break APIs and every break is listed.
   findings, unreviewed inline suppressions, fixes the latest scan still reports,
   untested or self-reviewed fixes, expired, over-long or self-approved acceptances,
   and scans of another commit, and writes its evidence
-  (`contextos.release_evidence.scan_findings.v1`).
+  (`contextos.release_evidence.scan_findings.v1`). Scans can be signed by the CI run
+  that made them (`--signing-key-env`) and decisions by the approver key of the person
+  they name (`--approver`); the gate policy's `scan_keys` and `decision_keys` require
+  them (`scan_unsigned`, `ledger_mismatch`, `decision_unsigned`), `require_links`
+  wants links for a fix's change and tests, and the evidence can be signed and checked
+  (`verify-evidence`). The gate defaults to the checked-out commit and fails one that
+  is not (`not_head`); names are compared without case or spacing.
 - ContextOS for coding agents on the developer's machine (`contextos-endpoint`,
   `ctx endpoint`; [design](docs/design/coding-agents.md),
   [guide](docs/integrations/claude-code.md)). `ctx endpoint install claude-code`

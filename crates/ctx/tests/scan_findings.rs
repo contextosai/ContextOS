@@ -15,6 +15,8 @@ fn dir(name: &str) -> PathBuf {
 
 fn ctx(env: &[(&str, &Path)], args: &[&str], stdin: Option<&str>) -> (i32, Value, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ctx"));
+    // Outside any Git checkout, unless the case sets one up.
+    command.current_dir(std::env::temp_dir());
     command
         .args(args)
         .stdin(Stdio::piped())
@@ -317,4 +319,136 @@ fn risk_acceptance_needs_another_approver_and_an_end() {
         None,
     );
     assert_eq!(code, 0, "{evidence}");
+}
+
+#[test]
+fn signed_scans_head_and_evidence() {
+    let d = dir("signed");
+    let repo = d.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(&repo).output().unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&["init", "-q"]);
+    git(&[
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "x",
+    ]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let ledger = d.join("findings.json").display().to_string();
+    let report = sarif(&d, "scan.sarif", &json!([result("weak-hash", "api/cache.py", 7)]));
+    let empty = sarif(&d, "empty.sarif", &json!([]));
+    let seed = "11".repeat(32);
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_ctx"))
+            .args(args)
+            .current_dir(&repo)
+            .env("SCAN_SEED", &seed)
+            .output()
+            .unwrap();
+        let value: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        (
+            out.status.code().unwrap(),
+            value,
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (code, out, err) = run(&[
+        "scan-findings",
+        "import",
+        "--sarif",
+        &report,
+        "--ledger",
+        &ledger,
+        "--commit",
+        &head,
+        "--signing-key-env",
+        "SCAN_SEED",
+    ]);
+    assert_eq!(code, 0, "{err}");
+    let public_key = out["signed_by"]["public_key"].as_str().unwrap().to_string();
+    let policy = d.join("policy.json");
+    std::fs::write(
+        &policy,
+        json!({"scan_keys": [{"kid": "ci", "public_key": public_key}]}).to_string(),
+    )
+    .unwrap();
+    let policy = policy.display().to_string();
+    let evidence = d.join("evidence.json").display().to_string();
+    // No --commit: the checked-out commit is released.
+    let (code, value, err) = run(&[
+        "scan-findings",
+        "gate",
+        "--ledger",
+        &ledger,
+        "--policy",
+        &policy,
+        "--out",
+        &evidence,
+        "--signing-key-env",
+        "SCAN_SEED",
+    ]);
+    assert_eq!(code, 0, "{value} {err}");
+    assert_eq!(value["commit"], head.as_str());
+    let (code, value, _) = run(&[
+        "scan-findings",
+        "verify-evidence",
+        "--evidence",
+        &evidence,
+        "--public-key",
+        &public_key,
+    ]);
+    assert_eq!((code, &value["verified"]), (0, &json!(true)));
+    let mut tampered: Value = serde_json::from_str(&std::fs::read_to_string(&evidence).unwrap()).unwrap();
+    tampered["passed"] = json!(false);
+    std::fs::write(&evidence, tampered.to_string()).unwrap();
+    let (code, _, _) = run(&[
+        "scan-findings",
+        "verify-evidence",
+        "--evidence",
+        &evidence,
+        "--public-key",
+        &public_key,
+    ]);
+    assert_eq!(code, 1);
+    // Another commit than the one checked out.
+    let (code, value, _) = run(&[
+        "scan-findings",
+        "gate",
+        "--ledger",
+        &ledger,
+        "--policy",
+        &policy,
+        "--commit",
+        "c9",
+    ]);
+    assert_eq!(code, 1);
+    assert!(reasons(&value).contains(&"not_head"), "{value}");
+    // An unsigned empty scan labelled with the release commit does not clear it.
+    let (code, _, err) = run(&[
+        "scan-findings",
+        "import",
+        "--sarif",
+        &empty,
+        "--ledger",
+        &ledger,
+        "--commit",
+        &head,
+    ]);
+    assert_eq!(code, 0, "{err}");
+    let (code, value, _) = run(&["scan-findings", "gate", "--ledger", &ledger, "--policy", &policy]);
+    assert_eq!((code, reasons(&value)), (1, vec!["scan_unsigned"]));
 }

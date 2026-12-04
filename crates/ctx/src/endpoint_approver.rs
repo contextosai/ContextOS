@@ -62,6 +62,16 @@ fn passphrase(signer: &Signer, prompt: &str) -> Result<Zeroizing<String>, Failur
     Ok(Zeroizing::new(line.trim_end_matches(['\n', '\r']).to_owned()))
 }
 
+/// Approver `kid`'s key, opened with its passphrase, whatever the trust file lists:
+/// for signing decisions elsewhere (`ctx scan-findings resolve --approver`).
+pub(crate) fn open_key(kid: &str, signer: &Signer) -> Result<DeviceKey, Failure> {
+    let file: KeyFile = read_json(&key_path(&keys_dir(), kid))
+        .map_err(usage)?
+        .ok_or_else(|| usage(format!("no key file for approver {kid} in ~/.contextos/approvers")))?;
+    let secret = passphrase(signer, &format!("Passphrase for approver {kid}: "))?;
+    file.open(&secret).map_err(usage)
+}
+
 fn key_path(dir: &Path, kid: &str) -> PathBuf {
     dir.join(format!("{}.json", contextos_endpoint::store::safe(kid)))
 }
