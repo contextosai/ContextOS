@@ -36,6 +36,16 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- `ctx scan-findings` (import, resolve, status, gate): security scanners' SARIF 2.1.0
+  reports folded into a findings ledger kept with the repository, with stable ids
+  across scans; fixes recorded with the commit, change, test evidence, a reviewer
+  other than the author and, when a coding agent made the fix, the verified journal
+  of its `ctx endpoint` session; accepted risks approved by someone else until a date;
+  false positives with a reviewer. The gate fails a release on open blocking
+  findings, unreviewed inline suppressions, fixes the latest scan still reports,
+  untested or self-reviewed fixes, expired, over-long or self-approved acceptances,
+  and scans of another commit, and writes its evidence
+  (`contextos.release_evidence.scan_findings.v1`).
 - ContextOS for coding agents on the developer's machine (`contextos-endpoint`,
   `ctx endpoint`; [design](docs/design/coding-agents.md),
   [guide](docs/integrations/claude-code.md)). `ctx endpoint install claude-code`

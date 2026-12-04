@@ -124,6 +124,11 @@ controls are cost, scope and release evidence.
   `ctx reliability-gate` requires pass^k over repeated trials before an agent ships.
   [Simulate](GUIDE.md#simulate-a-pack-change-on-recorded-traffic),
   [reliability](GUIDE.md#gate-on-reliability)
+- **Security findings before a release.** `ctx scan-findings` reads scanners' SARIF
+  into a ledger and gates the release: each finding fixed (with test evidence, a
+  reviewer other than the author, and the journal of the agent session that made the
+  fix), accepted by someone else until a date, or reviewed as a false positive.
+  [Guide](GUIDE.md#gate-on-security-scanner-findings)
 
 - **Coding agents on the developer's machine.** Claude Code hooks decide each shell
   command, edit, fetch and MCP call: secrets kept from leaving, protected branches and

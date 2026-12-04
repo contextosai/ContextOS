@@ -29,6 +29,10 @@ mod pack_tests;
 mod plan;
 mod reliability;
 mod repl;
+mod scan_args;
+mod scan_findings;
+mod scan_gate;
+mod scan_sarif;
 mod simulate;
 mod trajectory;
 
@@ -80,7 +84,7 @@ fn schema_target(name: &str, def: Option<&str>) -> Result<SchemaTarget, Failure>
 
 fn run(command: Command) -> Result<Value, Failure> {
     match command {
-        Command::Endpoint { .. } => unreachable!("handled in main"),
+        Command::Endpoint { .. } | Command::ScanFindings { .. } => unreachable!("handled in main"),
         Command::Validate { schema, file, def } => {
             let target = schema_target(&schema, def.as_deref())?;
             let instance = read(&file)?;
@@ -558,6 +562,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let command = match cli.command {
         Command::Endpoint { command } => return endpoint::main(command),
+        Command::ScanFindings { command } => return scan_findings::main(command),
         other => other,
     };
     let cli = Cli { command };

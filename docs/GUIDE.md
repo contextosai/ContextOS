@@ -1990,6 +1990,73 @@ ctx reliability-gate --baseline base.json --candidate cand.json --thresholds lim
 `k`, the margin and the floors have no defaults. Normal intervals are optimistic below
 a few hundred cases: hold `min_cases` high, or raise `z`, for releases that matter.
 
+### Gate on security scanner findings
+
+Scanners say what is wrong with the code; a release needs to know what was done about
+each finding, by whom, and whether it held. `ctx scan-findings` keeps that in a ledger,
+a JSON file committed with the repository so its changes are reviewed like code. It
+reads any scanner that writes SARIF 2.1.0 (static analysis, dependency, secret and
+container scanners):
+
+```sh
+ctx scan-findings import --sarif semgrep.sarif --sarif deps.sarif \
+  --ledger security/findings.json --commit "$(git rev-parse HEAD)"
+ctx scan-findings status --ledger security/findings.json
+```
+
+Each result becomes a finding with a stable id, so a decision follows the issue from
+scan to scan: a digest of the scanner, the rule and the result's fingerprints, or,
+without fingerprints, of the file and the flagged code, so it survives lines moving.
+Severity comes from `security-severity` (9.0 and above `critical`, 7.0 `high`,
+4.0 `medium`, above 0 `low`), else from the SARIF level. A finding is `open` until one
+of these is recorded:
+
+```sh
+# Fixed: the commit, the change, test evidence, the author and a different reviewer.
+# When a coding agent made the fix under `ctx endpoint`, name its session: the
+# journal is verified and its head recorded with the fix.
+ctx scan-findings resolve f_3a… --ledger security/findings.json fixed \
+  --commit 9c1e… --change "#88" --tests https://ci.example.com/runs/512 \
+  --author "claude-code session fix-1" --agent-session fix-1 --reviewed-by maria
+
+# An accepted risk: approved by someone other than who asked, until a date.
+ctx scan-findings resolve f_7b… --ledger … accepted --reason "internal tool, no input" \
+  --requested-by dev --approved-by security-lead --until 2027-02-01
+
+# Not a vulnerability: with a reviewer. `reopen` withdraws any of these.
+ctx scan-findings resolve f_9d… --ledger … false-positive --reason "constant input" --reviewed-by lead
+```
+
+Every decision is kept in the finding's `history`. Then gate the release:
+
+```sh
+ctx scan-findings gate --ledger security/findings.json --commit "$(git rev-parse HEAD)" \
+  --policy scan-policy.json --out release/scan-evidence.json
+# policy (defaults): {"block_severity": "high", "require_tests": true,
+#                     "require_review": true, "max_accept_days": 90}
+```
+
+It exits 1, with the failures, when:
+
+- a scanner's latest scan is of another commit (`scan_of_other_commit`), or there is
+  none (`no_scan`);
+- a finding at or above `block_severity` is open (`open`), or silenced by an inline
+  suppression no one recorded a decision on (`suppressed_in_source`): an agent can
+  add an ignore comment as easily as a fix;
+- a finding recorded as fixed is still reported (`fix_not_effective`), or a blocking
+  one was fixed without test evidence (`fix_untested`), without a reviewer
+  (`fix_unreviewed`) or reviewed by its author (`self_reviewed`);
+- an acceptance of a finding still reported has expired (`acceptance_expired`), runs
+  past `max_accept_days` (`acceptance_too_long`) or was approved by who asked
+  (`self_approved`).
+
+The evidence (`contextos.release_evidence.scan_findings.v1`) is written either way:
+the latest scan of each scanner with its report digest, the findings by state and
+severity, every fix, acceptance and false positive with who decided it, the failures,
+and the ledger's digest. Attach it to the release with the reliability and scorecard
+reports. A fix an agent proposes is still a change like any other: it lands through
+review, and the gate checks that the review happened and that the next scan agrees.
+
 ## 6. Budget model calls and replans
 
 Tool calls are not the only spend. Before each model call or replan, the orchestrator

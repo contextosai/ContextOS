@@ -44,7 +44,7 @@ chosen opportunity, competing approaches and unvalidated assumptions.
 | Cloud, infrastructure and SRE | Changes during a freeze, a retried failover whose first attempt landed, an MCP tool that changed overnight | Change windows, time-boxed break-glass with after-the-fact review, environment guard, unknown outcomes held, upstream tool pins with quarantine, kill switch |
 | Finance, payments and ERP | Agents that each stay under their limit and together exceed the business one, duplicate payouts, rubber-stamped approvals | Shared ceilings across runs and replicas, intent keys, provider reconciliation, approvals bound to the exact action, review floors and approval analytics |
 | Regulated data, privacy and compliance | Personal, health or card data sent out after a prompt injection, undeclared tools and models, audits without proof | Information-flow boundaries per data category, `ctx inventory --fail-on-shadow`, legal holds, erasure by data subject, `ctx audit-pack` verified offline |
-| Autonomous coding and engineering fleets | Subagents past their model budget, delegated agents with more scope than the task, releases on one lucky run; a coding agent on a laptop uploading `.env`, force-pushing `main` or deploying where a README told it to | Usage ceilings with metered overage and `ctx chargeback`, SPIFFE and delegated identity, GitHub tool presets, `ctx simulate`, `ctx reliability-gate`; [coding-agent hooks](docs/integrations/claude-code.md) with task authorization, secret redaction and a sandboxed executor |
+| Autonomous coding and engineering fleets | Subagents past their model budget, delegated agents with more scope than the task, releases on one lucky run; a coding agent on a laptop uploading `.env`, force-pushing `main` or deploying where a README told it to | Usage ceilings with metered overage and `ctx chargeback`, SPIFFE and delegated identity, GitHub tool presets, `ctx simulate`, `ctx reliability-gate`, `ctx scan-findings` (scanner findings fixed with tests and independent review, or accepted by someone else until a date, before a release ships); [coding-agent hooks](docs/integrations/claude-code.md) with task authorization, secret redaction and a sandboxed executor |
 
 [Use cases](docs/USE_CASES.md) links each control to the guide section that configures
 it. The examples below use a synthetic payment provider because money makes the
@@ -217,7 +217,7 @@ for vulnerabilities.
   replay packets; scores from independent evaluators; conformance assessment against
   signed attestations.
 - **Change**: rule libraries shared across packs (`ctx build`), pack tests of what a pack must decide (`ctx test`), decision plans of what a principal may do (`ctx plan`), pack versions published from a directory without a restart, release gates on replayed cases (`ctx gate`), on scorecards
-  (`ctx scorecard-gate`) and on reliability over repeated trials (`ctx reliability-gate`), staged rollout of pack versions with shadow governance
+  (`ctx scorecard-gate`) on reliability over repeated trials (`ctx reliability-gate`) and on what was done about security scanners' findings (`ctx scan-findings`), staged rollout of pack versions with shadow governance
   diffs, and a kill switch for global stops, tenants, packs, principals, users,
   delegations, agents, adapters and capabilities.
 - **Operation at scale**: cluster-wide tenant limits, overload shedding, OpenTelemetry

@@ -19,6 +19,12 @@ pub enum Command {
         #[command(subcommand)]
         command: crate::endpoint_args::EndpointCommand,
     },
+    /// Security scanner findings: import SARIF into a ledger, record fixes, accepted
+    /// risks and false positives, and gate a release on them with its evidence.
+    ScanFindings {
+        #[command(subcommand)]
+        command: crate::scan_args::ScanFindingsCommand,
+    },
     /// Validate a JSON file against a published schema (e.g. `context-pack`, `execution-contract --def ActionBinding`).
     Validate {
         schema: String,
