@@ -8,6 +8,7 @@
 pub mod analyze;
 pub mod approver;
 pub mod bundle;
+pub mod confine;
 pub mod coverage;
 pub mod decide;
 pub mod dispatch;

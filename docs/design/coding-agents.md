@@ -265,8 +265,9 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
   not, and `ctx endpoint status` reports which (`policy.opaque_code`).
 - **Confinement on Linux needs bubblewrap.** `confinement = "linux-bubblewrap"` runs
   each command under `bwrap` (from `/usr/bin` or `/usr/local/bin`, never `PATH`) with
-  the filesystem read-only except the permitted roots, and no network unless the
-  command was decided to use it. Bubblewrap needs unprivileged user namespaces; where
+  the filesystem read-only except the permitted roots, the home directory's credential
+  stores covered (an empty directory or `/dev/null`) unless named in `[executor]
+  readable`, and no network unless the command was decided to use it. Bubblewrap needs unprivileged user namespaces; where
   the kernel or a security module refuses them, or `bwrap` is missing, confined
   commands fail rather than run unconfined. Without it, opaque code runs with the
   user's rights unless a container `wrapper` is configured.

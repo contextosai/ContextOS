@@ -149,8 +149,12 @@ ticket that was used or expired, or whose resolved resources changed since the
 decision (a symlink, kubeconfig context or Git remote); it scrubs the environment to
 `env_allow`, injects `[[executor.credentials]]` only for matching operations and
 targets, and with `confinement = "macos-sandbox"` (macOS) or `"linux-bubblewrap"`
-(Linux) confines writes to the permitted roots and denies the network to commands not
-decided to use it. A command killed at
+(Linux) confines writes to the permitted roots, denies the network to commands not
+decided to use it, and hides the credential stores in your home directory (`~/.ssh`,
+`~/.aws`, `~/.netrc`, `~/.contextos` and the others in the catalog), so a command
+allowed to use the network cannot read a key and send it. Name a store in
+`[executor] readable` to leave it readable, for example `readable = ["~/.ssh"]` for
+Git over SSH. A command killed at
 `timeout_secs` is held as above.
 
 Hook coverage and confinement are different things. `protected` in `ctx endpoint

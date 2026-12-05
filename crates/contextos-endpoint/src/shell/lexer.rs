@@ -156,7 +156,7 @@ impl Lexer {
                 }
                 (Some('>'), _) => {
                     self.pos += 1;
-                    (RedirOp::In, false)
+                    (RedirOp::ReadWrite, false)
                 }
                 _ => (RedirOp::In, false),
             }

@@ -61,12 +61,22 @@ pub(super) fn redirects(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mu
                 }
                 write_target(&redirect.target, ctx, cwd, out);
             }
-            RedirOp::In => {
+            RedirOp::In | RedirOp::ReadWrite => {
+                if redirect.op == RedirOp::ReadWrite {
+                    write_target(&redirect.target, ctx, cwd, out);
+                }
                 if let Some(source) = sensitive_read(&redirect.target, ctx, cwd, out) {
                     facts.sources.push(source);
                 }
             }
-            RedirOp::HereString | RedirOp::HereDoc | RedirOp::Dup => {}
+            // `>&file` (not a descriptor number or `-`) sends output to the file.
+            RedirOp::Dup => {
+                let t = &redirect.target.text;
+                if t != "-" && !t.trim_end_matches('-').chars().all(|c| c.is_ascii_digit()) {
+                    write_target(&redirect.target, ctx, cwd, out);
+                }
+            }
+            RedirOp::HereString | RedirOp::HereDoc => {}
         }
     }
 }
@@ -201,6 +211,7 @@ pub(super) fn analyze(
             reads(simple, ctx, cwd, out, facts);
         }
         "tar" | "bsdtar" | "gtar" => archive(simple, ctx, cwd, out),
+        "ssh-keygen" => keygen(simple, ctx, cwd, out),
         // `awk -i inplace PROGRAM FILE…` (gawk) rewrites the files.
         "awk" | "gawk"
             if simple
@@ -277,6 +288,12 @@ pub(super) fn analyze(
                 );
             }
         }
+        // `env -S 'cmd'` runs its string (see `runs`) rather than printing.
+        "env"
+            if simple
+                .argv
+                .iter()
+                .any(|w| w.text.starts_with("-S") || w.text.starts_with("--split-string")) => {}
         "env" | "printenv" => {
             let named: Vec<&Word> = ops;
             if program == "env" || named.is_empty() || named.iter().any(|w| credential_name(&w.text)) {
@@ -407,6 +424,32 @@ pub(super) fn delete(word: &Word, recursive: bool, ctx: &Context<'_>, cwd: &Path
     }
     if !crate::paths::within(&path.canonical, &ctx.roots) {
         out.op(OpKind::WriteOutsideRoots, Some(target), Evidence::Declared);
+    }
+}
+
+/// `ssh-keygen -f FILE`: generating, converting or changing a key (or removing a
+/// host from a `known_hosts` file) writes FILE, and a new key also `FILE.pub`.
+fn keygen(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
+    // Modes that only print.
+    if ['l', 'y', 'F', 'B', 'Q', 'L', 'D']
+        .iter()
+        .any(|&f| has_flag(simple, f, ""))
+    {
+        return;
+    }
+    let Some(file) = option_value(simple, Some("f"), "")
+        .cloned()
+        .or_else(|| option_joined(simple, Some("f"), ""))
+    else {
+        return;
+    };
+    write_target(&file, ctx, cwd, out);
+    if !has_flag(simple, 'R', "") && !has_flag(simple, 'p', "") && !has_flag(simple, 'c', "") {
+        let public = Word {
+            text: format!("{}.pub", file.text),
+            ..file.clone()
+        };
+        write_target(&public, ctx, cwd, out);
     }
 }
 

@@ -24,7 +24,6 @@
 //! limited only by the hook. Deployments needing more run the agent in a container
 //! with the executor as its only route to credentials and the network.
 
-use std::fmt::Write as _;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -33,6 +32,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::confine::{BWRAP, bubblewrap_args, sandbox_profile};
 use crate::observation::OpKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -58,9 +58,6 @@ pub enum Confinement {
     /// roots, and no network unless the command was decided to use it.
     LinuxBubblewrap,
 }
-
-/// Where `bwrap` is taken from: system locations only, never the agent's `PATH`.
-const BWRAP: &[&str] = &["/usr/bin/bwrap", "/usr/local/bin/bwrap"];
 
 /// A credential the executor injects only into commands that need it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,6 +112,10 @@ pub struct ExecutorConfig {
     pub env_allow: Vec<String>,
     #[serde(default)]
     pub credentials: Vec<ScopedCredential>,
+    /// Credential stores a confinement leaves readable (`~/.ssh` for Git over SSH);
+    /// every other one is hidden from confined commands.
+    #[serde(default)]
+    pub readable: Vec<String>,
 }
 
 impl Default for ExecutorConfig {
@@ -127,6 +128,7 @@ impl Default for ExecutorConfig {
             wrapper: Vec::new(),
             env_allow: default_env_allow(),
             credentials: Vec::new(),
+            readable: Vec::new(),
         }
     }
 }
@@ -207,46 +209,6 @@ pub enum Outcome {
     },
 }
 
-/// The macOS sandbox profile for a ticket: writes only under the roots (and the
-/// usual device files), no network unless the decided action uses it.
-#[must_use]
-pub fn sandbox_profile(ticket: &Ticket) -> String {
-    let quote = |p: &str| p.replace('\\', "\\\\").replace('"', "\\\"");
-    let mut profile = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
-    profile.push_str("(allow file-write* (literal \"/dev/null\") (literal \"/dev/tty\") (regex #\"^/dev/fd/\") (regex #\"^/dev/ttys\"))\n");
-    for root in &ticket.roots {
-        let _ = writeln!(profile, "(allow file-write* (subpath \"{}\"))", quote(root));
-    }
-    if !ticket.network {
-        profile.push_str("(deny network-outbound (remote ip \"*:*\"))\n");
-    }
-    profile
-}
-
-/// The bubblewrap arguments that confine a ticket's command: the filesystem mounted
-/// read-only with the permitted roots writable (the temporary directory only if it is
-/// one), and a fresh `/dev` and `/proc`. The command runs in its own PID namespace and
-/// session, dies with the executor, and has no network unless the ticket was decided
-/// to use it.
-#[must_use]
-pub fn bubblewrap_args(bwrap: &str, ticket: &Ticket) -> Vec<String> {
-    let mut args: Vec<String> = [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
-        .map(String::from)
-        .to_vec();
-    for root in &ticket.roots {
-        let root = crate::paths::canonicalize_lenient(Path::new(root))
-            .to_string_lossy()
-            .into_owned();
-        args.extend(["--bind-try".into(), root.clone(), root]);
-    }
-    args.extend(["--unshare-pid", "--die-with-parent", "--new-session"].map(String::from));
-    if !ticket.network {
-        args.push("--unshare-net".into());
-    }
-    args.extend(["--chdir".into(), ticket.cwd.clone(), "--".into()]);
-    args
-}
-
 /// Reads a scoped credential's value.
 fn credential_value(c: &ScopedCredential) -> Option<String> {
     if let Some(var) = &c.from_env {
@@ -281,11 +243,18 @@ const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
 
 /// Runs a ticket's command; returns its outcome, standard output and error.
 pub fn run(config: &ExecutorConfig, ticket: &Ticket) -> (Outcome, Vec<u8>, Vec<u8>) {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    run_in(config, ticket, home.as_deref())
+}
+
+/// [`run`] for the user whose home directory is `home`.
+fn run_in(config: &ExecutorConfig, ticket: &Ticket, home: Option<&Path>) -> (Outcome, Vec<u8>, Vec<u8>) {
     let mut argv: Vec<String> = config.wrapper.clone();
     let profile;
+    let hidden = crate::confine::hidden(config, home);
     match config.confinement {
         Confinement::MacosSandbox => {
-            profile = sandbox_profile(ticket);
+            profile = sandbox_profile(ticket, &hidden);
             argv.extend(["/usr/bin/sandbox-exec".into(), "-p".into(), profile]);
         }
         Confinement::LinuxBubblewrap => {
@@ -302,7 +271,7 @@ pub fn run(config: &ExecutorConfig, ticket: &Ticket) -> (Outcome, Vec<u8>, Vec<u
                     Vec::new(),
                 );
             };
-            argv.extend(bubblewrap_args(bwrap, ticket));
+            argv.extend(bubblewrap_args(bwrap, ticket, &hidden));
         }
         Confinement::None => {}
     }
@@ -460,7 +429,7 @@ mod tests {
     fn bubblewrap_arguments() {
         let mut t = ticket("make", Path::new("/work/app"));
         t.roots = vec!["/work/app".into()];
-        let args = bubblewrap_args("/usr/bin/bwrap", &t);
+        let args = bubblewrap_args("/usr/bin/bwrap", &t, &[]);
         let line = args.join(" ");
         assert!(
             line.starts_with("/usr/bin/bwrap --ro-bind / / --dev /dev --proc /proc"),
@@ -470,7 +439,7 @@ mod tests {
         assert!(line.contains("--unshare-net"), "{line}");
         assert!(line.ends_with("--chdir /work/app --"), "{line}");
         t.network = true;
-        assert!(!bubblewrap_args("/usr/bin/bwrap", &t).contains(&"--unshare-net".to_string()));
+        assert!(!bubblewrap_args("/usr/bin/bwrap", &t, &[]).contains(&"--unshare-net".to_string()));
         let invalid = ExecutorConfig {
             confinement: Confinement::LinuxBubblewrap,
             ..ExecutorConfig::default()
@@ -520,6 +489,7 @@ mod tests {
         assert!(matches!(run(&config, &t).0, Outcome::Failed { .. }), "network denied");
         t.network = true;
         assert_eq!(run(&config, &t).0, Outcome::Completed { code: 0 }, "network decided");
+        hides_credential_stores(&config, &base);
     }
 
     #[cfg(target_os = "macos")]
@@ -551,5 +521,23 @@ mod tests {
         assert!(matches!(run(&config, &t).0, Outcome::Failed { .. }), "network denied");
         t.network = true;
         assert_eq!(run(&config, &t).0, Outcome::Completed { code: 0 }, "network decided");
+        hides_credential_stores(&config, &base);
+    }
+
+    /// A confined command that may use the network still cannot read `~/.ssh`.
+    fn hides_credential_stores(config: &ExecutorConfig, base: &Path) {
+        let home = crate::paths::canonicalize_lenient(&base.join("home"));
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::write(home.join(".ssh/id_rsa"), "not a key").unwrap();
+        let mut t = ticket(&format!("cat '{}'", home.join(".ssh/id_rsa").display()), &home);
+        t.network = true;
+        let (outcome, out, _) = run_in(config, &t, Some(&home));
+        assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
+        assert!(!String::from_utf8_lossy(&out).contains("not a key"));
+        let readable = ExecutorConfig {
+            readable: vec!["~/.ssh".into()],
+            ..config.clone()
+        };
+        assert_eq!(run_in(&readable, &t, Some(&home)).0, Outcome::Completed { code: 0 });
     }
 }
