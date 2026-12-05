@@ -146,6 +146,9 @@ mod tests {
             network: true,
             roots: vec![home.to_string_lossy().into_owned()],
             expires_at: u64::MAX,
+            policy_digest: String::new(),
+            review: false,
+            approved: false,
         };
         let args = bubblewrap_args("/usr/bin/bwrap", &ticket, &hidden).join(" ");
         let aws = home.join(".aws");

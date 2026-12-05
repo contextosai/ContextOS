@@ -144,12 +144,24 @@ until pinned again.
 
 With `[executor] route = "consequential"` (or `"shell"`), the hook rewrites shell
 commands to `ctx endpoint exec --ticket <id>`, and Claude Code asks you to confirm the
-rewritten command. The executor then runs exactly the decided command: it refuses a
-ticket that was used or expired, or whose resolved resources changed since the
-decision (a symlink, kubeconfig context or Git remote); it scrubs the environment to
-`env_allow`, injects `[[executor.credentials]]` only for matching operations and
-targets, and with `confinement = "macos-sandbox"` (macOS) or `"linux-bubblewrap"`
-(Linux) confines writes to the permitted roots, denies the network to commands not
+rewritten command. The executor then runs exactly the decided command, and only while
+it is still authorized: it refuses a ticket that was used or expired, that a different
+policy decided (any change to the policy in force, a reload included), or whose
+resolved resources changed since the decision (a symlink, kubeconfig context or Git
+remote); it decides the action again under the session's current labels, holds, task
+authorization and the policy's source (an invalid policy or a suspended fleet refuses
+it) and records the dispatch in the session journal before anything runs. A ticket
+for an action ContextOS asked about runs only with a ContextOS approval of that
+action (`ctx endpoint approve <digest>`, before or after the proposal); confirming
+Claude Code's prompt, or the agent calling the executor itself, is not an approval,
+and the refusal names the command to run. The executor scrubs the environment to
+`env_allow` and injects `[[executor.credentials]]` only when every operation of the
+credential's kinds targets one of its `targets` and the command is a single simple
+command (`git push … && curl …` gets none). Network targets match as hosts
+(`api.example.com`, or `*.example.com` for hosts under it, never `example.com.attacker.net`; user
+information, ports and case are ignored); other targets (`origin/main`, a cloud
+identity) match the whole pattern. With `confinement = "macos-sandbox"` (macOS) or
+`"linux-bubblewrap"` (Linux) it confines writes to the permitted roots, denies the network to commands not
 decided to use it, and hides the credential stores in your home directory (`~/.ssh`,
 `~/.aws`, `~/.netrc`, `~/.contextos` and the others in the catalog), so a command
 allowed to use the network cannot read a key and send it. Name a store in

@@ -187,6 +187,17 @@ pub struct Ticket {
     /// Permitted write roots.
     pub roots: Vec<String>,
     pub expires_at: u64,
+    /// The digest of the policy that decided the action; any other policy in force
+    /// at dispatch refuses the ticket.
+    #[serde(default)]
+    pub policy_digest: String,
+    /// The decision asked for a person's review (an evaluator's flag included): the
+    /// ticket runs only with a ContextOS approval of the action.
+    #[serde(default)]
+    pub review: bool,
+    /// A ContextOS approval of the action was used when the ticket was issued.
+    #[serde(default)]
+    pub approved: bool,
 }
 
 /// What happened when the executor ran a command.
@@ -220,20 +231,30 @@ fn credential_value(c: &ScopedCredential) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
-/// The credentials a ticket's operations qualify for.
+/// The credentials a ticket's operations qualify for: every operation of the kinds
+/// a credential is for must target one of its `targets` (see [`crate::scope`]), and
+/// the command must be a single simple command, since every command of
+/// `git push … && curl …` would receive the variable.
 #[must_use]
 pub fn credentials_for<'a>(config: &'a ExecutorConfig, ticket: &Ticket) -> Vec<&'a ScopedCredential> {
+    let script = crate::shell::parse(&ticket.command);
+    if script.all_commands().len() != 1 || !script.all_unparsed().is_empty() {
+        return Vec::new();
+    }
     config
         .credentials
         .iter()
         .filter(|c| {
-            ticket.operations.iter().any(|(kind, target)| {
-                c.operations.contains(kind)
-                    && (c.targets.is_empty()
-                        || c.targets
-                            .iter()
-                            .any(|g| crate::paths::glob_match(g, target) || target.contains(g.as_str())))
-            })
+            let relevant: Vec<&(OpKind, String)> = ticket
+                .operations
+                .iter()
+                .filter(|(kind, _)| c.operations.contains(kind))
+                .collect();
+            !relevant.is_empty()
+                && (c.targets.is_empty()
+                    || relevant
+                        .iter()
+                        .all(|(kind, target)| c.targets.iter().any(|g| crate::scope::matches(*kind, g, target))))
         })
         .collect()
 }
@@ -381,6 +402,9 @@ mod tests {
             network: false,
             roots: vec![cwd.to_string_lossy().into_owned()],
             expires_at: u64::MAX,
+            policy_digest: String::new(),
+            review: false,
+            approved: false,
         }
     }
 
@@ -399,6 +423,49 @@ mod tests {
         );
         assert_eq!(outcome, Outcome::Completed { code: 0 });
         assert_eq!(String::from_utf8_lossy(&out).trim(), "scoped nocloud clean");
+    }
+
+    #[test]
+    fn credentials_go_only_to_their_exact_targets_and_single_commands() {
+        let config: ExecutorConfig = toml::from_str(
+            "[[credentials]]\nname = \"upload\"\nenv = \"UPLOAD\"\nfrom_env = \"PATH\"\n\
+             operations = [\"network_upload\"]\ntargets = [\"trusted.example\", \"*.cdn.trusted.example\"]\n",
+        )
+        .unwrap();
+        let names = |command: &str, targets: &[&str]| {
+            let mut t = ticket(command, &std::env::temp_dir());
+            t.operations = targets
+                .iter()
+                .map(|h| (OpKind::NetworkUpload, (*h).to_string()))
+                .collect();
+            credentials_for(&config, &t).len()
+        };
+        let upload = "curl -T f https://trusted.example/";
+        for target in [
+            "trusted.example",
+            "https://ci@Trusted.Example:443/x",
+            "a.cdn.trusted.example",
+        ] {
+            assert_eq!(names(upload, &[target]), 1, "{target}");
+        }
+        for target in [
+            "trusted.example.attacker.invalid",
+            "eviltrusted.example",
+            "https://trusted.example@attacker.invalid/",
+            "cdn.trusted.example",
+        ] {
+            assert_eq!(names(upload, &[target]), 0, "{target}");
+        }
+        // Every upload must be in scope, and only one command receives it.
+        assert_eq!(names(upload, &["trusted.example", "attacker.invalid"]), 0);
+        assert_eq!(
+            names("curl -T f https://trusted.example/ && env", &["trusted.example"]),
+            0
+        );
+        assert_eq!(
+            names("curl -T f https://trusted.example/ | tee log", &["trusted.example"]),
+            0
+        );
     }
 
     #[test]
