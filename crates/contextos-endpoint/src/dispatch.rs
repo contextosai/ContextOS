@@ -2,11 +2,12 @@
 
 use serde_json::{Value, json};
 
-use crate::engine::{Endpoint, fresh_id};
+use crate::engine::{Capabilities, Endpoint, fresh_id};
 use crate::executor::{Outcome, Ticket, run};
+use crate::observation::ActionObservation;
 use crate::observe::{ToolCall, observe};
 use crate::policy::Verdict;
-use crate::store::{Hold, read_json, safe};
+use crate::store::{Hold, Pending, read_json, safe};
 
 /// What the executor did with a ticket.
 #[derive(Debug, Clone)]
@@ -30,6 +31,12 @@ impl Executed {
         }
     }
 
+    /// Tells the caller something the record is missing, on standard error.
+    fn note(&mut self, text: &str) {
+        self.stderr
+            .extend_from_slice(format!("\ncontextos: {text}\n").as_bytes());
+    }
+
     /// The process exit code that reports this outcome.
     #[must_use]
     pub fn exit_code(&self) -> i32 {
@@ -42,7 +49,12 @@ impl Executed {
 }
 
 impl Endpoint {
-    /// Consumes a ticket and runs its command if nothing it resolves has changed.
+    /// Consumes a ticket and runs its command if it is still authorized: the policy
+    /// that decided it is the one in force, nothing it resolves has changed, and the
+    /// decision taken again now (session labels, holds, task authorization, the
+    /// policy's source) allows it. A ticket issued for an action that needed review
+    /// runs only with a ContextOS approval of that action: invoking the executor is
+    /// not consent.
     pub fn execute(&self, ticket_id: &str, now: u64) -> Executed {
         let path = self.store.dir.join("tickets").join(format!("{}.json", safe(ticket_id)));
         let consumed = path.with_extension("used");
@@ -55,12 +67,9 @@ impl Endpoint {
             _ => return Executed::refused("ticket unreadable"),
         };
         let _ = std::fs::remove_file(&consumed);
+        let refused = |reason: String| self.finish(&ticket, Executed::refused(reason), now);
         if now > ticket.expires_at {
-            return self.finish(
-                &ticket,
-                Executed::refused("ticket expired; propose the command again"),
-                now,
-            );
+            return refused("ticket expired; propose the command again".into());
         }
         let call = ToolCall {
             session_id: ticket.session_id.clone(),
@@ -72,26 +81,16 @@ impl Endpoint {
             cwd: ticket.cwd.clone(),
         };
         let obs = observe(&call, &self.policy, &self.machine, self.detectors());
-        if obs.resolution_digest() != ticket.resolution_digest {
-            return self.finish(
-                &ticket,
-                Executed::refused("what the command acts on changed since it was decided (a path, context, profile or remote); propose it again"),
-                now,
-            );
+        if obs.provenance.policy_digest.as_deref() != Some(ticket.policy_digest.as_str()) {
+            return refused("the policy changed since the command was decided; propose it again".into());
         }
-        let view = crate::decide::SessionView {
-            authorization: self.store.authorization_for(obs.context.repository.as_deref(), now),
-            // The executor redacts what it returns itself.
-            can_redact_output: true,
-            ..crate::decide::SessionView::default()
-        };
-        let decision = crate::decide::decide(&obs, &self.policy, &view, now);
-        if decision.verdict == Verdict::Deny {
-            return self.finish(
-                &ticket,
-                Executed::refused(format!("denied at dispatch: {}", decision.summary())),
-                now,
-            );
+        if obs.resolution_digest() != ticket.resolution_digest {
+            return refused("what the command acts on changed since it was decided (a path, context, profile or remote); propose it again".into());
+        }
+        match self.authorize(&ticket, &obs, now) {
+            Ok(None) => {}
+            Ok(Some(reason)) => return refused(reason),
+            Err(e) => return refused(format!("could not record the dispatch: {e}")),
         }
         let (outcome, stdout, stderr) = run(&self.policy.executor, &ticket);
         let (out, n1) = self.detectors().redact(&String::from_utf8_lossy(&stdout));
@@ -104,6 +103,65 @@ impl Endpoint {
             hold: None,
         };
         self.finish(&ticket, executed, now)
+    }
+
+    /// Decides the ticket's action again, under the session's lock, and records the
+    /// dispatch before anything runs: `Some(reason)` refuses it. An allowed
+    /// consequential command is left pending, so an executor that dies before
+    /// recording its outcome leaves a hold, not silence.
+    fn authorize(&self, ticket: &Ticket, obs: &ActionObservation, now: u64) -> Result<Option<String>, String> {
+        let authorization = self.store.authorization_for(obs.context.repository.as_deref(), now);
+        let unknown: Vec<String> = self.store.holds().into_iter().flat_map(|h| h.targets).collect();
+        let caps = Capabilities {
+            // The executor redacts what it returns itself.
+            redact_output: true,
+            rewrite_input: false,
+        };
+        self.store.with_session(&ticket.session_id, now, |state, journal| {
+            let mut view = self.session_view(&ticket.action_digest, state, authorization, unknown, caps, now);
+            // An approval present now, not used when the ticket was issued.
+            let fresh = view.approved && !ticket.approved;
+            view.approved |= ticket.approved;
+            let mut decision = self.judge(obs, &view, now);
+            // The proposal's own review (an evaluator's flag included) stands until a
+            // person approves the action.
+            if ticket.review && !view.approved {
+                decision.add(
+                    "approval_required",
+                    Verdict::Ask,
+                    format!("approve it with `ctx endpoint approve {}`, then run it again", ticket.action_digest),
+                );
+            }
+            let mut refusal = (decision.verdict != Verdict::Allow)
+                .then(|| format!("{} at dispatch: {}", verdict_name(decision.verdict), decision.summary()));
+            let uses_approval = fresh && (ticket.review || decision.reasons.iter().any(|r| r.code == "approved"));
+            if refusal.is_none() && uses_approval && !self.store.consume_approval(&ticket.action_digest) {
+                refusal = Some("the approval of this action was already used".into());
+            }
+            journal.record(json!({
+                "kind": "dispatch",
+                "ticket": ticket.id,
+                "tool_call_id": ticket.tool_call_id,
+                "action_digest": ticket.action_digest,
+                "verdict": decision.verdict,
+                "reasons": decision.reasons.iter().map(|r| json!({"code": r.code, "verdict": r.verdict})).collect::<Vec<_>>(),
+                "approval_used": uses_approval && refusal.is_none(),
+                "refused": refusal,
+            }));
+            if refusal.is_none()
+                && !ticket.targets.is_empty()
+                && let Some(id) = &ticket.tool_call_id
+            {
+                state.pending.retain(|p| &p.tool_call_id != id);
+                state.pending.push(Pending {
+                    tool_call_id: id.clone(),
+                    action_digest: ticket.action_digest.clone(),
+                    targets: ticket.targets.clone(),
+                    at: now,
+                });
+            }
+            refusal
+        })
     }
 
     /// Records the outcome; a consequential command with an unknown outcome is held.
@@ -120,12 +178,15 @@ impl Endpoint {
                 },
                 at: now,
             };
-            if self.store.hold(&hold).is_ok() {
-                executed.hold = Some(hold.id);
+            match self.store.hold(&hold) {
+                Ok(()) => executed.hold = Some(hold.id),
+                Err(e) => executed.note(&format!(
+                    "the outcome is unknown and the hold could not be recorded: {e}"
+                )),
             }
         }
         let outcome = serde_json::to_value(&executed.outcome).unwrap_or(Value::Null);
-        let _ = self.store.with_session(&ticket.session_id, now, |state, journal| {
+        let recorded = self.store.with_session(&ticket.session_id, now, |state, journal| {
             if let Some(id) = &ticket.tool_call_id {
                 state.pending.retain(|p| &p.tool_call_id != id);
             }
@@ -142,6 +203,19 @@ impl Endpoint {
                 "confinement": self.policy.executor.confinement,
             }));
         });
+        if let Err(e) = recorded {
+            executed.note(&format!(
+                "the outcome could not be recorded in the session journal: {e}"
+            ));
+        }
         executed
+    }
+}
+
+fn verdict_name(verdict: Verdict) -> &'static str {
+    match verdict {
+        Verdict::Allow => "allowed",
+        Verdict::Ask => "needs approval",
+        Verdict::Deny => "denied",
     }
 }

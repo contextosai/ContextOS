@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::bundle::{Bundle, TrustedKey};
-use crate::decide::{Decision, SessionView, decide};
+use crate::decide::Decision;
 use crate::evaluator::{Evaluation, Source, evaluate, request};
 use crate::executor::{Route, Ticket};
 use crate::observation::{ActionObservation, OpKind, ToolKind};
@@ -217,17 +217,9 @@ impl Endpoint {
                 journal.record(json!({"kind": "hold", "hold": hold}));
                 let _ = store.hold(&hold);
             }
-            let mut view = SessionView {
-                secrets: state.labels.secrets.is_some(),
-                untrusted: state.labels.untrusted.is_some(),
-                authorization: authorization.clone(),
-                unknown_outcomes: unknown,
-                mcp: mcp_status,
-                approved: store.approved(&obs.action_digest, now),
-                can_redact_output: caps.redact_output,
-                can_rewrite_input: caps.rewrite_input,
-            };
-            let mut decision = decide(&obs, policy, &view, now);
+            let mut view = self.session_view(&obs.action_digest, state, authorization.clone(), unknown, caps, now);
+            view.mcp = mcp_status;
+            let mut decision = self.judge(&obs, &view, now);
             let mut rewrite = None;
             let original_digest = obs.action_digest.clone();
             if decision.redact_input {
@@ -236,11 +228,10 @@ impl Endpoint {
                 let rewritten = ToolCall { input: input.clone(), ..call.clone() };
                 obs = observe(&rewritten, policy, &self.machine, &self.detectors);
                 view.approved = store.approved(&obs.action_digest, now);
-                decision = decide(&obs, policy, &view, now);
+                decision = self.judge(&obs, &view, now);
                 decision.add("secret_redacted", Verdict::Allow, format!("{count} credential(s) redacted from the arguments; decided again as {}", obs.action_digest));
                 rewrite = Some(input);
             }
-            self.apply_source(&obs, &mut decision, now);
             let approved = decision.reasons.iter().any(|r| r.code == "approved");
             let evaluation = match &policy.evaluator {
                 Some(config) if !approved && config.applies(&obs, decision.verdict) => {
@@ -261,7 +252,7 @@ impl Endpoint {
                 decision.add("approval_used", Verdict::Ask, "the approval of this action was already used");
             }
             if decision.verdict != Verdict::Deny && caps.rewrite_input
-                && let Some(input) = self.route(&obs, call, &tool_call_id, now)? {
+                && let Some(input) = self.route(&obs, call, &tool_call_id, &decision, now)? {
                     decision.add("executor_route", Verdict::Allow, "the command runs through the ContextOS executor");
                     rewrite = Some(input);
                 }
@@ -338,6 +329,7 @@ impl Endpoint {
         obs: &ActionObservation,
         call: &ToolCall,
         tool_call_id: &str,
+        decision: &Decision,
         now: u64,
     ) -> Result<Option<Value>, String> {
         let route = self.policy.executor.route;
@@ -350,6 +342,11 @@ impl Endpoint {
         let Some(command) = call.input.get("command").and_then(Value::as_str).filter(|_| routed) else {
             return Ok(None);
         };
+        // A call of the executor itself is not wrapped in another ticket: its own
+        // ticket is judged when it runs.
+        if self.runs_executor(command) {
+            return Ok(None);
+        }
         let cwd = Path::new(&call.cwd);
         let ticket = Ticket {
             id: fresh_id("tkt"),
@@ -381,6 +378,9 @@ impl Endpoint {
                 .map(|p| p.to_string_lossy().into_owned())
                 .collect(),
             expires_at: now + self.policy.executor.ticket_ttl_secs,
+            policy_digest: obs.provenance.policy_digest.clone().unwrap_or_default(),
+            review: decision.verdict == Verdict::Ask,
+            approved: decision.reasons.iter().any(|r| r.code == "approved"),
         };
         write_json(
             &self

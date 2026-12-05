@@ -7,11 +7,14 @@
 
 pub mod analyze;
 pub mod approver;
+pub mod authority;
 pub mod bundle;
 pub mod confine;
 pub mod coverage;
 pub mod decide;
 pub mod dispatch;
+#[cfg(test)]
+mod dispatch_tests;
 pub mod engine;
 pub mod evaluator;
 pub mod executor;
@@ -24,6 +27,7 @@ pub mod paths;
 pub mod policy;
 #[cfg(test)]
 mod route_tests;
+pub mod scope;
 pub mod secrets;
 pub mod shell;
 pub mod store;

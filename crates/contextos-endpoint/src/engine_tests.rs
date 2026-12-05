@@ -115,7 +115,7 @@ impl Harness {
     }
 }
 
-const POLICY: &str = r#"
+pub(crate) const POLICY: &str = r#"
 [[environments]]
 name = "production"
 kube_contexts = ["prod-*"]

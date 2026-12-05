@@ -5,6 +5,16 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Breaking
+
+- `[[executor.credentials]] targets` no longer match by substring. Network targets
+  match as hosts, exactly or as `*.domain` for hosts under it (`trusted.example` no
+  longer matches `trusted.example.attacker.invalid`); other targets match the whole
+  glob. A credential is injected only into a single simple command whose operations
+  of its kinds all match. From the 5 December review.
+- A ticket for an action ContextOS asked about runs only with a ContextOS approval of
+  that action; confirming Claude Code's prompt for the rewritten command is not one.
+
 ### Added
 
 - Linux confinement for the coding-agent executor: `[executor] confinement =
@@ -25,6 +35,14 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- The executor decides a ticket again at dispatch with the hook's own session view
+  and policy-source checks: an invalid policy, a suspended fleet, a hold recorded
+  since, a session label or any change to the policy in force (tickets carry the
+  policy digest) refuses it. The dispatch is journalled, with the reason for a
+  refusal, before anything runs; an allowed consequential command is left pending
+  so an executor that dies mid-run leaves a hold. A hold or journal entry that cannot
+  be written after a run is reported on standard error. A call of the executor is not
+  wrapped in another ticket. From the 5 December review.
 - Shell analysis, from the 5 December review: `exec > file`, `exec 3>> file` and
   `exec 3<> file` with no command are judged as writes to their target (they stay
   open for the rest of the shell), as are `<>` and `>&file` on any command;
