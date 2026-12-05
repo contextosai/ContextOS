@@ -5,6 +5,16 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+## 0.1.0-alpha.26 - 2026-12-05
+
+Twenty-sixth alpha: Linux confinement for the coding-agent executor (bubblewrap, on
+by default where it works) and fixes from two reviews of the endpoint. Executor
+tickets are decided again at dispatch, shell analysis reads more ways a command can
+start another or write a file, confined commands no longer read credential stores,
+and the Claude Code hooks block a call when the hook times out and record failed
+calls. Some changes break configurations; see the
+[release notes](docs/releases/v0.1.0-alpha.26.md) before upgrading.
+
 ### Breaking
 
 - `[[executor.credentials]] targets` no longer match by substring. Network targets
@@ -43,7 +53,6 @@ minor versions may break APIs and every break is listed.
   `~/.contextos`. A command decided to use the network could otherwise read a key and
   send it. `[executor] readable = ["~/.ssh"]` leaves a store readable (Git over SSH).
   From the 5 December review.
-
 - `examples/coding-agent/live_claude.py`: an opt-in check against the real Claude
   Code CLI (`CONTEXTOS_LIVE_CLAUDE=1`; it calls the model) of deny, allow, an
   unanswered ask, output redaction, failed calls, executor routing, subagent calls and
