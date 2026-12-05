@@ -14,6 +14,17 @@ minor versions may break APIs and every break is listed.
   of its kinds all match. From the 5 December review.
 - A ticket for an action ContextOS asked about runs only with a ContextOS approval of
   that action; confirming Claude Code's prompt for the rewritten command is not one.
+- `[executor] confinement` defaults to `"auto"`: bubblewrap on Linux where `bwrap` is
+  installed in a system location and can create namespaces (a trial run, once per
+  process), none elsewhere. With `route` set, commands on such machines now run
+  confined; set `confinement = "none"` to keep the previous behaviour. `ctx endpoint
+  status` reports the confinement in effect and the setting. A confined command may
+  also write each file outside the roots that its decided, allowed action writes (an
+  approved `echo x > /tmp/out`), that file only; before, confinement refused such
+  approved writes.
+- The Claude Code hooks add `PostToolUseFailure` and install the `PreToolUse` handler
+  with `"onFailure": "block"`. Reinstall (`ctx endpoint install claude-code`, or the
+  managed block) to pick them up; `status` notes an install without them.
 
 ### Added
 
@@ -33,8 +44,26 @@ minor versions may break APIs and every break is listed.
   send it. `[executor] readable = ["~/.ssh"]` leaves a store readable (Git over SSH).
   From the 5 December review.
 
+- `examples/coding-agent/live_claude.py`: an opt-in check against the real Claude
+  Code CLI (`CONTEXTOS_LIVE_CLAUDE=1`; it calls the model) of deny, allow, an
+  unanswered ask, output redaction, failed calls, executor routing, subagent calls and
+  hook timeouts. Each check is passed, failed or unverified; validated with Claude
+  Code 2.1.337.
+
 ### Fixed
 
+- A PreToolUse hook that timed out or crashed let Claude Code run the tool. The
+  handler is now installed with `"onFailure": "block"` (Claude Code 2.1.295 and later),
+  and the live check confirms a timed-out decision blocks the call.
+- A tool call that failed was never recorded: Claude Code reports failures to
+  `PostToolUseFailure`, which the hooks did not register, so a failed consequential
+  command was held as unknown fifteen minutes later. Failures are now its outcome
+  (`failed` in the journal).
+- A pending executor run is held as unknown only after the executor's `timeout_secs`
+  could have passed, not at a fixed fifteen minutes.
+- A dispatch that cannot be journalled does not run (tested with an unwritable
+  session directory), and the executor that dies after claiming a ticket leaves a
+  hold on the next decision.
 - The executor decides a ticket again at dispatch with the hook's own session view
   and policy-source checks: an invalid policy, a suspended fleet, a hold recorded
   since, a session label or any change to the policy in force (tickets carry the

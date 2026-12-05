@@ -71,7 +71,7 @@ impl Harness {
         Endpoint::load(self.state.clone(), machine, "ctx endpoint exec".into())
     }
 
-    fn event(&self, name: &str, tool: &str, input: Value, id: &str) -> Value {
+    pub(crate) fn event(&self, name: &str, tool: &str, input: Value, id: &str) -> Value {
         json!({"hook_event_name": name, "session_id": "s1", "cwd": self.repo, "tool_name": tool, "tool_input": input, "tool_use_id": id})
     }
 

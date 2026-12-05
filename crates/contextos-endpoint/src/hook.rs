@@ -1,7 +1,8 @@
 //! The Claude Code integration: its hook events in, its hook answers out.
 //!
 //! Claude Code runs `ctx endpoint hook claude-code` for `PreToolUse`, `PostToolUse`,
-//! `UserPromptSubmit` and `SessionStart`, passing the event as JSON on standard input.
+//! `PostToolUseFailure`, `UserPromptSubmit` and `SessionStart`, passing the event as
+//! JSON on standard input.
 //! The answers use its documented hook output:
 //!
 //! - `PreToolUse`: `permissionDecision` `deny` or `ask` with a reason. An action
@@ -10,12 +11,16 @@
 //!   or the command routed to the executor) is returned as `updatedInput` with `ask`,
 //!   so a person sees exactly what will run.
 //! - `PostToolUse`: `updatedToolOutput` with secrets redacted.
+//! - `PostToolUseFailure`: no answer; the failure is recorded as the call's outcome,
+//!   so a consequential command that failed is not later held as unknown.
 //! - `SessionStart`: warnings as `additionalContext`.
 //!
-//! Hook mode is only as strong as the hook configuration: Claude Code runs a tool
-//! when a hook crashes or times out, and a user can remove hooks that are not set in
-//! managed settings. Every internal error is therefore answered here, in enforce
-//! mode with `deny`, and `ctx endpoint status` reports whether the hooks are managed.
+//! Hook mode is only as strong as the hook configuration: by default Claude Code runs
+//! a tool when a hook crashes or times out, and a user can remove hooks that are not
+//! set in managed settings. The `PreToolUse` handler is installed with
+//! `"onFailure": "block"` (honoured from Claude Code 2.1.295), every internal error is
+//! answered here, in enforce mode with `deny`, and `ctx endpoint status` reports
+//! whether the hooks are managed.
 
 use serde_json::{Value, json};
 
@@ -126,6 +131,16 @@ pub fn claude_code(endpoint: &Endpoint, event: &Value, now: u64) -> HookAnswer {
                 _ => HookAnswer::none(),
             }
         }
+        "PostToolUseFailure" => {
+            let call = tool_call(event);
+            let response = json!({
+                "failed": true,
+                "error": event.get("error").cloned().unwrap_or(Value::Null),
+                "interrupted": event.get("is_interrupt").and_then(Value::as_bool).unwrap_or(false),
+            });
+            let _ = endpoint.post_tool(&call, &response, now);
+            HookAnswer::none()
+        }
         "UserPromptSubmit" => {
             let _ = endpoint.user_prompt(session, str_field(event, "prompt"), now);
             HookAnswer::none()
@@ -145,15 +160,27 @@ pub fn claude_code(endpoint: &Endpoint, event: &Value, now: u64) -> HookAnswer {
 }
 
 /// The events this integration registers for.
-pub const EVENTS: &[&str] = &["PreToolUse", "PostToolUse", "UserPromptSubmit", "SessionStart"];
+pub const EVENTS: &[&str] = &[
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+    "UserPromptSubmit",
+    "SessionStart",
+];
 
 /// The `hooks` settings block that runs `command` for every event and tool.
 #[must_use]
 pub fn settings_block(command: &str, timeout_secs: u64) -> Value {
-    let handler = json!([{"type": "command", "command": command, "timeout": timeout_secs}]);
     let mut hooks = serde_json::Map::new();
     for event in EVENTS {
-        let group = if event.ends_with("ToolUse") {
+        let mut handler = json!({"type": "command", "command": command, "timeout": timeout_secs});
+        if *event == "PreToolUse" {
+            // A decision that times out or crashes blocks the call instead of letting
+            // it run (Claude Code 2.1.295 and later; earlier versions ignore it).
+            handler["onFailure"] = json!("block");
+        }
+        let handler = json!([handler]);
+        let group = if event.contains("ToolUse") {
             json!([{"matcher": "*", "hooks": handler}])
         } else {
             json!([{"hooks": handler}])

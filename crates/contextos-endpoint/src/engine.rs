@@ -199,9 +199,11 @@ impl Endpoint {
         let policy = &self.policy;
         let tool_call_id = call.tool_call_id.clone().unwrap_or_else(|| obs.action_digest.clone());
         store.with_session(&call.session_id, now, |state, journal| {
-            // Allowed consequential actions that never reported back are now unknown.
+            // Allowed consequential actions that never reported back are now unknown
+            // (not before an executor run could have timed out).
+            let stale_after = PENDING_TIMEOUT_SECS.max(policy.executor.timeout_secs + 60);
             let (stale, live): (Vec<Pending>, Vec<Pending>) =
-                std::mem::take(&mut state.pending).into_iter().partition(|p| now.saturating_sub(p.at) > PENDING_TIMEOUT_SECS);
+                std::mem::take(&mut state.pending).into_iter().partition(|p| now.saturating_sub(p.at) > stale_after);
             state.pending = live;
             let mut unknown: Vec<String> = holds.iter().flat_map(|h| h.targets.clone()).collect();
             for p in stale {
@@ -473,6 +475,7 @@ impl Endpoint {
                 "tool_call_id": tool_call_id,
                 "action_digest": obs.action_digest,
                 "interrupted": interrupted,
+                "failed": response.get("failed").and_then(Value::as_bool).unwrap_or(false),
                 "was_pending": pending.is_some(),
                 "secrets_in_result": found,
                 "redacted": result.redacted.is_some(),

@@ -16,17 +16,21 @@ ctx endpoint install claude-code --scope managed   # prints managed settings to 
 ctx endpoint status                           # coverage, policy, holds, authorizations
 ```
 
-The hooks run for `PreToolUse` and `PostToolUse` on every tool (`matcher: "*"`), and
-for `UserPromptSubmit` and `SessionStart`. User and project hooks can be removed by
+The hooks run for `PreToolUse`, `PostToolUse` and `PostToolUseFailure` on every tool
+(`matcher: "*"`), and for `UserPromptSubmit` and `SessionStart`. User and project hooks can be removed by
 the user or overridden by a repository; for enforcement, install the printed block
 into managed settings (`/Library/Application Support/ClaudeCode/managed-settings.json`
 on macOS, `/etc/claude-code/managed-settings.json` on Linux, or an MDM profile). It
 sets `allowManagedHooksOnly`, so other hooks cannot run alongside or instead. `status`
 reports the integration as `protected` only in that configuration.
 
-Claude Code runs a tool when its hook crashes or times out. The hook therefore
-answers every internal error itself (`deny` in enforce mode); keep its `timeout`
-(30 s by default) well above the evaluator's.
+By default Claude Code runs a tool when its hook crashes or times out. The
+`PreToolUse` handler is therefore installed with `"onFailure": "block"`, which Claude
+Code 2.1.295 and later honour: a decision that times out blocks the call. Older
+versions ignore the setting and fail open. The hook also answers every internal
+error itself (`deny` in enforce mode); keep its `timeout` (30 s by default) well
+above the evaluator's. Installs made before this setting and `PostToolUseFailure`
+are noted by `ctx endpoint status`; run the install again.
 
 ## What the developer sees
 
@@ -161,7 +165,8 @@ command (`git push … && curl …` gets none). Network targets match as hosts
 (`api.example.com`, or `*.example.com` for hosts under it, never `example.com.attacker.net`; user
 information, ports and case are ignored); other targets (`origin/main`, a cloud
 identity) match the whole pattern. With `confinement = "macos-sandbox"` (macOS) or
-`"linux-bubblewrap"` (Linux) it confines writes to the permitted roots, denies the network to commands not
+`"linux-bubblewrap"` (Linux) it confines writes to the permitted roots (plus the
+exact files outside them that an approved command writes), denies the network to commands not
 decided to use it, and hides the credential stores in your home directory (`~/.ssh`,
 `~/.aws`, `~/.netrc`, `~/.contextos` and the others in the catalog), so a command
 allowed to use the network cannot read a key and send it. Name a store in
@@ -177,13 +182,19 @@ time run with your full rights unless every shell command goes through the execu
 `wrapper`. `status` reports this as `policy.opaque_code`: `confined` or `unconfined`.
 
 On Linux, install bubblewrap (`apt install bubblewrap`, `dnf install bubblewrap`) and
-set:
+route shell commands through the executor:
 
 ```toml
 [executor]
 route = "shell"
-confinement = "linux-bubblewrap"
+# confinement = "auto" (the default): bubblewrap where it works, none otherwise.
+# "linux-bubblewrap" requires it; "none" turns it off.
 ```
+
+With `auto`, ContextOS tries `bwrap` once per process and uses it when the trial run
+succeeds; `ctx endpoint status` shows the result as `policy.confinement` (the setting
+is `policy.confinement_setting`). Set `"linux-bubblewrap"` to refuse commands rather
+than run them unconfined when bubblewrap stops working.
 
 ContextOS runs `bwrap` only from `/usr/bin` or `/usr/local/bin`, so a `bwrap` the agent
 puts on `PATH` is never used. Bubblewrap needs unprivileged user namespaces: some
@@ -255,3 +266,27 @@ verifies under that trust file. `GET /api/endpoints` lists each device's `issues
 ```sh
 ctx endpoint journal <session-id>     # recomputes the hash chain
 ```
+
+## Checking a Claude Code version
+
+The hook answers are written to Claude Code's documented hook contract, and the
+synthetic events in `examples/coding-agent` test them. Before adopting a new Claude
+Code version, run the opt-in live check against the real CLI:
+
+```sh
+cargo build -p ctx
+CONTEXTOS_LIVE_CLAUDE=1 python3 examples/coding-agent/live_claude.py
+```
+
+It uses a scratch repository and state directory, loads only the project settings
+that `ctx endpoint install claude-code --scope project` wrote (`--setting-sources
+project`), and calls the model (`CONTEXTOS_LIVE_MODEL`, default `haiku`). Each check
+is `passed`, `failed` or `unverified` (the model did not make the call asked for);
+an unverified check is not a pass. Last validated with Claude Code 2.1.337, where all
+eight pass: a denied command does not run; an allowed one runs and its outcome is
+recorded; an `ask` nobody answers (`--permission-prompts none`) does not run; a
+credential in a Bash result does not reach the model; a failed command's outcome is
+recorded; a command routed to the executor does not run outside it; a subagent's
+calls are decided; and a decision that times out blocks the call. In print mode the
+routed command's `ask` has nobody to confirm it, so the check shows that nothing
+runs unrouted, not the executor run itself, which the endpoint's own tests cover.
