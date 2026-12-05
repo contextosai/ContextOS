@@ -30,6 +30,13 @@ makes the hook deny a push while reads still work.
 
 The scenarios end by verifying the session journal's hash chain and printing the latency of the
 hook calls. Everything runs in a scratch home directory that is removed afterwards.
+`live_claude.py` checks the same integration against the real Claude Code CLI: deny,
+allow, an unanswered ask, output redaction, failed calls, executor routing, subagent
+calls and a hook that times out. It calls the model, so it runs only when asked
+(`CONTEXTOS_LIVE_CLAUDE=1 python3 examples/coding-agent/live_claude.py`, after a
+`ctx` build) and reports each check as passed, failed or unverified, with the Claude
+Code version it ran against (last validated: 2.1.337).
+
 [policy.toml](policy.toml) is an annotated policy with every key; the scenarios use
 only its `[[environments]]`. The guide is
 [docs/integrations/claude-code.md](../../docs/integrations/claude-code.md).

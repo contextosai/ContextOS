@@ -263,7 +263,8 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
   its state directory. The executor's sandbox (or a container `wrapper`) with
   `route = "shell"` bounds what opaque code can write and reach; the hook alone does
   not, and `ctx endpoint status` reports which (`policy.opaque_code`).
-- **Confinement on Linux needs bubblewrap.** `confinement = "linux-bubblewrap"` runs
+- **Confinement on Linux needs bubblewrap.** It is the default where it works
+  (`confinement = "auto"`); `confinement = "linux-bubblewrap"` requires it. Either runs
   each command under `bwrap` (from `/usr/bin` or `/usr/local/bin`, never `PATH`) with
   the filesystem read-only except the permitted roots, the home directory's credential
   stores covered (an empty directory or `/dev/null`) unless named in `[executor]
@@ -300,8 +301,9 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
   tool definitions.
 - The journal is tamper-evident (hash chained), not tamper-proof: the agent runs as
   the same user, which is why writes to the state directory are denied to it.
-- One agent integration (Claude Code) and macOS confinement in this milestone (Linux
-  through a container `wrapper` only). Other
+- One agent integration (Claude Code), checked live against a pinned Claude Code
+  version by an opt-in script; the macOS sandbox (opt-in) and bubblewrap on Linux
+  (default where it works) for confinement. Other
   agents are reported as `unsupported` rather than counted as covered.
 
 ## Delivery

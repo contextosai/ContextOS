@@ -62,6 +62,22 @@ pub fn settings_files(home: Option<&Path>, project: Option<&Path>) -> Vec<(&'sta
     files
 }
 
+/// Whether every one of our `PreToolUse` handlers blocks the call when it fails.
+fn blocks_on_failure(files: &[(&str, Option<Value>)]) -> bool {
+    let handlers: Vec<&Value> = files
+        .iter()
+        .filter_map(|(_, doc)| doc.as_ref()?.get("hooks")?.get("PreToolUse")?.as_array())
+        .flatten()
+        .filter_map(|g| g.get("hooks").and_then(Value::as_array))
+        .flatten()
+        .filter(|h| is_ours(h))
+        .collect();
+    !handlers.is_empty()
+        && handlers
+            .iter()
+            .all(|h| h.get("onFailure").and_then(Value::as_str) == Some("block"))
+}
+
 fn hooked(settings: &Value, event: &str) -> (bool, bool) {
     let Some(groups) = settings
         .get("hooks")
@@ -114,7 +130,7 @@ pub fn claude_code(files: &[(&'static str, Option<Value>)]) -> Integration {
         let scope = files.iter().find_map(|(scope, doc)| {
             let (present, all) = doc.as_ref().map_or((false, false), |d| hooked(d, event));
             if present && (!managed_only || *scope == "managed") {
-                if event.ends_with("ToolUse") && !all {
+                if event.contains("ToolUse") && !all {
                     all_tools = false;
                 }
                 Some((*scope).to_string())
@@ -146,7 +162,16 @@ pub fn claude_code(files: &[(&'static str, Option<Value>)]) -> Integration {
     if post.is_none() && pre.is_some() {
         notes.push("no PostToolUse hook: results are not redacted and outcomes are not recorded".into());
     }
-    notes.push("hooks fail open in Claude Code: a hook that crashes or times out lets the tool run".into());
+    if pre.is_some() && scope_of("PostToolUseFailure").is_none() {
+        notes.push("no PostToolUseFailure hook: failed commands are later held as unknown; reinstall".into());
+    }
+    if pre.is_some() && !blocks_on_failure(files) {
+        notes.push(
+            "the PreToolUse hook lacks \"onFailure\": \"block\": a hook that crashes or times out lets the \
+             tool run; reinstall (honoured from Claude Code 2.1.295)"
+                .into(),
+        );
+    }
     let status = match (&pre, disabled.is_empty()) {
         (None, _) => Status::Unprotected,
         (Some(_), false) => Status::Unprotected,
@@ -212,6 +237,27 @@ mod tests {
             ("user", None),
         ];
         assert_eq!(claude_code(&files).status, Status::Protected);
+    }
+
+    #[test]
+    fn an_install_without_the_failure_hooks_is_reported() {
+        let current = claude_code(&[("user", Some(with_hooks(json!({}))))]);
+        assert!(
+            !current.notes.iter().any(|n| n.contains("reinstall")),
+            "{:?}",
+            current.notes
+        );
+        // An install from before PostToolUseFailure and `onFailure`.
+        let mut old = with_hooks(json!({}));
+        let hooks = old["hooks"].as_object_mut().unwrap();
+        hooks.remove("PostToolUseFailure");
+        hooks["PreToolUse"][0]["hooks"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("onFailure");
+        let notes = claude_code(&[("user", Some(old))]).notes;
+        assert!(notes.iter().any(|n| n.contains("PostToolUseFailure")), "{notes:?}");
+        assert!(notes.iter().any(|n| n.contains("onFailure")), "{notes:?}");
     }
 
     #[test]

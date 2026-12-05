@@ -56,18 +56,41 @@ impl Endpoint {
     /// runs only with a ContextOS approval of that action: invoking the executor is
     /// not consent.
     pub fn execute(&self, ticket_id: &str, now: u64) -> Executed {
+        let ticket = match self.claim(ticket_id, now) {
+            Ok(ticket) => ticket,
+            Err(refused) => return refused,
+        };
+        let (outcome, stdout, stderr) = run(&self.policy.executor, &ticket);
+        let (out, n1) = self.detectors().redact(&String::from_utf8_lossy(&stdout));
+        let (err, n2) = self.detectors().redact(&String::from_utf8_lossy(&stderr));
+        let executed = Executed {
+            outcome,
+            stdout: if n1 > 0 { out.into_bytes() } else { stdout },
+            stderr: if n2 > 0 { err.into_bytes() } else { stderr },
+            redacted: n1 + n2,
+            hold: None,
+        };
+        self.finish(&ticket, executed, now)
+    }
+
+    /// Consumes a ticket and authorizes it: everything before the command starts.
+    /// After this an executor that dies leaves the action pending, and a pending
+    /// action nobody reports on becomes a hold.
+    pub(crate) fn claim(&self, ticket_id: &str, now: u64) -> Result<Ticket, Executed> {
         let path = self.store.dir.join("tickets").join(format!("{}.json", safe(ticket_id)));
         let consumed = path.with_extension("used");
         // Renaming is the single use: a second run finds no ticket.
         if std::fs::rename(&path, &consumed).is_err() {
-            return Executed::refused(format!("ticket {ticket_id} does not exist or was already used"));
+            return Err(Executed::refused(format!(
+                "ticket {ticket_id} does not exist or was already used"
+            )));
         }
         let ticket: Ticket = match read_json(&consumed) {
             Ok(Some(t)) => t,
-            _ => return Executed::refused("ticket unreadable"),
+            _ => return Err(Executed::refused("ticket unreadable")),
         };
         let _ = std::fs::remove_file(&consumed);
-        let refused = |reason: String| self.finish(&ticket, Executed::refused(reason), now);
+        let refused = |reason: String| Err(self.finish(&ticket, Executed::refused(reason), now));
         if now > ticket.expires_at {
             return refused("ticket expired; propose the command again".into());
         }
@@ -88,21 +111,11 @@ impl Endpoint {
             return refused("what the command acts on changed since it was decided (a path, context, profile or remote); propose it again".into());
         }
         match self.authorize(&ticket, &obs, now) {
-            Ok(None) => {}
-            Ok(Some(reason)) => return refused(reason),
-            Err(e) => return refused(format!("could not record the dispatch: {e}")),
+            Ok(None) => Ok(ticket),
+            Ok(Some(reason)) => refused(reason),
+            // Nothing runs that the journal and the pending list do not show.
+            Err(e) => refused(format!("could not record the dispatch: {e}")),
         }
-        let (outcome, stdout, stderr) = run(&self.policy.executor, &ticket);
-        let (out, n1) = self.detectors().redact(&String::from_utf8_lossy(&stdout));
-        let (err, n2) = self.detectors().redact(&String::from_utf8_lossy(&stderr));
-        let executed = Executed {
-            outcome,
-            stdout: if n1 > 0 { out.into_bytes() } else { stdout },
-            stderr: if n2 > 0 { err.into_bytes() } else { stderr },
-            redacted: n1 + n2,
-            hold: None,
-        };
-        self.finish(&ticket, executed, now)
     }
 
     /// Decides the ticket's action again, under the session's lock, and records the
@@ -200,7 +213,7 @@ impl Endpoint {
                 "stderr_digest": contextos_contract::canonical::sha256_text(&String::from_utf8_lossy(&executed.stderr)),
                 "redacted": executed.redacted,
                 "hold": executed.hold,
-                "confinement": self.policy.executor.confinement,
+                "confinement": self.policy.executor.effective_confinement(),
             }));
         });
         if let Err(e) = recorded {

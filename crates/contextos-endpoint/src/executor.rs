@@ -11,10 +11,10 @@
 //!    (a symlink swapped, a kubeconfig switched, a remote re-pointed);
 //! 3. runs it with a scrubbed environment (`env_allow`) plus only the scoped
 //!    credentials whose operations and hosts match the decided action;
-//! 4. optionally under a confinement (`macos-sandbox`, `linux-bubblewrap`, or an
-//!    operator `wrapper` such
-//!    as a container runner) that limits writes to the permitted roots and denies
-//!    the network to commands that were not decided to use it;
+//! 4. under a confinement (`linux-bubblewrap`, by default on Linux where `bwrap`
+//!    works; `macos-sandbox`; or an operator `wrapper` such as a container runner)
+//!    that limits writes to the permitted roots and denies the network to commands
+//!    that were not decided to use it;
 //! 5. kills the process group at `timeout_secs`, redacts secrets from the output and
 //!    records the outcome. A consequential command that timed out or was killed
 //!    becomes a hold: its outcome is unknown and a repeat needs reconciliation.
@@ -50,7 +50,10 @@ pub enum Route {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum Confinement {
+    /// Bubblewrap on Linux where `bwrap` is installed and can create namespaces;
+    /// none elsewhere. See [`ExecutorConfig::effective_confinement`].
     #[default]
+    Auto,
     None,
     /// macOS `sandbox-exec` with a generated profile.
     MacosSandbox,
@@ -124,7 +127,7 @@ impl Default for ExecutorConfig {
             route: Route::Off,
             timeout_secs: ten_minutes(),
             ticket_ttl_secs: one_minute(),
-            confinement: Confinement::None,
+            confinement: Confinement::Auto,
             wrapper: Vec::new(),
             env_allow: default_env_allow(),
             credentials: Vec::new(),
@@ -140,7 +143,22 @@ impl ExecutorConfig {
     /// user's full rights.
     #[must_use]
     pub fn confines_opaque_code(&self) -> bool {
-        self.route == Route::Shell && (self.confinement != Confinement::None || !self.wrapper.is_empty())
+        self.route == Route::Shell && (self.effective_confinement() != Confinement::None || !self.wrapper.is_empty())
+    }
+
+    /// The confinement commands run under: `auto` is bubblewrap on Linux when
+    /// `bwrap` is installed in a system location and a trial run succeeds, and none
+    /// otherwise (macOS's sandbox is opt-in). An explicit choice is used as written;
+    /// one that cannot work refuses commands rather than running them unconfined.
+    #[must_use]
+    pub fn effective_confinement(&self) -> Confinement {
+        match self.confinement {
+            Confinement::Auto if cfg!(target_os = "linux") && crate::confine::bubblewrap_works() => {
+                Confinement::LinuxBubblewrap
+            }
+            Confinement::Auto => Confinement::None,
+            chosen => chosen,
+        }
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -269,18 +287,18 @@ pub fn run(config: &ExecutorConfig, ticket: &Ticket) -> (Outcome, Vec<u8>, Vec<u
 }
 
 /// [`run`] for the user whose home directory is `home`.
-fn run_in(config: &ExecutorConfig, ticket: &Ticket, home: Option<&Path>) -> (Outcome, Vec<u8>, Vec<u8>) {
+pub(crate) fn run_in(config: &ExecutorConfig, ticket: &Ticket, home: Option<&Path>) -> (Outcome, Vec<u8>, Vec<u8>) {
     let mut argv: Vec<String> = config.wrapper.clone();
     let profile;
     let hidden = crate::confine::hidden(config, home);
-    match config.confinement {
+    match config.effective_confinement() {
         Confinement::MacosSandbox => {
             profile = sandbox_profile(ticket, &hidden);
             argv.extend(["/usr/bin/sandbox-exec".into(), "-p".into(), profile]);
         }
         Confinement::LinuxBubblewrap => {
             // Missing bubblewrap refuses the command rather than running it unconfined.
-            let Some(bwrap) = BWRAP.iter().find(|p| Path::new(p).is_file()) else {
+            let Some(bwrap) = crate::confine::bwrap() else {
                 return (
                     Outcome::Refused {
                         reason: format!(
@@ -292,9 +310,10 @@ fn run_in(config: &ExecutorConfig, ticket: &Ticket, home: Option<&Path>) -> (Out
                     Vec::new(),
                 );
             };
+            crate::confine::create_decided_files(ticket);
             argv.extend(bubblewrap_args(bwrap, ticket, &hidden));
         }
-        Confinement::None => {}
+        Confinement::None | Confinement::Auto => {}
     }
     argv.extend(["/bin/sh".into(), "-c".into(), ticket.command.clone()]);
     let mut command = Command::new(&argv[0]);
@@ -385,10 +404,10 @@ fn drain(pipe: Option<&mut impl Read>) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn ticket(command: &str, cwd: &Path) -> Ticket {
+    pub(crate) fn ticket(command: &str, cwd: &Path) -> Ticket {
         Ticket {
             id: "t".into(),
             session_id: "s".into(),
@@ -408,11 +427,19 @@ mod tests {
         }
     }
 
+    /// The defaults without a confinement, for tests of what runs inside one.
+    pub(crate) fn unconfined() -> ExecutorConfig {
+        ExecutorConfig {
+            confinement: Confinement::None,
+            ..ExecutorConfig::default()
+        }
+    }
+
     #[test]
     fn runs_with_a_scrubbed_environment_and_scoped_credentials() {
         let dir = std::env::temp_dir();
         let config: ExecutorConfig = toml::from_str(
-            "[[credentials]]\nname = \"gh\"\nenv = \"SCOPED\"\nfrom_env = \"PATH\"\noperations = [\"git_push\"]\n\
+            "confinement = \"none\"\n[[credentials]]\nname = \"gh\"\nenv = \"SCOPED\"\nfrom_env = \"PATH\"\noperations = [\"git_push\"]\n\
              [[credentials]]\nname = \"cloud\"\nenv = \"CLOUD\"\nfrom_env = \"PATH\"\noperations = [\"cloud_mutate\"]\n",
         )
         .unwrap();
@@ -472,7 +499,7 @@ mod tests {
     fn timeouts_kill_the_group_and_leave_the_outcome_unknown() {
         let config = ExecutorConfig {
             timeout_secs: 1,
-            ..ExecutorConfig::default()
+            ..unconfined()
         };
         let started = Instant::now();
         let (outcome, _, _) = run(&config, &ticket("sleep 30 & sleep 30", &std::env::temp_dir()));
@@ -483,128 +510,12 @@ mod tests {
         // A background job left holding the output does not keep the run open.
         let config = ExecutorConfig {
             timeout_secs: 20,
-            ..ExecutorConfig::default()
+            ..unconfined()
         };
         let started = Instant::now();
         let (outcome, out, _) = run(&config, &ticket("sleep 30 & echo done", &std::env::temp_dir()));
         assert_eq!(outcome, Outcome::Completed { code: 0 });
         assert_eq!(String::from_utf8_lossy(&out).trim(), "done");
         assert!(started.elapsed() < Duration::from_secs(10));
-    }
-
-    #[test]
-    fn bubblewrap_arguments() {
-        let mut t = ticket("make", Path::new("/work/app"));
-        t.roots = vec!["/work/app".into()];
-        let args = bubblewrap_args("/usr/bin/bwrap", &t, &[]);
-        let line = args.join(" ");
-        assert!(
-            line.starts_with("/usr/bin/bwrap --ro-bind / / --dev /dev --proc /proc"),
-            "{line}"
-        );
-        assert!(line.contains("--bind-try /work/app /work/app"), "{line}");
-        assert!(line.contains("--unshare-net"), "{line}");
-        assert!(line.ends_with("--chdir /work/app --"), "{line}");
-        t.network = true;
-        assert!(!bubblewrap_args("/usr/bin/bwrap", &t, &[]).contains(&"--unshare-net".to_string()));
-        let invalid = ExecutorConfig {
-            confinement: Confinement::LinuxBubblewrap,
-            ..ExecutorConfig::default()
-        };
-        assert_eq!(invalid.validate().is_ok(), cfg!(target_os = "linux"));
-    }
-
-    /// Runs where bubblewrap is installed and may create namespaces; elsewhere it
-    /// checks that the command is refused rather than run unconfined.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn bubblewrap_confines_writes_and_network() {
-        let base = std::env::temp_dir().join(format!("contextos-bwrap-{}", std::process::id()));
-        let root = base.join("root");
-        std::fs::create_dir_all(&root).unwrap();
-        let root = crate::paths::canonicalize_lenient(&root);
-        let config = ExecutorConfig {
-            confinement: Confinement::LinuxBubblewrap,
-            ..ExecutorConfig::default()
-        };
-        let mut t = ticket("echo ok > inside.txt", &root);
-        t.roots = vec![root.to_string_lossy().into_owned()];
-        let outcome = run(&config, &t).0;
-        let required = std::env::var_os("CONTEXTOS_REQUIRE_BWRAP").is_some();
-        if !required && !BWRAP.iter().any(|p| Path::new(p).is_file()) {
-            assert!(matches!(outcome, Outcome::Refused { .. }), "{outcome:?}");
-            return;
-        }
-        if !required && outcome != (Outcome::Completed { code: 0 }) {
-            eprintln!("bubblewrap cannot create namespaces here: {outcome:?}");
-            return;
-        }
-        assert_eq!(outcome, Outcome::Completed { code: 0 });
-        assert!(root.join("inside.txt").exists());
-        let outside = crate::paths::canonicalize_lenient(&base).join("outside.txt");
-        t.command = format!("echo escape > '{}'", outside.display());
-        assert!(matches!(run(&config, &t).0, Outcome::Failed { .. }));
-        assert!(!outside.exists());
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        t.command = format!("bash -c 'echo > /dev/tcp/127.0.0.1/{port}'");
-        assert_eq!(
-            run(&ExecutorConfig::default(), &t).0,
-            Outcome::Completed { code: 0 },
-            "control: unconfined"
-        );
-        assert!(matches!(run(&config, &t).0, Outcome::Failed { .. }), "network denied");
-        t.network = true;
-        assert_eq!(run(&config, &t).0, Outcome::Completed { code: 0 }, "network decided");
-        hides_credential_stores(&config, &base);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_sandbox_confines_writes_and_network() {
-        let base = std::env::temp_dir().join(format!("contextos-exec-{}", std::process::id()));
-        let root = base.join("root");
-        std::fs::create_dir_all(&root).unwrap();
-        let root = crate::paths::canonicalize_lenient(&root);
-        let config = ExecutorConfig {
-            confinement: Confinement::MacosSandbox,
-            ..ExecutorConfig::default()
-        };
-        let mut t = ticket("echo ok > inside.txt", &root);
-        t.roots = vec![root.to_string_lossy().into_owned()];
-        assert_eq!(run(&config, &t).0, Outcome::Completed { code: 0 });
-        let outside = crate::paths::canonicalize_lenient(&base).join("outside.txt");
-        t.command = format!("echo escape > '{}'", outside.display());
-        assert!(matches!(run(&config, &t).0, Outcome::Failed { .. }));
-        assert!(!outside.exists());
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        t.command = format!("/usr/bin/nc -z -w 2 127.0.0.1 {port}");
-        assert_eq!(
-            run(&ExecutorConfig::default(), &t).0,
-            Outcome::Completed { code: 0 },
-            "control: no sandbox"
-        );
-        assert!(matches!(run(&config, &t).0, Outcome::Failed { .. }), "network denied");
-        t.network = true;
-        assert_eq!(run(&config, &t).0, Outcome::Completed { code: 0 }, "network decided");
-        hides_credential_stores(&config, &base);
-    }
-
-    /// A confined command that may use the network still cannot read `~/.ssh`.
-    fn hides_credential_stores(config: &ExecutorConfig, base: &Path) {
-        let home = crate::paths::canonicalize_lenient(&base.join("home"));
-        std::fs::create_dir_all(home.join(".ssh")).unwrap();
-        std::fs::write(home.join(".ssh/id_rsa"), "not a key").unwrap();
-        let mut t = ticket(&format!("cat '{}'", home.join(".ssh/id_rsa").display()), &home);
-        t.network = true;
-        let (outcome, out, _) = run_in(config, &t, Some(&home));
-        assert!(matches!(outcome, Outcome::Failed { .. }), "{outcome:?}");
-        assert!(!String::from_utf8_lossy(&out).contains("not a key"));
-        let readable = ExecutorConfig {
-            readable: vec!["~/.ssh".into()],
-            ..config.clone()
-        };
-        assert_eq!(run_in(&readable, &t, Some(&home)).0, Outcome::Completed { code: 0 });
     }
 }

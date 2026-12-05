@@ -170,3 +170,89 @@ fn the_executor_command_is_not_wrapped_in_another_ticket() {
     let (_, out) = h.pre("Bash", json!({"command": "echo ok"}));
     assert_ne!(out["hookSpecificOutput"]["updatedInput"], Value::Null);
 }
+
+/// The proposal of `command` at `at`, as the hook answers it.
+fn propose_at(h: &Harness, command: &str, id: &str, at: u64) -> Value {
+    let event = h.event("PreToolUse", "Bash", json!({"command": command}), id);
+    let answer = crate::hook::claude_code(&h.endpoint(), &event, at);
+    serde_json::from_str(&answer.stdout).unwrap_or(Value::Null)
+}
+
+#[test]
+fn an_executor_that_dies_after_the_claim_leaves_a_hold() {
+    let policy = |timeout: u64| {
+        format!(
+            "{}{}",
+            ROUTED.replace("[roots]", &format!("timeout_secs = {timeout}\n[roots]")),
+            crate::engine::tests::POLICY
+        )
+    };
+    for (timeout, later, held) in [(600, 16 * 60, true), (600, 5 * 60, false), (1800, 16 * 60, false)] {
+        let h = Harness::new(&format!("dispatch-crash-{timeout}-{later}"), &policy(timeout));
+        let command = "kubectl --context staging-eu apply -f k8s/";
+        let (id, ticket) = propose(&h, command);
+        assert!(!ticket.targets.is_empty() && !ticket.review);
+        // Claimed and authorized; the executor dies before the command reports back.
+        h.endpoint().claim(&id, now()).unwrap();
+        assert!(refused(&h.endpoint().execute(&id, now()).outcome, "already used"));
+        let out = propose_at(&h, command, "t2", now() + later);
+        let holds = Store::new(h.state.clone()).holds();
+        // A routed command is always put to Claude Code as `ask`; the reason says why.
+        let reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or_default();
+        if held {
+            // Not before an executor run could have timed out; then the repeat asks.
+            assert!(holds.iter().any(|h| h.reason == "no outcome reported"), "{holds:?}");
+            assert!(!reason.contains("no rule restricts"), "{out}");
+        } else {
+            assert!(holds.is_empty(), "{timeout} {later}: {holds:?}");
+            assert!(reason.contains("no rule restricts"), "{out}");
+        }
+    }
+}
+
+#[test]
+fn a_dispatch_that_cannot_be_recorded_does_not_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let h = Harness::new("dispatch-unrecorded", ROUTED);
+    let (id, _) = propose(&h, "echo ok > in.txt");
+    let session = h.state.join("sessions/s1");
+    std::fs::set_permissions(&session, std::fs::Permissions::from_mode(0o500)).unwrap();
+    // Permissions do not bind root; nothing to show there.
+    let bound = std::fs::write(session.join("probe"), "").is_err();
+    let executed = h.endpoint().execute(&id, now());
+    std::fs::set_permissions(&session, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if bound {
+        assert!(
+            refused(&executed.outcome, "could not record the dispatch"),
+            "{:?}",
+            executed.outcome
+        );
+        assert!(!h.repo.join("in.txt").exists());
+    }
+    // Recorded, the same command runs.
+    let (id, _) = propose(&h, "echo ok > in.txt");
+    assert_eq!(h.endpoint().execute(&id, now()).outcome, Outcome::Completed { code: 0 });
+    assert!(h.repo.join("in.txt").exists());
+}
+
+#[test]
+fn a_failed_tool_call_is_an_outcome_not_a_later_hold() {
+    let h = Harness::new("hook-failure", crate::engine::tests::POLICY);
+    let command = "kubectl --context staging-eu apply -f k8s/";
+    let state = || -> Value { read_json(&h.state.join("sessions/s1/state.json")).unwrap().unwrap() };
+    propose_at(&h, command, "f1", now());
+    assert_eq!(state()["pending"].as_array().map(Vec::len), Some(1));
+    let mut event = h.event("PostToolUseFailure", "Bash", json!({"command": command}), "f1");
+    event["error"] = json!("Exit code 1\nerror: the server could not find the requested resource");
+    let answer = crate::hook::claude_code(&h.endpoint(), &event, now());
+    assert_eq!(answer.stdout, "");
+    assert_eq!(state()["pending"].as_array().map(Vec::len), Some(0));
+    // Much later, nothing is held and the repeat is decided as before.
+    propose_at(&h, command, "f2", now() + 3600);
+    let holds = Store::new(h.state.clone()).holds();
+    assert!(holds.is_empty(), "{holds:?}");
+    let journal = std::fs::read_to_string(h.state.join("sessions/s1/journal.jsonl")).unwrap();
+    assert!(journal.contains("\"failed\":true"), "{journal}");
+}

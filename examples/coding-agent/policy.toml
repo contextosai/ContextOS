@@ -106,8 +106,10 @@ ticket_ttl_secs = 60
 # "macos-sandbox" (macOS) or "linux-bubblewrap" (Linux, needs `bwrap` installed)
 # confines writes to the roots and denies the network to commands not decided to
 # use it, and hides credential stores (~/.ssh, ~/.aws, ~/.netrc, ~/.contextos, ...)
-# except those listed in `readable`. A container runner can also be named in `wrapper`.
-confinement = "none"
+# except those listed in `readable`. "auto" (the default) is bubblewrap on Linux
+# where it works and none elsewhere; "none" turns it off. A container runner can
+# also be named in `wrapper`.
+confinement = "auto"
 readable = []
 wrapper = []
 env_allow = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "SHELL", "TZ"]
