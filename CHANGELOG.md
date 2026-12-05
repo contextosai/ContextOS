@@ -15,6 +15,27 @@ minor versions may break APIs and every break is listed.
   namespaces are refused it fails, rather than running unconfined. `ctx endpoint
   status` reports such policies as `opaque_code: confined`. From the 4 December
   review.
+- Confined commands no longer read credential stores: the macOS sandbox and bubblewrap
+  hide `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.azure`,
+  `~/.config/gcloud`, `~/.config/gh`, `~/.password-store`, `~/.netrc`, `~/.npmrc`,
+  `~/.pypirc`, `~/.git-credentials`, `~/.pgpass`, `~/.my.cnf`, `~/.vault-token` and
+  `~/.contextos`. A command decided to use the network could otherwise read a key and
+  send it. `[executor] readable = ["~/.ssh"]` leaves a store readable (Git over SSH).
+  From the 5 December review.
+
+### Fixed
+
+- Shell analysis, from the 5 December review: `exec > file`, `exec 3>> file` and
+  `exec 3<> file` with no command are judged as writes to their target (they stay
+  open for the rest of the shell), as are `<>` and `>&file` on any command;
+  `. /dev/stdin`, `source /dev/fd/0` and `bash /dev/stdin` read their here-string or
+  here-document as the script, and other descriptors are dynamic code; `bash <
+  script.sh` is an opaque script. Programs that start commands from their own
+  arguments are read: `awk` `system()` and pipes, the `sed` `e` command and `s///e`,
+  `vim -c '!…'`, `tar --to-command` and `--checkpoint-action=exec`, `rsync -e`,
+  `ssh -o ProxyCommand`, `zip -TT`, `env -S`, `script -c` and `flock`; a command built
+  at run time is dynamic code. Files written by `awk` `print >`, `sed w`, `vim -c 'w
+  …'` and `ssh-keygen -f` are judged as writes.
 
 ## 0.1.0-alpha.25 - 2026-12-04
 

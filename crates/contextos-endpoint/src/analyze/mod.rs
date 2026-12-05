@@ -14,6 +14,7 @@ mod git;
 mod interp;
 mod net;
 mod publish;
+mod runs;
 mod words;
 
 pub use net::host_of;
@@ -270,7 +271,6 @@ const WRAPPERS: &[&str] = &[
     "xargs",
     "watch",
     "gtimeout",
-    "script",
     "busybox",
 ];
 
@@ -311,6 +311,10 @@ fn unwrap(simple: &Simple, out: &mut Analysis) -> Option<Simple> {
         if t == "--" {
             rest.next();
             break;
+        }
+        if program == "env" && (t.starts_with("-S") || t.starts_with("--split-string")) {
+            // Its string is the command; see `runs`.
+            return None;
         }
         if t.starts_with('-') && t.len() > 1 {
             rest.next();
@@ -364,7 +368,11 @@ fn unwrap(simple: &Simple, out: &mut Analysis) -> Option<Simple> {
 pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, depth: usize) -> Facts {
     if let Some(inner) = unwrap(simple, out) {
         if inner.argv.is_empty() {
-            return Facts::default();
+            // `exec > file`, `exec 3<> file`: the redirections stay open for the rest
+            // of the shell, so each is judged as the write or read it enables.
+            let mut facts = Facts::default();
+            fs::redirects(&inner, ctx, cwd, out, &mut facts);
+            return facts;
         }
         return simple_into(&inner, ctx, cwd, out, depth + 1);
     }
@@ -384,6 +392,7 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
     }
     let program = simple.program().unwrap_or_default().to_string();
     fs::redirects(simple, ctx, cwd, out, &mut facts);
+    runs::analyze(&program, simple, ctx, cwd, out, depth, &mut facts);
     if is_shell(&program) {
         return interp::shell(simple, ctx, cwd, out, depth, facts);
     }
@@ -420,7 +429,9 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
                     return facts;
                 };
                 let path = resolve(&word.text, cwd, ctx.home.as_deref());
-                if ctx.catalog.sensitive(&path.canonical) || ctx.catalog.sensitive(&path.lexical) {
+                if interp::descriptor(&path) {
+                    interp::stdin_script(simple, &path, ctx, cwd, out, depth, &mut facts);
+                } else if ctx.catalog.sensitive(&path.canonical) || ctx.catalog.sensitive(&path.lexical) {
                     out.op(OpKind::ReadSensitive, Some(display(&path)), Evidence::Declared);
                 } else {
                     out.op(OpKind::OpaqueScript, Some(word.text.clone()), Evidence::Declared);

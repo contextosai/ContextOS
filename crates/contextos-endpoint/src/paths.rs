@@ -73,6 +73,32 @@ const SENSITIVE_HOME_DIRS: &[&str] = &[
     "Library/Keychains",
 ];
 
+/// Files directly in the home directory that hold credentials.
+const HOME_CREDENTIAL_FILES: &[&str] = &[
+    ".netrc",
+    "_netrc",
+    ".npmrc",
+    ".pypirc",
+    ".git-credentials",
+    ".pgpass",
+    ".my.cnf",
+    ".vault-token",
+    ".config/hub",
+];
+
+/// The credential stores under `home`, existing or not: the sensitive directories,
+/// the credential files and the endpoint's own state (`~/.contextos`, which holds
+/// approver keys).
+#[must_use]
+pub fn credential_stores(home: &Path) -> Vec<PathBuf> {
+    SENSITIVE_HOME_DIRS
+        .iter()
+        .chain(HOME_CREDENTIAL_FILES)
+        .chain(&[".contextos"])
+        .map(|p| home.join(p))
+        .collect()
+}
+
 /// Files in a home directory, a repository or anywhere whose change alters the
 /// boundary: agent hook settings, shell start-up files, Git hooks and configuration.
 const PROTECTED_HOME: &[&str] = &[

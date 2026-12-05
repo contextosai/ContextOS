@@ -47,8 +47,10 @@ pub enum RedirOp {
     Out,
     /// `>>`, `&>>`
     Append,
-    /// `<`, `<>`
+    /// `<`
     In,
+    /// `<>`: opened for reading and writing
+    ReadWrite,
     /// `<<<`
     HereString,
     /// `<<`, `<<-`
