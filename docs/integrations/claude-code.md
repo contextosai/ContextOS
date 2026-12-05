@@ -148,24 +148,40 @@ rewritten command. The executor then runs exactly the decided command: it refuse
 ticket that was used or expired, or whose resolved resources changed since the
 decision (a symlink, kubeconfig context or Git remote); it scrubs the environment to
 `env_allow`, injects `[[executor.credentials]]` only for matching operations and
-targets, and with `confinement = "macos-sandbox"` confines writes to the permitted
-roots and denies the network to commands not decided to use it. A command killed at
+targets, and with `confinement = "macos-sandbox"` (macOS) or `"linux-bubblewrap"`
+(Linux) confines writes to the permitted roots and denies the network to commands not
+decided to use it. A command killed at
 `timeout_secs` is held as above.
 
 Hook coverage and confinement are different things. `protected` in `ctx endpoint
 status` means every tool call is decided; it does not mean that what the hook cannot
 read runs bounded. Scripts, `make` and `npm run` targets, and code generated at run
 time run with your full rights unless every shell command goes through the executor
-(`route = "shell"`) under the macOS sandbox or a container `wrapper`. `status` reports
-this as `policy.opaque_code`: `confined` or `unconfined`. **On Linux, ContextOS has no
-built-in confinement**: use a container `wrapper` (for example `["bwrap", …]` or
-`["docker", "run", …]`) with `route = "shell"`, or treat opaque code as unconfined.
+(`route = "shell"`) under the macOS sandbox, bubblewrap on Linux, or a container
+`wrapper`. `status` reports this as `policy.opaque_code`: `confined` or `unconfined`.
+
+On Linux, install bubblewrap (`apt install bubblewrap`, `dnf install bubblewrap`) and
+set:
+
+```toml
+[executor]
+route = "shell"
+confinement = "linux-bubblewrap"
+```
+
+ContextOS runs `bwrap` only from `/usr/bin` or `/usr/local/bin`, so a `bwrap` the agent
+puts on `PATH` is never used. Bubblewrap needs unprivileged user namespaces: some
+distributions restrict them (Ubuntu 24.04 allows them for its packaged `bwrap`
+through AppArmor), and inside a container they usually need extra privileges. Where
+they are refused, or `bwrap` is missing, confined commands fail; nothing runs
+unconfined. Check with `ctx endpoint exec` on a harmless command after enabling it.
 
 The same holds for ContextOS's own state. The hook denies the routes it can see to
 `~/.contextos/endpoint` (`ctx endpoint approve` under any program name, inline code
 and script files that name an administrative subcommand or the state directory), but
 unconfined code running as you can write approvals and trust there directly. Where
-that matters, confine opaque code as above and provision `trust.json` and the policy
+that matters, confine opaque code as above (the state directory is not a permitted
+root, so confined commands cannot write it) and provision `trust.json` and the policy
 bundle read-only (owned by root, through MDM).
 
 ## A contextual evaluator
