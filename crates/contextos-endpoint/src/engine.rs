@@ -253,17 +253,21 @@ impl Endpoint {
             }
             // Claimed before the approval is used and before anything can run, for an
             // `ask` too: a person may accept it at the agent's prompt.
-            let targets: Vec<String> = obs.operations.iter().filter(|o| o.kind.consequential()).filter_map(|o| o.target.clone()).collect();
+            let targets: Vec<String> = obs.operations.iter().filter(|o| o.kind.consequential()).filter_map(|o| o.resource().map(String::from)).collect();
             if decision.verdict != Verdict::Deny && !targets.is_empty() {
                 let stale_after = PENDING_TIMEOUT_SECS.max(policy.executor.timeout_secs + 60);
                 let mut op = crate::issue::operation(&obs, &call.session_id, &tool_call_id, Via::Hook, now + stale_after, now);
                 op.detached = call.input.get("run_in_background").and_then(Value::as_bool).unwrap_or(false);
                 op.asked = decision.verdict == Verdict::Ask;
-                if let Err(conflict) = store.claim_operation(&op)? {
-                    // Denied unless the policy opted out of holds (`unknown_outcome = "allow"`).
+                op.silence_holds = op.asked && policy.profile.holds_ambiguous_asks();
+                op.derived_id = call.tool_call_id.is_none();
+                // With holds opted out (`unknown_outcome = "allow"`) the claim is
+                // recorded despite holds and other claims; a duplicate or replay of
+                // one tool call is refused either way.
+                let waive = policy.rules.unknown_outcome == Verdict::Allow;
+                if let Err(conflict) = store.claim_operation(&op, waive)? {
                     let (code, detail) = conflict.reason();
-                    let verdict = if policy.rules.unknown_outcome == Verdict::Allow { Verdict::Allow } else { Verdict::Deny };
-                    decision.add(code, verdict, detail);
+                    decision.add(code, Verdict::Deny, detail);
                 }
             }
             let used = if approved && decision.verdict == Verdict::Allow {
@@ -379,7 +383,9 @@ impl Endpoint {
                         .hold_operation(op, reason, now)
                         .map(|hold| journal.record(json!({"kind": "hold", "hold": hold})))
                 } else {
-                    store.settle_operation(&op.id).map(|_| ())
+                    store
+                        .settle_operation(&op.id, &op.attempt, "completed", now)
+                        .map(|_| ())
                 };
                 if let Err(e) = settled {
                     // The claim stays in the ledger and is held when its deadline passes.

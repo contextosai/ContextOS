@@ -6,7 +6,7 @@ use crate::approval::Approval;
 use crate::engine::{Capabilities, Endpoint};
 use crate::executor::{Outcome, Ticket, run};
 use crate::grant::{Binding, ExecutionGrant};
-use crate::ledger::{Operation, Via, operation_id};
+use crate::ledger::{Via, operation_id};
 use crate::obligation::obligations;
 use crate::observation::ActionObservation;
 use crate::observe::{ToolCall, observe};
@@ -115,8 +115,8 @@ impl Endpoint {
             return refused("what the command acts on changed since it was decided (a path, context, profile or remote); propose it again".into());
         }
         match self.authorize(&ticket, &obs, now) {
-            Ok(None) => Ok(ticket),
-            Ok(Some(reason)) => refused(reason),
+            Ok((None, attempt)) => Ok(Ticket { attempt, ..ticket }),
+            Ok((Some(reason), _)) => refused(reason),
             // Nothing runs that the journal and the pending list do not show.
             Err(e) => refused(format!("could not record the dispatch: {e}")),
         }
@@ -138,7 +138,13 @@ impl Endpoint {
     /// that every interruption fails safe: the claim first (a crash after it leaves
     /// a claim that becomes a hold, and nothing ran), then the redemption (if it
     /// fails, the claim is withdrawn and nothing runs).
-    fn authorize(&self, ticket: &Ticket, obs: &ActionObservation, now: u64) -> Result<Option<String>, String> {
+    /// Returns the refusal, if any, and the ledger attempt the dispatch holds.
+    fn authorize(
+        &self,
+        ticket: &Ticket,
+        obs: &ActionObservation,
+        now: u64,
+    ) -> Result<(Option<String>, Option<String>), String> {
         let authorization = self.store.authorization_for(obs.context.repository.as_deref(), now);
         let op_id = operation_id(&ticket.session_id, ticket.tool_call_id.as_deref().unwrap_or(&ticket.id));
         // In-flight claims before holds (see `pre_tool`); unreadable state refuses.
@@ -188,14 +194,18 @@ impl Endpoint {
                 (decision.verdict != Verdict::Allow)
                     .then(|| format!("{} at dispatch: {}", verdict_name(decision.verdict), decision.summary()))
             });
-            let op = crate::issue::operation(obs, &ticket.session_id, ticket.tool_call_id.as_deref().unwrap_or(&ticket.id), Via::Executor, now + self.policy.executor.timeout_secs + 60, now);
-            let claimed = refusal.is_none() && !op.targets.is_empty();
-            if claimed
-                && let Err(conflict) = store.claim_operation(&op)?
-                && self.policy.rules.unknown_outcome != Verdict::Allow
-            {
-                let (code, detail) = conflict.reason();
-                refusal = Some(format!("denied at dispatch: {code}: {detail}"));
+            let mut op = crate::issue::operation(obs, &ticket.session_id, ticket.tool_call_id.as_deref().unwrap_or(&ticket.id), Via::Executor, now + self.policy.executor.timeout_secs + 60, now);
+            // The logical action is the one the hook decided and may have claimed.
+            op.action_digest.clone_from(&ticket.action_digest);
+            let mut claim = None;
+            if refusal.is_none() && !op.targets.is_empty() {
+                match store.claim_operation(&op, self.policy.rules.unknown_outcome == Verdict::Allow)? {
+                    Ok(own) => claim = Some(own),
+                    Err(conflict) => {
+                        let (code, detail) = conflict.reason();
+                        refusal = Some(format!("denied at dispatch: {code}: {detail}"));
+                    }
+                }
             }
             let mut redeemed = None;
             if refusal.is_none() && approved {
@@ -219,12 +229,21 @@ impl Endpoint {
                     None => refusal = Some("the approval of this action was already used".into()),
                 }
             }
-            if refusal.is_some() && claimed {
-                let _ = store.settle_operation(&op.id);
-            } else if let Some(id) = &redeemed {
-                // The claim names the grant it redeemed.
-                let named = Operation { grant: Some(id.clone()), ..op.clone() };
-                if claimed && store.claim_operation(&named)?.is_err() {
+            // Revocation is checked once more after redemption, the last step before
+            // the command starts: a revocation recorded from here on does not stop it.
+            if refusal.is_none() && redeemed.is_some() {
+                let used = carried.as_ref().map(|g| &g.approval).or(fresh.as_ref());
+                if used.is_some_and(|a| store.approval_revoked(a)) {
+                    refusal = Some("the approval was revoked during dispatch".into());
+                }
+            }
+            if let Some(own) = &claim {
+                if refusal.is_some() {
+                    // Confirmed not dispatched: the tool call ends here.
+                    let _ = store.settle_operation(&own.id, &own.attempt, "refused", now);
+                } else if let Some(id) = &redeemed
+                    && !store.name_grant(&own.id, &own.attempt, id)?
+                {
                     refusal = Some("the operation's claim was taken over".into());
                 }
             }
@@ -233,7 +252,9 @@ impl Endpoint {
                 "ticket": ticket.id,
                 "tool_call_id": ticket.tool_call_id,
                 "action_digest": ticket.action_digest,
-                "operation": claimed.then_some(&op.id),
+                "operation": claim.as_ref().map(|c| &c.id),
+                "attempt": claim.as_ref().map(|c| &c.attempt),
+                "generation": claim.as_ref().map(|c| c.generation),
                 "verdict": decision.verdict,
                 "reasons": decision.reasons.iter().map(|r| json!({"code": r.code, "verdict": r.verdict})).collect::<Vec<_>>(),
                 "grant": redeemed,
@@ -241,7 +262,8 @@ impl Endpoint {
                 "approval_used": redeemed.is_some(),
                 "refused": refusal,
             }));
-            Ok(refusal)
+            let attempt = claim.filter(|_| refusal.is_none()).map(|c| c.attempt);
+            Ok((refusal, attempt))
         })?
     }
 
@@ -258,14 +280,22 @@ impl Endpoint {
             )),
             Outcome::Completed { .. } | Outcome::Refused { .. } => None,
         };
-        let op = self.store.operation(&op_id);
+        // Only this dispatch's own attempt: a refused ticket holds none, and a stale
+        // one never settles the attempt that runs.
+        let op = ticket
+            .attempt
+            .as_ref()
+            .and_then(|attempt| self.store.operation(&op_id).filter(|o| &o.attempt == attempt));
         let settled = match (&op, unknown) {
             (Some(op), Some(reason)) if !op.targets.is_empty() => {
                 self.store.hold_operation(op, &reason, now).map(|h| {
                     executed.hold = Some(h.id);
                 })
             }
-            (Some(op), _) => self.store.settle_operation(&op.id).map(|_| ()),
+            (Some(op), _) => self
+                .store
+                .settle_operation(&op.id, &op.attempt, "completed", now)
+                .map(|_| ()),
             (None, _) => Ok(()),
         };
         if let Err(e) = settled {

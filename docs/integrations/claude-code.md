@@ -120,8 +120,20 @@ lifts that). An obligation that arises afterwards (the session reads untrusted o
 sensitive content, an earlier change's outcome becomes unknown, the evaluator flags
 the action) is not covered, and ContextOS asks again. No approval clears
 `prior_outcome_unknown` or `operation_in_progress`: those need reconciliation or the
-other operation's outcome. A ticket runs only from the session it was issued to. `ctx endpoint revoke apr-…` (or the action digest) revokes
-an approval, and any execution grant made from it, before it runs.
+other operation's outcome. A ticket runs only from the session it was issued to.
+
+`ctx endpoint revoke` takes what to revoke:
+
+| Revoke | Effect |
+| --- | --- |
+| `apr-…` (an approval; its execution grants carry the same id) | that approval and every execution grant made from it |
+| a task authorization's id | the authorization, and every grant issued under it |
+| `sha256:…` (an action digest) | every approval of that action granted until now, and the grants made from them, on every route (the hook, the executor); approving the action again afterwards is a new decision |
+| an approver | remove its key from `trust.json`: nothing it signed counts any more |
+
+Revocation is checked when an approval is looked up, when a grant is verified at
+dispatch, and once more after the grant is redeemed, just before the command starts.
+A revocation recorded after that point does not stop a command already started.
 
 **Require an approver's signature.** Approvals and task authorizations are files in
 `~/.contextos/endpoint`. Code the hook cannot read (a script, a build target) runs as
@@ -168,11 +180,39 @@ a release) is in flight, the same change from another session is denied with
 `operation_in_progress`. Both are denied rather than asked: Claude Code's permission
 prompt is not the authority that settles an unknown outcome. A claim whose session
 never comes back is held after its deadline by the next decision of any session, or
-by `ctx endpoint recover`. A claim made for an `ask` that you decline reports
-nothing; it does not block that session, the same session proposing the action again
-replaces it, and at its deadline it is dropped rather than held (route consequential commands through the executor
-for a claim that does not depend on the agent reporting back). Check what happened,
-then:
+by `ctx endpoint recover`.
+
+Claims name the resource itself, not the alias a command used: two remotes that
+reach one repository (`git@github.com:acme/app.git`, `https://github.com/acme/app`,
+every `pushurl`, an `insteadOf` or `pushInsteadOf` rewrite from the repository's,
+your or the system's Git configuration) claim the same branch, two
+kubeconfig contexts of one cluster (or `--server`, `--cluster`) claim the same
+cluster, two AWS profiles of one account claim the same account, region and service,
+and two repositories whose remotes are both called `origin` do not conflict. A remote or context re-pointed after the decision changes the resolved
+resource, which voids the ticket and its grant.
+
+One tool call runs once. A hook event Claude Code delivers twice gets the same
+claim; a second ticket for one tool call, or the event delivered while the executor
+runs it, is refused (`duplicate_delivery`), and the event delivered after the call
+ended is refused too (`replayed_tool_call`; finished calls are remembered for 30
+days). This holds with `[rules] unknown_outcome = "allow"` as well: that waives holds
+and exclusivity, never a second run of one tool call.
+
+Claude Code reports nothing to hooks when you decline its permission prompt, so
+ContextOS cannot tell a declined `ask` from one that ran and whose report was lost.
+What happens to such a claim at its deadline depends on the policy's `profile`:
+
+```toml
+profile = "managed"   # or "high_assurance"; the default is "individual"
+```
+
+Under `individual` it is dropped (a weaker guarantee: an accepted command whose
+outcome was lost leaves no hold). Under `managed` and `high_assurance` it becomes a
+hold that a person reconciles, and proposing the same action again does not replace
+it (the first may have run). Under `individual` the new proposal replaces it. Either
+way it does not block its own session. Route consequential commands
+through the executor for a claim that does not depend on the agent reporting back.
+`ctx endpoint status` shows the profile. Check what happened, then:
 
 ```sh
 ctx endpoint holds
@@ -203,7 +243,9 @@ action (`ctx endpoint approve <digest>`, before or after the proposal). An appro
 used at the proposal travels in the ticket as an execution grant, bound to the
 session, the action, its resolved resources, the policy and the task authorization in
 force; at dispatch the grant is verified again and refused if the approval expired
-(a ticket never extends it), was revoked, or is no longer signed by a listed
+(a ticket never extends it), was revoked (the approval, the grant, or the action
+digest, which voids every approval of it granted until then on every route), or is
+no longer signed by a listed
 approver, if it was already redeemed, or if an obligation it does not cover has
 appeared since. Confirming
 Claude Code's prompt, or the agent calling the executor itself, is not an approval,

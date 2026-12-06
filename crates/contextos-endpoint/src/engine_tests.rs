@@ -13,6 +13,9 @@ pub(crate) struct Harness {
     pub repo: PathBuf,
     pub state: PathBuf,
     policy: String,
+    /// Tool calls proposed through [`Self::pre`]: each gets its own id, as Claude
+    /// Code gives them.
+    calls: std::cell::Cell<u64>,
 }
 
 impl Harness {
@@ -55,6 +58,7 @@ impl Harness {
             repo,
             state,
             policy: policy.into(),
+            calls: std::cell::Cell::new(0),
         };
         std::fs::write(h.state.join("policy.toml"), &h.policy).unwrap();
         h
@@ -77,12 +81,23 @@ impl Harness {
 
     /// The `permissionDecision` for a proposed tool call (`allow` when none).
     pub(crate) fn pre(&self, tool: &str, input: Value) -> (String, Value) {
-        let answer = claude_code(&self.endpoint(), &self.event("PreToolUse", tool, input, "t"), now());
+        self.calls.set(self.calls.get() + 1);
+        let id = format!("t{}", self.calls.get());
+        let answer = claude_code(
+            &self.endpoint(),
+            &self.event("PreToolUse", tool, input.clone(), &id),
+            now(),
+        );
         let out: Value = serde_json::from_str(&answer.stdout).unwrap_or(Value::Null);
         let decision = out["hookSpecificOutput"]["permissionDecision"]
             .as_str()
             .unwrap_or("allow")
             .to_string();
+        // An allowed shell command runs and the agent reports it, as Claude Code does;
+        // a routed one is the executor's to report.
+        if tool == "Bash" && decision == "allow" && out["hookSpecificOutput"]["updatedInput"].is_null() {
+            self.post(tool, input, json!({"stdout": "", "stderr": ""}), &id);
+        }
         (decision, out)
     }
 

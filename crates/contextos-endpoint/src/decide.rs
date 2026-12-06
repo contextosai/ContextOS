@@ -252,14 +252,18 @@ pub fn decide(obs: &ActionObservation, policy: &Policy, view: &SessionView, now:
                 format!("{:?} on a target known only at run time", op.kind),
             );
         }
-        if op.kind.consequential() && view.unknown_outcomes.contains(&target) {
+        // Holds and claims name resources by identity, so an alias is the same one.
+        let resource = op.resource().unwrap_or_default().to_string();
+        // A hold recorded before identities named its target by label.
+        let held = view.unknown_outcomes.contains(&resource) || view.unknown_outcomes.contains(&target);
+        if op.kind.consequential() && held {
             d.add(
                 "prior_outcome_unknown",
                 rules.unknown_outcome,
                 format!("an earlier {target} has no known outcome; reconcile it before repeating"),
             );
         }
-        if op.kind.exclusive() && view.in_flight.contains(&target) {
+        if op.kind.exclusive() && (view.in_flight.contains(&resource) || view.in_flight.contains(&target)) {
             d.add(
                 "operation_in_progress",
                 rules.unknown_outcome,

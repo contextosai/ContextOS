@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use super::{Analysis, Context, Facts, env_value, identity};
-use crate::observation::{Evidence, OpKind, ResourceKind};
+use crate::observation::{Evidence, OpKind, Resource, ResourceKind};
 use crate::paths::resolve;
 use crate::shell::{Simple, Word, option_inline, option_value};
 
@@ -19,7 +19,7 @@ pub(super) fn analyze(
 ) {
     let _ = facts;
     match program {
-        "kubectl" | "helm" => kube(program, simple, ctx, out),
+        "kubectl" | "helm" => kube(program, simple, ctx, cwd, out),
         "terraform" | "tofu" | "terragrunt" => terraform(simple, ctx, cwd, out),
         "aws" => aws(simple, ctx, out),
         "gcloud" | "gsutil" => gcloud(program, simple, ctx, out),
@@ -49,24 +49,38 @@ pub(super) fn positional<'a>(simple: &'a Simple, valued: &[&str]) -> Vec<&'a Wor
     out
 }
 
-/// The `current-context` of the first kubeconfig file in `KUBECONFIG` or `~/.kube/config`.
-fn current_context(simple: &Simple, ctx: &Context<'_>) -> Option<(String, Evidence)> {
-    let file = match env_value(simple, ctx, "KUBECONFIG") {
-        Some((v, Evidence::Unresolved)) => {
-            let _ = v;
+/// The first kubeconfig file in `--kubeconfig`, `KUBECONFIG` or `~/.kube/config`,
+/// with its text.
+fn kubeconfig(simple: &Simple, ctx: &Context<'_>, cwd: &Path) -> Option<(PathBuf, String)> {
+    let declared = option_value(simple, None, "kubeconfig")
+        .map(|w| (w.text.clone(), w.dynamic))
+        .or_else(|| option_inline(simple, "kubeconfig").map(|v| (v, false)));
+    let file = if let Some((path, dynamic)) = declared {
+        if dynamic {
             return None;
         }
-        Some((v, _)) => PathBuf::from(v.split(':').next().unwrap_or_default()),
-        None => ctx.home.as_ref()?.join(".kube/config"),
+        resolve(&path, cwd, ctx.home.as_deref()).lexical
+    } else {
+        match env_value(simple, ctx, "KUBECONFIG") {
+            Some((_, Evidence::Unresolved)) => return None,
+            Some((v, _)) => resolve(v.split(':').next().unwrap_or_default(), cwd, ctx.home.as_deref()).lexical,
+            None => ctx.home.as_ref()?.join(".kube/config"),
+        }
     };
-    let text = std::fs::read_to_string(file).ok()?;
+    let text = std::fs::read_to_string(&file).ok()?;
+    Some((file, text))
+}
+
+/// The `current-context` of the kubeconfig.
+fn current_context(simple: &Simple, ctx: &Context<'_>, cwd: &Path) -> Option<(String, Evidence)> {
+    let (_, text) = kubeconfig(simple, ctx, cwd)?;
     text.lines().find_map(|l| {
         l.strip_prefix("current-context:")
             .map(|v| (v.trim().trim_matches('"').to_string(), Evidence::Observed))
     })
 }
 
-fn kube(program: &str, simple: &Simple, ctx: &Context<'_>, out: &mut Analysis) {
+fn kube(program: &str, simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
     let flag = if program == "helm" { "kube-context" } else { "context" };
     let declared = option_value(simple, None, flag)
         .map(|w| {
@@ -146,7 +160,7 @@ fn kube(program: &str, simple: &Simple, ctx: &Context<'_>, out: &mut Analysis) {
     if !mutate {
         return;
     }
-    let context = declared.or_else(|| current_context(simple, ctx));
+    let context = declared.or_else(|| current_context(simple, ctx, cwd));
     let target = if let Some((name, evidence)) = &context {
         identity(ctx, ResourceKind::KubeContext, name, *evidence, out);
         Some(name.clone())
@@ -154,18 +168,45 @@ fn kube(program: &str, simple: &Simple, ctx: &Context<'_>, out: &mut Analysis) {
         out.unresolved("the Kubernetes context could not be read");
         None
     };
+    // The cluster the context reaches: contexts of one cluster share claims.
+    // `--server` and `--cluster` override the context's cluster.
+    let config = kubeconfig(simple, ctx, cwd);
+    let config = config.as_ref().map(|(p, t)| (p.as_path(), t.as_str()));
+    let flag = |short: Option<&str>, long: &str| {
+        option_value(simple, short, long)
+            .map(|w| (w.text.clone(), w.dynamic))
+            .or_else(|| option_inline(simple, long).map(|v| (v, false)))
+    };
+    let cluster = match (flag(Some("s"), "server"), flag(None, "cluster")) {
+        (Some((_, true)), _) | (None, Some((_, true))) => Some("k8s-unresolved:--server".to_string()),
+        (Some((server, false)), _) => Some(format!("k8s:{}", super::resource_id::kube_server_url(&server))),
+        (None, Some((cluster, false))) => Some(super::resource_id::kube_named_cluster(config, &cluster)),
+        (None, None) => target
+            .as_deref()
+            .map(|name| super::resource_id::kube_cluster(config, name)),
+    };
+    if let (Some(name), Some(cluster)) = (&target, &cluster) {
+        out.resource(Resource {
+            kind: ResourceKind::KubeCluster,
+            value: name.clone(),
+            canonical: Some(cluster.clone()),
+            environment: None,
+            evidence: context.as_ref().map_or(Evidence::Unresolved, |(_, e)| *e),
+        });
+    }
     let evidence = context.as_ref().map_or(Evidence::Unresolved, |(_, e)| *e);
-    out.op(
+    out.op_on(
         if destroy {
             OpKind::CloudDestroy
         } else {
             OpKind::CloudMutate
         },
         target.clone(),
+        cluster.clone(),
         evidence,
     );
     if verb == "exec" {
-        out.op(OpKind::RemoteShell, target, evidence);
+        out.op_on(OpKind::RemoteShell, target, cluster, evidence);
     }
 }
 
@@ -308,10 +349,12 @@ fn aws(simple: &Simple, ctx: &Context<'_>, out: &mut Analysis) {
                 },
             )
         })
-        .or_else(|| env_value(simple, ctx, "AWS_PROFILE"))
+        // Access keys in the environment take precedence over `AWS_PROFILE`, as in
+        // the AWS CLI; `--profile` over both.
         .or_else(|| {
             env_value(simple, ctx, "AWS_ACCESS_KEY_ID").map(|(_, e)| ("environment-credentials".to_string(), e))
         })
+        .or_else(|| env_value(simple, ctx, "AWS_PROFILE"))
         .unwrap_or_else(|| ("default".into(), Evidence::Observed));
     identity(ctx, ResourceKind::AwsProfile, &profile.0, profile.1, out);
     if reads_secret {
@@ -323,17 +366,44 @@ fn aws(simple: &Simple, ctx: &Context<'_>, out: &mut Analysis) {
     }
     if mutate {
         let target = format!("{}:{service}", profile.0);
-        out.op(
+        // The account and region the profile reaches: profiles of one account share
+        // claims; credentials from the environment name no account and stay unresolved.
+        let config_file = env_value(simple, ctx, "AWS_CONFIG_FILE")
+            .filter(|(_, e)| *e != Evidence::Unresolved)
+            .map(|(v, _)| PathBuf::from(v))
+            .or_else(|| ctx.home.as_ref().map(|h| h.join(".aws/config")));
+        let config = config_file.and_then(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)));
+        let region = option_value(simple, None, "region")
+            .filter(|w| !w.dynamic)
+            .map(|w| w.text.clone())
+            .or_else(|| {
+                env_value(simple, ctx, "AWS_REGION")
+                    .filter(|(_, e)| *e != Evidence::Unresolved)
+                    .map(|(v, _)| v)
+            })
+            .or_else(|| {
+                env_value(simple, ctx, "AWS_DEFAULT_REGION")
+                    .filter(|(_, e)| *e != Evidence::Unresolved)
+                    .map(|(v, _)| v)
+            });
+        let account = super::resource_id::aws_service(
+            config.as_ref().map(|(p, t)| (p.as_path(), t.as_str())),
+            &profile.0,
+            region.as_deref(),
+            service,
+        );
+        out.op_on(
             if destroy {
                 OpKind::CloudDestroy
             } else {
                 OpKind::CloudMutate
             },
             Some(target.clone()),
+            Some(account.clone()),
             profile.1,
         );
         if service == "s3" && matches!(verb, "cp" | "sync" | "mv") {
-            out.op(OpKind::NetworkUpload, Some(target), profile.1);
+            out.op_on(OpKind::NetworkUpload, Some(target), Some(account), profile.1);
         }
     }
 }

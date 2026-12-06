@@ -224,6 +224,7 @@ mod tests {
             review: false,
             approved: false,
             grant: None,
+            attempt: None,
         };
         let args = bubblewrap_args("/usr/bin/bwrap", &ticket, &hidden).join(" ");
         let aws = home.join(".aws");

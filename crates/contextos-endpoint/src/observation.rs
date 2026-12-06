@@ -141,10 +141,24 @@ impl OpKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Operation {
     pub kind: OpKind,
-    /// What it acts on: a path, a host, a `remote/branch`, a context.
+    /// What it acts on, as policy names it: a path, a host, a `remote/branch`, a
+    /// context.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The resource itself, whatever alias reached it (see
+    /// [`crate::analyze::resource_id`]): what the operation ledger claims and holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub identity: Option<String>,
     pub evidence: Evidence,
+}
+
+impl Operation {
+    /// What the operation ledger claims and holds: the canonical identity where one
+    /// was resolved, else the target.
+    #[must_use]
+    pub fn resource(&self) -> Option<&str> {
+        self.identity.as_deref().or(self.target.as_deref())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -156,6 +170,8 @@ pub enum ResourceKind {
     Host,
     AwsProfile,
     KubeContext,
+    /// The cluster a context reaches (`k8s:<server>`).
+    KubeCluster,
     TerraformWorkspace,
     GcpProject,
     McpServer,

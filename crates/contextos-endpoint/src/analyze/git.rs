@@ -15,9 +15,76 @@ const GLOBAL_VALUED: &[&str] = &["-C", "-c", "--git-dir", "--work-tree", "--name
 #[derive(Debug, Default)]
 pub(crate) struct RepoFacts {
     pub remotes: Vec<(String, String)>,
+    /// `remote.<name>.pushurl` entries.
+    pub pushurls: Vec<(String, String)>,
+    /// `url.<base>.insteadOf` (`false`) and `pushInsteadOf` (`true`): `(base, prefix, push)`.
+    pub rewrites: Vec<(String, String, bool)>,
     /// `branch.<name>.remote` entries.
     pub upstreams: Vec<(String, String)>,
     pub branch: Option<String>,
+}
+
+impl RepoFacts {
+    /// The URLs `git push` sends to for `remote` (a remote's name, or a URL written
+    /// in the command): every `pushurl`, with `insteadOf` applied; else its `url`
+    /// with `pushInsteadOf` applied, or `insteadOf` when none matches. The longest
+    /// matching prefix wins, as in Git.
+    pub fn push_urls(&self, remote: &str) -> Vec<String> {
+        let pushurls: Vec<String> = self
+            .pushurls
+            .iter()
+            .filter(|(n, _)| n == remote)
+            .map(|(_, url)| self.rewrite(url, false).unwrap_or_else(|| url.clone()))
+            .collect();
+        if !pushurls.is_empty() {
+            return pushurls;
+        }
+        let url = self
+            .remotes
+            .iter()
+            .find(|(n, _)| n == remote)
+            .map(|(_, u)| u.clone())
+            .or_else(|| (remote.contains(':') || remote.contains('/')).then(|| remote.to_string()));
+        url.map(|url| {
+            self.rewrite(&url, true)
+                .or_else(|| self.rewrite(&url, false))
+                .unwrap_or(url)
+        })
+        .into_iter()
+        .collect()
+    }
+
+    /// The first of [`Self::push_urls`].
+    pub fn push_url(&self, remote: &str) -> Option<String> {
+        self.push_urls(remote).into_iter().next()
+    }
+
+    /// Adds the URL rewrites of the user's and the system's Git configuration
+    /// (`~/.gitconfig`, `$XDG_CONFIG_HOME/git/config`, `/etc/gitconfig`), where
+    /// `insteadOf` usually lives. `include`, `GIT_CONFIG_*` and `git -c` are not read.
+    pub fn add_global_rewrites(&mut self, home: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) {
+        let xdg = env("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home.map(|h| h.join(".config")));
+        let files = [
+            home.map(|h| h.join(".gitconfig")),
+            xdg.map(|x| x.join("git/config")),
+            Some(PathBuf::from("/etc/gitconfig")),
+        ];
+        for file in files.into_iter().flatten() {
+            if let Ok(text) = std::fs::read_to_string(file) {
+                read_config(&text, self, true);
+            }
+        }
+    }
+
+    fn rewrite(&self, url: &str, push: bool) -> Option<String> {
+        self.rewrites
+            .iter()
+            .filter(|(_, prefix, p)| *p == push && !prefix.is_empty() && url.starts_with(prefix.as_str()))
+            .max_by_key(|(_, prefix, _)| prefix.len())
+            .map(|(base, prefix, _)| format!("{base}{}", &url[prefix.len()..]))
+    }
 }
 
 /// The directory holding the repository's config (the common dir of a worktree).
@@ -50,26 +117,46 @@ pub(crate) fn repo_facts(root: &Path) -> RepoFacts {
     let Ok(config) = std::fs::read_to_string(common.join("config")) else {
         return facts;
     };
+    read_config(&config, &mut facts, false);
+    facts
+}
+
+/// Reads Git configuration `text` into `facts`: everything, or only URL rewrites.
+fn read_config(text: &str, facts: &mut RepoFacts, rewrites_only: bool) {
     let mut section: Option<(String, String)> = None;
-    for line in config.lines() {
+    for line in text.lines() {
         let line = line.trim();
         if let Some(header) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = header
                 .split_once(' ')
-                .map(|(kind, name)| (kind.to_string(), name.trim_matches('"').to_string()));
+                .map(|(kind, name)| (kind.to_ascii_lowercase(), name.trim_matches('"').to_string()));
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
-        let (key, value) = (key.trim(), value.trim().to_string());
+        // Git's section and variable names are case-insensitive.
+        let (key, value) = (
+            key.trim().to_ascii_lowercase(),
+            value.trim().trim_matches('"').to_string(),
+        );
+        let key = key.as_str();
+        if rewrites_only && section.as_ref().is_none_or(|(kind, _)| kind != "url") {
+            continue;
+        }
         match &section {
             Some((kind, name)) if kind == "remote" && key == "url" => facts.remotes.push((name.clone(), value)),
+            Some((kind, name)) if kind == "remote" && key == "pushurl" => facts.pushurls.push((name.clone(), value)),
+            Some((kind, base)) if kind == "url" && key == "insteadof" => {
+                facts.rewrites.push((base.clone(), value, false));
+            }
+            Some((kind, base)) if kind == "url" && key == "pushinsteadof" => {
+                facts.rewrites.push((base.clone(), value, true));
+            }
             Some((kind, name)) if kind == "branch" && key == "remote" => facts.upstreams.push((name.clone(), value)),
             _ => {}
         }
     }
-    facts
 }
 
 /// The host of a Git URL (`https://host/…`, `git@host:…`, `ssh://git@host/…`).
@@ -334,7 +421,8 @@ fn discards(sub: &str, rest: &[&Word], dir: &Path) -> bool {
 }
 
 fn push(rest: &[&Word], ctx: &Context<'_>, root: Option<&Path>, out: &mut Analysis) {
-    let repo = root.map(repo_facts).unwrap_or_default();
+    let mut repo = root.map(repo_facts).unwrap_or_default();
+    repo.add_global_rewrites(ctx.home.as_deref(), ctx.env);
     let has = |names: &[&str]| {
         rest.iter().any(|w| {
             names
@@ -373,11 +461,13 @@ fn push(rest: &[&Word], ctx: &Context<'_>, root: Option<&Path>, out: &mut Analys
         },
         |w| w.text.clone(),
     );
-    let (url, url_evidence) = match repo.remotes.iter().find(|(n, _)| *n == remote_name) {
-        Some((_, url)) => (Some(url.clone()), Evidence::Observed),
-        None if remote_name.contains(':') || remote_name.contains('/') => {
-            (Some(remote_name.clone()), Evidence::Declared)
-        }
+    // Where the push goes: `pushurl` and URL rewrites included, so a remote that
+    // fetches from one repository but pushes to another is named by the latter.
+    let configured =
+        repo.remotes.iter().any(|(n, _)| *n == remote_name) || repo.pushurls.iter().any(|(n, _)| *n == remote_name);
+    let (url, url_evidence) = match repo.push_url(&remote_name) {
+        Some(url) if configured => (Some(url), Evidence::Observed),
+        Some(url) => (Some(url), Evidence::Declared),
         None => (None, Evidence::Unresolved),
     };
     out.resource(Resource {
@@ -436,19 +526,38 @@ fn push(rest: &[&Word], ctx: &Context<'_>, root: Option<&Path>, out: &mut Analys
     }
     for (branch, evidence) in &branches {
         let target = format!("{remote_name}/{branch}");
-        out.resource(Resource {
-            kind: ResourceKind::GitBranch,
-            value: branch.clone(),
-            canonical: Some(target.clone()),
-            environment: None,
-            evidence: *evidence,
-        });
-        out.op(OpKind::GitPush, Some(target.clone()), *evidence);
-        if force {
-            out.op(OpKind::GitForcePush, Some(target.clone()), *evidence);
-        }
-        if delete || deleted.contains(branch) {
-            out.op(OpKind::GitDeleteRemote, Some(target), *evidence);
+        // The branch of the repository the remote reaches, whatever its alias: in
+        // the resolution digest, so a remote re-pointed since the decision voids
+        // the grant.
+        // Git pushes to every `pushurl`: each is claimed.
+        let urls = repo.push_urls(&remote_name);
+        let identities: Vec<String> = if urls.is_empty() {
+            vec![super::resource_id::git_branch(None, &remote_name, branch, root)]
+        } else {
+            urls.iter()
+                .map(|u| super::resource_id::git_branch(Some(u), &remote_name, branch, root))
+                .collect()
+        };
+        for identity in identities {
+            out.resource(Resource {
+                kind: ResourceKind::GitBranch,
+                value: branch.clone(),
+                canonical: Some(identity.clone()),
+                environment: None,
+                evidence: *evidence,
+            });
+            out.op_on(OpKind::GitPush, Some(target.clone()), Some(identity.clone()), *evidence);
+            if force {
+                out.op_on(
+                    OpKind::GitForcePush,
+                    Some(target.clone()),
+                    Some(identity.clone()),
+                    *evidence,
+                );
+            }
+            if delete || deleted.contains(branch) {
+                out.op_on(OpKind::GitDeleteRemote, Some(target.clone()), Some(identity), *evidence);
+            }
         }
     }
 }
