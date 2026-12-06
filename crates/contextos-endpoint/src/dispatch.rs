@@ -2,12 +2,16 @@
 
 use serde_json::{Value, json};
 
-use crate::engine::{Capabilities, Endpoint, fresh_id};
+use crate::approval::Approval;
+use crate::engine::{Capabilities, Endpoint};
 use crate::executor::{Outcome, Ticket, run};
+use crate::grant::{Binding, ExecutionGrant};
+use crate::ledger::{Operation, Via, operation_id};
+use crate::obligation::obligations;
 use crate::observation::ActionObservation;
 use crate::observe::{ToolCall, observe};
 use crate::policy::Verdict;
-use crate::store::{Hold, Pending, read_json, safe};
+use crate::store::{read_json, safe};
 
 /// What the executor did with a ticket.
 #[derive(Debug, Clone)]
@@ -119,95 +123,164 @@ impl Endpoint {
     }
 
     /// Decides the ticket's action again, under the session's lock, and records the
-    /// dispatch before anything runs: `Some(reason)` refuses it. An allowed
-    /// consequential command is left pending, so an executor that dies before
-    /// recording its outcome leaves a hold, not silence.
+    /// dispatch before anything runs: `Some(reason)` refuses it.
+    ///
+    /// The approval that counts is the ticket's execution grant, verified again now
+    /// (never past the approval's expiry, not revoked, still signed by a listed
+    /// approver, for this session, action, resolution and policy), or an approval
+    /// granted since. Either satisfies only the obligations it covers: an
+    /// obligation that arose after the review (a hold, a label, a flag) refuses
+    /// the ticket. An allowed consequential command is claimed in the endpoint-wide
+    /// ledger before it runs, so an executor that dies leaves a claim that any
+    /// session's next decision turns into a hold.
+    ///
+    /// The grant's redemption and the ledger claim are separate writes, ordered so
+    /// that every interruption fails safe: the claim first (a crash after it leaves
+    /// a claim that becomes a hold, and nothing ran), then the redemption (if it
+    /// fails, the claim is withdrawn and nothing runs).
     fn authorize(&self, ticket: &Ticket, obs: &ActionObservation, now: u64) -> Result<Option<String>, String> {
         let authorization = self.store.authorization_for(obs.context.repository.as_deref(), now);
-        let unknown: Vec<String> = self.store.holds().into_iter().flat_map(|h| h.targets).collect();
+        let op_id = operation_id(&ticket.session_id, ticket.tool_call_id.as_deref().unwrap_or(&ticket.id));
+        // In-flight claims before holds (see `pre_tool`); unreadable state refuses.
+        let in_flight = self.store.in_flight(&op_id, &ticket.session_id)?;
+        let unknown: Vec<String> = self
+            .store
+            .holds_checked()?
+            .into_iter()
+            .flat_map(|h| h.targets)
+            .collect();
         let caps = Capabilities {
             // The executor redacts what it returns itself.
             redact_output: true,
             rewrite_input: false,
         };
-        self.store.with_session(&ticket.session_id, now, |state, journal| {
-            let mut view = self.session_view(&ticket.action_digest, state, authorization, unknown, caps, now);
-            // An approval present now, not used when the ticket was issued.
-            let fresh = view.approved && !ticket.approved;
-            view.approved |= ticket.approved;
+        let store = &self.store;
+        store.with_session(&ticket.session_id, now, |state, journal| {
+            let mut view = self.session_view(state, authorization.clone(), unknown, in_flight, caps);
+            let (carried, grant_error) = match &ticket.grant {
+                Some(g) => match g.verify(ticket, store, now) {
+                    Ok(()) => (Some(g.clone()), None),
+                    Err(e) => (None, Some(e)),
+                },
+                None => (None, None),
+            };
+            let fresh = if carried.is_none() && grant_error.is_none() {
+                store.approval_for(&ticket.action_digest, Some(&ticket.session_id), now)
+            } else {
+                None
+            };
+            view.approval = carried.as_ref().map(ExecutionGrant::scope).or_else(|| fresh.as_ref().map(Approval::scope));
             let mut decision = self.judge(obs, &view, now);
+            // An approval present for a ticket under review counts even when the
+            // obligations it was asked for are gone by now.
+            let approved = decision.reasons.iter().any(|r| r.code == "approved")
+                || (ticket.review && view.approval.is_some() && decision.verdict == Verdict::Allow);
             // The proposal's own review (an evaluator's flag included) stands until a
-            // person approves the action.
-            if ticket.review && !view.approved {
+            // person's approval covers it.
+            if ticket.review && !approved {
                 decision.add(
                     "approval_required",
                     Verdict::Ask,
                     format!("approve it with `ctx endpoint approve {}`, then run it again", ticket.action_digest),
                 );
             }
-            let mut refusal = (decision.verdict != Verdict::Allow)
-                .then(|| format!("{} at dispatch: {}", verdict_name(decision.verdict), decision.summary()));
-            let uses_approval = fresh && (ticket.review || decision.reasons.iter().any(|r| r.code == "approved"));
-            if refusal.is_none() && uses_approval && !self.store.consume_approval(&ticket.action_digest) {
-                refusal = Some("the approval of this action was already used".into());
+            let mut refusal = grant_error.clone().or_else(|| {
+                (decision.verdict != Verdict::Allow)
+                    .then(|| format!("{} at dispatch: {}", verdict_name(decision.verdict), decision.summary()))
+            });
+            let op = crate::issue::operation(obs, &ticket.session_id, ticket.tool_call_id.as_deref().unwrap_or(&ticket.id), Via::Executor, now + self.policy.executor.timeout_secs + 60, now);
+            let claimed = refusal.is_none() && !op.targets.is_empty();
+            if claimed
+                && let Err(conflict) = store.claim_operation(&op)?
+                && self.policy.rules.unknown_outcome != Verdict::Allow
+            {
+                let (code, detail) = conflict.reason();
+                refusal = Some(format!("denied at dispatch: {code}: {detail}"));
+            }
+            let mut redeemed = None;
+            if refusal.is_none() && approved {
+                let grant = carried.clone().or_else(|| {
+                    fresh.clone().filter(|a| store.consume(a)).map(|a| {
+                        let binding = Binding {
+                            requested_by: "executor",
+                            session_id: &ticket.session_id,
+                            tool_call_id: ticket.tool_call_id.as_deref(),
+                            action_digest: &ticket.action_digest,
+                            resolution_digest: &ticket.resolution_digest,
+                            policy_digest: &ticket.policy_digest,
+                            authorization: authorization.as_ref().map(|a| a.id.as_str()),
+                        };
+                        ExecutionGrant::issue(a, &binding, obligations(&decision), now)
+                    })
+                });
+                match grant {
+                    Some(g) if store.redeem_grant(&g.id) => redeemed = Some(g.id),
+                    Some(g) => refusal = Some(format!("the execution grant {} was already redeemed", g.id)),
+                    None => refusal = Some("the approval of this action was already used".into()),
+                }
+            }
+            if refusal.is_some() && claimed {
+                let _ = store.settle_operation(&op.id);
+            } else if let Some(id) = &redeemed {
+                // The claim names the grant it redeemed.
+                let named = Operation { grant: Some(id.clone()), ..op.clone() };
+                if claimed && store.claim_operation(&named)?.is_err() {
+                    refusal = Some("the operation's claim was taken over".into());
+                }
             }
             journal.record(json!({
                 "kind": "dispatch",
                 "ticket": ticket.id,
                 "tool_call_id": ticket.tool_call_id,
                 "action_digest": ticket.action_digest,
+                "operation": claimed.then_some(&op.id),
                 "verdict": decision.verdict,
                 "reasons": decision.reasons.iter().map(|r| json!({"code": r.code, "verdict": r.verdict})).collect::<Vec<_>>(),
-                "approval_used": uses_approval && refusal.is_none(),
+                "grant": redeemed,
+                "grant_refused": grant_error,
+                "approval_used": redeemed.is_some(),
                 "refused": refusal,
             }));
-            if refusal.is_none()
-                && !ticket.targets.is_empty()
-                && let Some(id) = &ticket.tool_call_id
-            {
-                state.pending.retain(|p| &p.tool_call_id != id);
-                state.pending.push(Pending {
-                    tool_call_id: id.clone(),
-                    action_digest: ticket.action_digest.clone(),
-                    targets: ticket.targets.clone(),
-                    at: now,
-                });
-            }
-            refusal
-        })
+            Ok(refusal)
+        })?
     }
 
-    /// Records the outcome; a consequential command with an unknown outcome is held.
-    fn finish(&self, ticket: &Ticket, mut executed: Executed, now: u64) -> Executed {
-        if matches!(executed.outcome, Outcome::Unknown { .. }) && !ticket.targets.is_empty() {
-            let hold = Hold {
-                id: fresh_id("hold"),
-                session_id: ticket.session_id.clone(),
-                action_digest: ticket.action_digest.clone(),
-                targets: ticket.targets.clone(),
-                reason: match &executed.outcome {
-                    Outcome::Unknown { reason } => reason.clone(),
-                    _ => String::new(),
-                },
-                at: now,
-            };
-            match self.store.hold(&hold) {
-                Ok(()) => executed.hold = Some(hold.id),
-                Err(e) => executed.note(&format!(
-                    "the outcome is unknown and the hold could not be recorded: {e}"
-                )),
+    /// Records the outcome. A consequential command that did not complete is held:
+    /// killed, timed out or failed, its effects are unknown (an exit code does not
+    /// say what a shell command changed before it ended). A hold that cannot be
+    /// written leaves the ledger claim, which a later sweep holds.
+    pub(crate) fn finish(&self, ticket: &Ticket, mut executed: Executed, now: u64) -> Executed {
+        let op_id = operation_id(&ticket.session_id, ticket.tool_call_id.as_deref().unwrap_or(&ticket.id));
+        let unknown = match &executed.outcome {
+            Outcome::Unknown { reason } => Some(reason.clone()),
+            Outcome::Failed { code } => Some(format!(
+                "exited {code}; a failing command may still have applied effects"
+            )),
+            Outcome::Completed { .. } | Outcome::Refused { .. } => None,
+        };
+        let op = self.store.operation(&op_id);
+        let settled = match (&op, unknown) {
+            (Some(op), Some(reason)) if !op.targets.is_empty() => {
+                self.store.hold_operation(op, &reason, now).map(|h| {
+                    executed.hold = Some(h.id);
+                })
             }
+            (Some(op), _) => self.store.settle_operation(&op.id).map(|_| ()),
+            (None, _) => Ok(()),
+        };
+        if let Err(e) = settled {
+            executed.note(&format!(
+                "the outcome could not be settled in the ledger ({e}); the operation stays claimed and is held when its deadline passes"
+            ));
         }
         let outcome = serde_json::to_value(&executed.outcome).unwrap_or(Value::Null);
-        let recorded = self.store.with_session(&ticket.session_id, now, |state, journal| {
-            if let Some(id) = &ticket.tool_call_id {
-                state.pending.retain(|p| &p.tool_call_id != id);
-            }
+        let recorded = self.store.with_session(&ticket.session_id, now, |_, journal| {
             journal.record(json!({
                 "kind": "executed",
                 "ticket": ticket.id,
                 "tool_call_id": ticket.tool_call_id,
                 "action_digest": ticket.action_digest,
+                "operation": op.as_ref().map(|o| o.id.clone()),
                 "outcome": outcome,
                 "stdout_digest": contextos_contract::canonical::sha256_text(&String::from_utf8_lossy(&executed.stdout)),
                 "stderr_digest": contextos_contract::canonical::sha256_text(&String::from_utf8_lossy(&executed.stderr)),

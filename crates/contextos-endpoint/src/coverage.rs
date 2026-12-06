@@ -13,15 +13,28 @@ use serde_json::Value;
 
 use crate::hook::{EVENTS, is_ours};
 
+/// An integration's protection posture, best first (Tower reports the worst).
+/// See [`crate::posture`] for the prerequisites of each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-    /// Every event hooked for every tool, from managed settings.
+    /// Protected, and every shell command runs through the executor under a
+    /// confinement tried on this machine.
+    ConfinedExecutionVerified,
+    /// Every prerequisite passed, the enforcement probe included.
     Protected,
-    /// Hooked, but a user can remove the hooks, or some events or tools are missing.
-    Partial,
+    /// Hooked and enforcing, with a prerequisite failed or unverified (user-scope
+    /// hooks, a missing tool, fail-open, an outdated agent, no recent probe).
+    #[serde(alias = "partial")]
+    PartiallyProtected,
+    /// Hooked, with the policy in shadow mode: decisions are recorded, not enforced.
+    ObservationOnly,
+    /// Hooked, but the hooks are disabled, the policy invalid or expired, the state
+    /// directory unwritable, the probe failed or a configured confinement broken.
+    Degraded,
     /// No pre-tool hook: actions are not seen.
-    Unprotected,
+    #[serde(alias = "unprotected")]
+    NotInstalled,
     /// Installed, with no ContextOS integration.
     Unsupported,
 }
@@ -40,6 +53,8 @@ pub struct Integration {
     /// Each event and the settings scope that hooks it (`managed`, `user`,
     /// `project`, `local`), or none.
     pub events: Vec<EventCoverage>,
+    /// Each prerequisite of protection, with its state (see [`crate::posture`]).
+    pub checks: Vec<crate::posture::Check>,
     pub notes: Vec<String>,
 }
 
@@ -102,9 +117,10 @@ fn hooked(settings: &Value, event: &str) -> (bool, bool) {
     (present, all_tools)
 }
 
-/// The Claude Code integration's coverage, from settings documents by scope.
+/// The Claude Code integration's posture, from settings documents by scope and what
+/// the endpoint knows of the agent, the policy and itself.
 #[must_use]
-pub fn claude_code(files: &[(&'static str, Option<Value>)]) -> Integration {
+pub fn claude_code(files: &[(&'static str, Option<Value>)], env: &crate::posture::Environment) -> Integration {
     let mut notes = Vec::new();
     let mut events = Vec::new();
     let mut all_tools = true;
@@ -172,17 +188,21 @@ pub fn claude_code(files: &[(&'static str, Option<Value>)]) -> Integration {
                 .into(),
         );
     }
-    let status = match (&pre, disabled.is_empty()) {
-        (None, _) => Status::Unprotected,
-        (Some(_), false) => Status::Unprotected,
-        (Some(_), true) if all_managed && all_tools && managed_only => Status::Protected,
-        (Some(_), true) => Status::Partial,
+    let hooks = crate::posture::Hooks {
+        installed: pre.is_some(),
+        enabled: disabled.is_empty(),
+        managed: all_managed && managed_only,
+        all_tools,
+        fail_closed: blocks_on_failure(files),
+        outcome_events: post.is_some() && scope_of("PostToolUseFailure").is_some(),
     };
+    let (status, checks) = crate::posture::assess(hooks, env);
     Integration {
         agent: crate::hook::AGENT.into(),
         route: "hook".into(),
         status,
         events,
+        checks,
         notes,
     }
 }
@@ -211,6 +231,7 @@ pub fn unsupported(path: Option<&str>) -> Vec<Integration> {
             route: "none".into(),
             status: Status::Unsupported,
             events: Vec::new(),
+            checks: Vec::new(),
             notes: vec!["found on PATH; its actions are not seen by ContextOS".into()],
         })
         .collect()
@@ -220,7 +241,28 @@ pub fn unsupported(path: Option<&str>) -> Vec<Integration> {
 mod tests {
     use super::*;
     use crate::hook::settings_block;
+    use crate::posture::{Environment, Probe};
     use serde_json::json;
+
+    /// Everything outside the settings verified.
+    fn verified() -> Environment {
+        Environment {
+            agent_version: Some("2.1.337 (Claude Code)".into()),
+            enforce: true,
+            service: Ok(()),
+            probe: Some(Probe {
+                at: 10,
+                passed: true,
+                detail: "denied".into(),
+            }),
+            now: 20,
+            ..Environment::default()
+        }
+    }
+
+    fn claude_code(files: &[(&'static str, Option<Value>)]) -> Integration {
+        super::claude_code(files, &verified())
+    }
 
     fn with_hooks(extra: Value) -> Value {
         let mut doc = json!({"hooks": settings_block("/usr/local/bin/ctx endpoint hook claude-code", 30)});
@@ -237,6 +279,27 @@ mod tests {
             ("user", None),
         ];
         assert_eq!(claude_code(&files).status, Status::Protected);
+        // Without the failure setting the same managed install is not protected.
+        let mut open = with_hooks(json!({"allowManagedHooksOnly": true}));
+        for group in open["hooks"]["PreToolUse"].as_array_mut().unwrap() {
+            for hook in group["hooks"].as_array_mut().unwrap() {
+                hook.as_object_mut().unwrap().remove("onFailure");
+            }
+        }
+        let i = claude_code(&[("managed", Some(open))]);
+        assert_eq!(i.status, Status::PartiallyProtected);
+        let fail_closed = i.checks.iter().find(|c| c.name == "fail_closed").unwrap();
+        assert_eq!(fail_closed.state, crate::posture::CheckState::Failed);
+        // Unverified is not passed: no probe, no protection.
+        let files = [("managed", Some(with_hooks(json!({"allowManagedHooksOnly": true}))))];
+        let unprobed = super::claude_code(
+            &files,
+            &Environment {
+                probe: None,
+                ..verified()
+            },
+        );
+        assert_eq!(unprobed.status, Status::PartiallyProtected);
     }
 
     #[test]
@@ -264,15 +327,15 @@ mod tests {
     fn user_hooks_are_partial_and_missing_hooks_unprotected() {
         let files = [("managed", None), ("user", Some(with_hooks(json!({}))))];
         let i = claude_code(&files);
-        assert_eq!(i.status, Status::Partial);
+        assert_eq!(i.status, Status::PartiallyProtected);
         assert!(i.notes.iter().any(|n| n.contains("managed")));
         let files = [("managed", None), ("user", Some(json!({})))];
-        assert_eq!(claude_code(&files).status, Status::Unprotected);
+        assert_eq!(claude_code(&files).status, Status::NotInstalled);
         let files = [
             ("managed", None),
             ("user", Some(with_hooks(json!({"disableAllHooks": true})))),
         ];
-        assert_eq!(claude_code(&files).status, Status::Unprotected);
+        assert_eq!(claude_code(&files).status, Status::Degraded);
     }
 
     #[test]
@@ -281,6 +344,14 @@ mod tests {
             ("managed", Some(json!({"allowManagedHooksOnly": true}))),
             ("user", Some(with_hooks(json!({})))),
         ];
-        assert_eq!(claude_code(&files).status, Status::Unprotected);
+        assert_eq!(claude_code(&files).status, Status::NotInstalled);
+    }
+
+    #[test]
+    fn reports_from_older_endpoints_still_read() {
+        let old: Status = serde_json::from_value(json!("partial")).unwrap();
+        assert_eq!(old, Status::PartiallyProtected);
+        let old: Status = serde_json::from_value(json!("unprotected")).unwrap();
+        assert_eq!(old, Status::NotInstalled);
     }
 }

@@ -5,6 +5,66 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+Fixes for four failed probes in an independent review of v0.1.0-alpha.26 in the
+coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.md)).
+
+### Breaking
+
+- Approvals cover only what was reviewed. A decision's `ask` reasons are typed
+  obligations; `ctx endpoint approve` binds the approval to the obligations listed when
+  ContextOS asked and to the asking session (`--any-session` lifts the binding). An
+  obligation that arises later (a session label, an evaluator flag) asks again.
+  Before, an approval cleared every `ask` of its action. When several sessions were
+  asked about one action, `approve` needs `--session`.
+- `prior_outcome_unknown` and `operation_in_progress` are denied by the hook instead
+  of asked: no approval and no answer at the agent's permission prompt settles an
+  unknown outcome. Reconcile the hold (or set `[rules] unknown_outcome = "allow"` to
+  opt out of holds).
+- A consequential command that fails is held like one that was interrupted: an exit
+  code does not establish what a shell command changed before it ended. A repeat is
+  denied with `prior_outcome_unknown` until reconciled. So is a consequential command
+  run in the background, once its claim's deadline passes.
+- Once approvers are listed, `ctx endpoint reconcile` must be signed by one (it asks
+  for the passphrase like `approve`); evidence is required.
+- `ctx endpoint status` and fleet reports use new posture names:
+  `confined_execution_verified`, `protected`, `partially_protected`,
+  `observation_only`, `degraded`, `not_installed`, `unsupported`. `protected` now also
+  requires a supported Claude Code version, a valid enforcing policy, a writable state
+  directory and a passing `ctx endpoint verify` probe from the last 7 days. Tower
+  reads reports from older endpoints (`partial`, `unprotected`); upgrade Tower before
+  or with endpoints, since an older Tower rejects the new names.
+
+### Fixed
+
+- An executor ticket no longer runs after the approval it carried expired. Tickets
+  carry an execution grant (`contextos.endpoint.execution_grant.v1`) instead of
+  `approved: true`: the approval with its signature, bound to session, action,
+  resolution, policy and task authorization, verified again at dispatch against the
+  current trust file and revocations, and redeemed once. Tickets issued by earlier
+  versions with `approved: true` need a fresh approval.
+- An approval no longer authorizes a ticket after a hold on its target appeared.
+- An operation claimed before an executor crash is visible to every session. Allowed
+  consequential operations are claimed in an endpoint-wide ledger (`operations/` in
+  the state directory) before they run; abandoned claims become holds from any
+  session's next decision or `ctx endpoint recover`; the same exclusive change (a
+  push to one branch, a change to one environment) from another session is denied
+  with `operation_in_progress` while one is in flight. A hold that cannot be written
+  keeps its claim instead of being dropped, and an unreadable hold or ledger refuses
+  the decision. Pending actions recorded by earlier versions, in every session, move
+  to the ledger.
+- An executor ticket runs only from the session it was issued to, and revoking an
+  action digest stops a grant already issued for it.
+- Managed hooks without `"onFailure": "block"` are no longer reported as `protected`.
+
+### Added
+
+- `ctx endpoint verify`: sends the installed hook a synthetic destructive call and
+  records whether it was denied; `status` shows each posture prerequisite as
+  `passed`, `failed`, `unverified` or `not_applicable`.
+- `ctx endpoint recover`; `holds` also lists operations in flight.
+- `ctx endpoint revoke` takes an approval or grant id (`apr-…`) or an action digest as
+  well as a task authorization; revoked ids never authorize a dispatch.
+
 ## 0.1.0-alpha.26 - 2026-12-05
 
 Twenty-sixth alpha: Linux confinement for the coding-agent executor (bubblewrap, on

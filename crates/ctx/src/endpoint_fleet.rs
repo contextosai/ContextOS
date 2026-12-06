@@ -18,7 +18,7 @@ use contextos_endpoint::store::{Store, read_json, write_json};
 use serde_json::{Value, json};
 
 use crate::Failure;
-use crate::endpoint::{install_bundle, integrations, policy_state};
+use crate::endpoint::{install_bundle, policy_state};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -139,7 +139,7 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
         sent_at: now,
         version: env!("CARGO_PKG_VERSION").into(),
         policy: policy_report(endpoint, now),
-        integrations: integrations(None)
+        integrations: crate::endpoint_posture::integrations(None, endpoint)
             .into_iter()
             .map(|i| IntegrationReport {
                 agent: i.agent,

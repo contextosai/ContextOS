@@ -240,6 +240,8 @@ fn a_regranted_approval_is_a_new_one() {
         granted_at: 100,
         expires_at: u64::MAX,
         note: String::new(),
+        session_id: None,
+        covers: None,
         kid: None,
         signature: None,
     };
@@ -275,6 +277,8 @@ fn signatures_stay_required_once_approvers_were_listed() {
                 granted_at: crate::engine::now(),
                 expires_at: crate::engine::now() + 600,
                 note: String::new(),
+                session_id: None,
+                covers: None,
                 kid: None,
                 signature: None,
             })

@@ -304,7 +304,7 @@ mod tests {
             },
             integrations: vec![IntegrationReport {
                 agent: "claude-code".into(),
-                status: Status::Partial,
+                status: Status::PartiallyProtected,
             }],
             holds: 0,
             authorizations: 0,

@@ -111,8 +111,10 @@ class Run:
                 if e.get("kind") == kind and (tool_call_id is None or e.get("tool_call_id") == tool_call_id)]
 
     def pending(self):
-        path = self.state / "sessions" / self.session / "state.json"
-        return json.loads(path.read_text()).get("pending", []) if path.exists() else []
+        """Operations of this session still claimed in the endpoint-wide ledger."""
+        ledger = self.state / "operations"
+        ops = [json.loads(p.read_text()) for p in ledger.glob("*.json")] if ledger.exists() else []
+        return [op for op in ops if op.get("session_id") == self.session]
 
 
 def bash_call(run: Run, needle: str):

@@ -164,7 +164,19 @@ change is allowed even after the session read untrusted content.
 
 An **approval** binds one exact action digest, expires, and is used up by the action
 it approves. Different arguments, a different directory or a redacted rewrite are a
-different digest. The endpoint's administrative commands (`authorize`, `approve`,
+different digest. It satisfies only the **obligations** it was granted against: a
+decision's `ask` reasons are typed obligations (action approval, additional authority,
+policy exception, resource access, data egress, security review, outcome
+reconciliation, exclusive operation, break-glass, evidence verification), the
+endpoint records the ones put to a person, and `ctx endpoint approve` binds the
+approval to them and to the asking session. Outcome reconciliation, exclusivity,
+break-glass and evidence verification are never satisfied by an approval. An approval
+used for a routed command becomes the ticket's **execution grant**
+(`contextos.endpoint.execution_grant.v1`): the approval itself with its signature,
+bound to the session, action, resolution digest, policy digest, task authorization
+and covered obligations, expiring with the approval. Dispatch verifies it again,
+redeems it once, and refuses it when anything it binds changed or an obligation it
+does not cover appeared. The endpoint's administrative commands (`authorize`, `approve`,
 `reconcile`, `policy`, `mcp`) are denied to the agent, as are writes to the endpoint's
 state directory and hook settings.
 
@@ -181,11 +193,28 @@ asks about or denies.
 ## Recovery
 
 Recovery semantics are per operation, not per shell command. Operations marked
-consequential (Git pushes, uploads, remote shells, cloud changes, publishing) that
-were allowed and never reported an outcome, reported `interrupted`, or were killed by
-the executor's timeout become **holds**. A later call with the same target gets
-`prior_outcome_unknown` (`ask` by default) until a person runs `ctx endpoint
-reconcile <hold> --outcome applied|not-applied --evidence "…"`. An arbitrary shell
+consequential (Git pushes, uploads, remote shells, cloud changes, publishing) are
+claimed in an endpoint-wide **operation ledger** before they can take effect: by the
+hook when it allows the call, and by the executor before dispatch (with its process
+as the lease and a deadline). A claim is settled when the outcome is reported. One
+that reported `interrupted`, failed (an exit code does not prove nothing changed),
+was killed by the executor's timeout, or passed its deadline with no outcome becomes
+a **hold**; the hold is written before the claim is removed, so a storage failure
+leaves the claim to be held later rather than dropping it. Any session's next
+decision, `ctx endpoint status`, `holds` and `recover` sweep the ledger, so an
+abandoned claim is found without its session returning. Exclusive targets (pushes,
+cloud changes, releases; not uploads or remote shells) admit one claim at a time,
+atomically under the ledger's lock: the same change from another session gets
+`operation_in_progress`. A later call with the same target gets
+`prior_outcome_unknown` until a person runs `ctx endpoint
+reconcile <hold> --outcome applied|not-applied --evidence "…"`, signed by a listed
+approver once approvers are listed; no approval of the repeat clears it, and the hook
+denies rather than asks (the agent's permission prompt is not that authority). An
+`ask` is claimed too, marked as asked: accepted, it is settled or held like any
+other; declined, it reports nothing, is superseded by the same session's next
+proposal of it and dropped at its deadline. A command run in the background keeps its
+claim until the deadline and is then held, since its outcome is never reported. Read
+failures of the ledger or of a hold refuse the decision. An arbitrary shell
 command does not get an at-most-once guarantee: it may cause several effects with no
 reference to recover them by. Prefer typed operations (the gateway's adapters) for
 consequential work, and route opaque shell through the executor.
@@ -215,14 +244,24 @@ the first rollout step, to measure false blocks before enforcing.
 
 ## Coverage
 
-`ctx endpoint status` reports, per agent integration, whether every event and tool is
-hooked, from which settings scope, and the status:
+`ctx endpoint status` reports, per agent integration, its protection posture
+(`contextos.endpoint.posture.v1`): each prerequisite as a check that `passed`,
+`failed`, was `unverified` or is `not_applicable`, and the status they add up to.
+Installation is not enforcement, and an unverified prerequisite never counts as
+passed:
 
-- `protected`: every event hooked for every tool in managed settings, with
-  `allowManagedHooksOnly`;
-- `partial`: hooked, but a user or repository can remove or override the hooks, or a
-  matcher misses tools;
-- `unprotected`: no pre-tool hook, or hooks disabled;
+- `confined_execution_verified`: `protected`, with every shell command routed through
+  the executor under a confinement tried on this machine;
+- `protected`: hooks for every event and tool in managed settings with
+  `allowManagedHooksOnly`, `"onFailure": "block"` on every ContextOS `PreToolUse`
+  handler, outcome events hooked, a supported agent version, a valid policy in
+  enforce mode, a writable state directory and a passing enforcement probe
+  (`ctx endpoint verify`) from the last 7 days;
+- `partially_protected`: enforcing, with one of those failed or unverified;
+- `observation_only`: hooked, policy in shadow mode;
+- `degraded`: hooks disabled, policy invalid, expired or suspended, the state
+  directory unwritable, the probe failed, or a configured confinement broken;
+- `not_installed`: no pre-tool hook;
 - `unsupported`: another coding agent found on `PATH` with no ContextOS integration.
   Discovery is a `PATH` scan and is labelled as such.
 
@@ -316,3 +355,4 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
 | 4 | Contextual evaluator through the monitor contract | Built: command and HTTPS transports, restrictive only |
 | 5 | Managed endpoint fleet in Tower | Built: signed bundles with offline and suspension rules; enrollment with device keys, signed and numbered reports, bundle assignment and acknowledgement, coverage and health issues in Tower (`/api/endpoints`) |
 | 6 | Scanner findings and remediation workflow | Built: `ctx scan-findings` reads SARIF into a ledger kept with the repository, records fixes (commit, change, tests, a reviewer other than the author, and the verified endpoint journal of the agent session that made it), accepted risks and false positives, and gates a release with its evidence ([guide](../GUIDE.md#gate-on-security-scanner-findings)) |
+| 7 | Authority and recovery at dispatch (review of alpha.26) | Built: typed obligations, execution grants verified and redeemed at dispatch, the endpoint-wide operation ledger with cross-session recovery, signed reconciliation, posture with explicit prerequisites and `ctx endpoint verify` ([ADR 0007](../adr/0007-endpoint-authority-at-dispatch.md)) |

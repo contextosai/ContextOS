@@ -135,7 +135,7 @@ async fn devices_enroll_report_and_acknowledge_the_assigned_policy() {
         "POST",
         "/api/endpoints/report",
         "",
-        Some(report(&key, 1, None, Status::Partial)),
+        Some(report(&key, 1, None, Status::PartiallyProtected)),
     )
     .await;
     assert_eq!(status, 200, "{answer}");
@@ -145,11 +145,11 @@ async fn devices_enroll_report_and_acknowledge_the_assigned_policy() {
         "POST",
         "/api/endpoints/report",
         "",
-        Some(report(&key, 1, None, Status::Partial)),
+        Some(report(&key, 1, None, Status::PartiallyProtected)),
     )
     .await;
     assert_eq!(status, 409, "a replayed sequence is refused");
-    let mut tampered = report(&key, 2, None, Status::Partial);
+    let mut tampered = report(&key, 2, None, Status::PartiallyProtected);
     tampered["body"]["holds"] = json!(0);
     tampered["body"]["integrations"][0]["status"] = json!("protected");
     let (status, _) = call(&base, "POST", "/api/endpoints/report", "", Some(tampered)).await;
@@ -190,7 +190,7 @@ async fn devices_enroll_report_and_acknowledge_the_assigned_policy() {
         "POST",
         "/api/endpoints/report",
         "",
-        Some(report(&key, 2, None, Status::Partial)),
+        Some(report(&key, 2, None, Status::PartiallyProtected)),
     )
     .await;
     assert_eq!(answer["policy"], json!(bundle));

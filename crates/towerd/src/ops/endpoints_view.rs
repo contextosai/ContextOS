@@ -24,8 +24,9 @@ impl Device {
     }
 }
 
-/// The weakest coverage among the integrations ContextOS has, or `unprotected` when
-/// none is reported.
+/// The weakest posture among the integrations ContextOS has, or `not_installed`
+/// when none is reported. Enrolled devices are not the organization: coverage here
+/// says nothing of machines that never enrolled.
 pub fn coverage_of(integrations: &[IntegrationReport]) -> &'static str {
     let worst = integrations
         .iter()
@@ -33,9 +34,12 @@ pub fn coverage_of(integrations: &[IntegrationReport]) -> &'static str {
         .map(|i| i.status)
         .max();
     match worst {
+        Some(Status::ConfinedExecutionVerified) => "confined_execution_verified",
         Some(Status::Protected) => "protected",
-        Some(Status::Partial) => "partial",
-        _ => "unprotected",
+        Some(Status::PartiallyProtected) => "partially_protected",
+        Some(Status::ObservationOnly) => "observation_only",
+        Some(Status::Degraded) => "degraded",
+        _ => "not_installed",
     }
 }
 
@@ -54,8 +58,10 @@ fn issues(d: &Device, report: &Value, assigned: Option<&str>, stale: bool) -> Ve
     let integrations: Vec<IntegrationReport> =
         serde_json::from_value(report["integrations"].clone()).unwrap_or_default();
     match coverage_of(&integrations) {
-        "unprotected" => out.push("unprotected"),
-        "partial" => out.push("partial_coverage"),
+        "not_installed" => out.push("unprotected"),
+        "partially_protected" => out.push("partial_coverage"),
+        "observation_only" => out.push("observation_only"),
+        "degraded" => out.push("degraded"),
         _ => {}
     }
     if integrations.iter().any(|i| i.status == Status::Unsupported) {
@@ -156,7 +162,7 @@ mod tests {
             "policy": {"state": "active", "mode": "shadow", "bundle_digest": "sha256:old"},
             "integrations": [{"agent": "claude-code", "status": "partial"}, {"agent": "aider", "status": "unsupported"}]});
         let (rows, totals) = summarize(&[device(report.clone(), 1_000)], Some("sha256:new"), 1_100, 600);
-        assert_eq!(rows[0]["coverage"], "partial");
+        assert_eq!(rows[0]["coverage"], "partially_protected");
         assert_eq!(
             rows[0]["issues"],
             json!([
@@ -168,7 +174,7 @@ mod tests {
             ])
         );
         assert_eq!(rows[0]["policy"]["acknowledged"], false);
-        assert_eq!(totals["coverage"]["partial"], 1);
+        assert_eq!(totals["coverage"]["partially_protected"], 1);
 
         let (rows, _) = summarize(&[device(report, 1_000)], Some("sha256:old"), 5_000, 600);
         assert_eq!(rows[0]["policy"]["acknowledged"], true);
@@ -187,7 +193,7 @@ mod tests {
             status,
         };
         assert_eq!(coverage_of(&[r("claude-code", Status::Protected)]), "protected");
-        assert_eq!(coverage_of(&[r("aider", Status::Unsupported)]), "unprotected");
-        assert_eq!(coverage_of(&[]), "unprotected");
+        assert_eq!(coverage_of(&[r("aider", Status::Unsupported)]), "not_installed");
+        assert_eq!(coverage_of(&[]), "not_installed");
     }
 }

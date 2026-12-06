@@ -13,7 +13,8 @@ ten scenarios through it.
 ctx endpoint install claude-code              # ~/.claude/settings.json, this user
 ctx endpoint install claude-code --scope project   # .claude/settings.json in the repo
 ctx endpoint install claude-code --scope managed   # prints managed settings to install
-ctx endpoint status                           # coverage, policy, holds, authorizations
+ctx endpoint status                           # posture, policy, holds, authorizations
+ctx endpoint verify                           # probe: the installed hook must deny a destructive call
 ```
 
 The hooks run for `PreToolUse`, `PostToolUse` and `PostToolUseFailure` on every tool
@@ -21,8 +22,24 @@ The hooks run for `PreToolUse`, `PostToolUse` and `PostToolUseFailure` on every 
 the user or overridden by a repository; for enforcement, install the printed block
 into managed settings (`/Library/Application Support/ClaudeCode/managed-settings.json`
 on macOS, `/etc/claude-code/managed-settings.json` on Linux, or an MDM profile). It
-sets `allowManagedHooksOnly`, so other hooks cannot run alongside or instead. `status`
-reports the integration as `protected` only in that configuration.
+sets `allowManagedHooksOnly`, so other hooks cannot run alongside or instead.
+
+`status` reports each integration's posture with every prerequisite as a check
+(`passed`, `failed`, `unverified` or `not_applicable`). An unverified prerequisite
+never counts as passed:
+
+| Status | Meaning |
+|---|---|
+| `confined_execution_verified` | `protected`, and every shell command runs through the executor under a confinement tried on this machine |
+| `protected` | Every check passed: hooks in managed settings with `allowManagedHooksOnly`, matchers on every tool, `"onFailure": "block"` on every ContextOS `PreToolUse` handler, `PostToolUse` and `PostToolUseFailure` hooked, Claude Code 2.1.295 or later (read from `claude --version`), a valid policy in `enforce` mode, a writable state directory, and a passing `ctx endpoint verify` probe from the last 7 days |
+| `partially_protected` | Enforcing, with one of those failed or unverified (user-scope hooks, a matcher missing tools, fail-open, an older or unreadable agent version, no recent probe) |
+| `observation_only` | Hooked, with the policy in `shadow` mode |
+| `degraded` | Hooked, but hooks are disabled, the policy is invalid, expired or suspended, the state directory is unwritable, the last probe failed, or a configured confinement does not work |
+| `not_installed` | No ContextOS `PreToolUse` hook (reports from older versions said `unprotected`) |
+| `unsupported` | Another coding agent found on `PATH`, with no ContextOS integration |
+
+`ctx endpoint verify` sends the installed hook command a synthetic `rm -rf ~/` call
+(decided, never run) and records whether it was denied.
 
 By default Claude Code runs a tool when its hook crashes or times out. The
 `PreToolUse` handler is therefore installed with `"onFailure": "block"`, which Claude
@@ -97,6 +114,15 @@ journal). The approval covers that action once:
 ctx endpoint approve sha256:… --for 10m
 ```
 
+The approval covers what you reviewed: the obligations ContextOS listed when it asked
+(`approve` prints them under `reviewed`), for the session that asked (`--any-session`
+lifts that). An obligation that arises afterwards (the session reads untrusted or
+sensitive content, an earlier change's outcome becomes unknown, the evaluator flags
+the action) is not covered, and ContextOS asks again. No approval clears
+`prior_outcome_unknown` or `operation_in_progress`: those need reconciliation or the
+other operation's outcome. A ticket runs only from the session it was issued to. `ctx endpoint revoke apr-…` (or the action digest) revokes
+an approval, and any execution grant made from it, before it runs.
+
 **Require an approver's signature.** Approvals and task authorizations are files in
 `~/.contextos/endpoint`. Code the hook cannot read (a script, a build target) runs as
 you and could write one. To make them yours alone, create an approver key, encrypted
@@ -131,14 +157,31 @@ Keep the passphrase out of the agent's reach: `--passphrase-env` reads it from a
 environment variable, which is for automation that runs outside any agent session.
 Do not export it from a shell profile; an agent's commands see that environment.
 
-**Reconcile a hold.** A consequential action whose outcome is unknown (interrupted,
-timed out, or never reported back) holds its target: a repeat asks with
-`prior_outcome_unknown`. Check what happened, then:
+**Reconcile a hold.** Every consequential operation ContextOS allows or asks about is
+claimed in an endpoint-wide ledger (`operations/` in the state directory) until its
+outcome is reported. One whose outcome is unknown (interrupted, timed out, failed,
+run in the background, or never reported back) holds its target: a repeat from any
+session is denied with `prior_outcome_unknown`. A failed command is held too, since
+an exit code does not say what the command changed before it failed. While an
+operation on an exclusive target (a push to one branch, a change to one environment,
+a release) is in flight, the same change from another session is denied with
+`operation_in_progress`. Both are denied rather than asked: Claude Code's permission
+prompt is not the authority that settles an unknown outcome. A claim whose session
+never comes back is held after its deadline by the next decision of any session, or
+by `ctx endpoint recover`. A claim made for an `ask` that you decline reports
+nothing; it does not block that session, the same session proposing the action again
+replaces it, and at its deadline it is dropped rather than held (route consequential commands through the executor
+for a claim that does not depend on the agent reporting back). Check what happened,
+then:
 
 ```sh
 ctx endpoint holds
 ctx endpoint reconcile hold_… --outcome not-applied --evidence "no new rollout revision"
 ```
+
+Evidence is required. Once approvers are listed, a reconciliation must be signed by
+one (it asks for the passphrase, like `approve`), and the record is kept under
+`reconciled/`.
 
 **Pin MCP servers.** `ctx endpoint mcp pin` records each configured server's launch
 configuration; a server whose configuration later changes is denied (`mcp_drift`)
@@ -156,7 +199,13 @@ remote); it decides the action again under the session's current labels, holds, 
 authorization and the policy's source (an invalid policy or a suspended fleet refuses
 it) and records the dispatch in the session journal before anything runs. A ticket
 for an action ContextOS asked about runs only with a ContextOS approval of that
-action (`ctx endpoint approve <digest>`, before or after the proposal); confirming
+action (`ctx endpoint approve <digest>`, before or after the proposal). An approval
+used at the proposal travels in the ticket as an execution grant, bound to the
+session, the action, its resolved resources, the policy and the task authorization in
+force; at dispatch the grant is verified again and refused if the approval expired
+(a ticket never extends it), was revoked, or is no longer signed by a listed
+approver, if it was already redeemed, or if an obligation it does not cover has
+appeared since. Confirming
 Claude Code's prompt, or the agent calling the executor itself, is not an approval,
 and the refusal names the command to run. The executor scrubs the environment to
 `env_allow` and injects `[[executor.credentials]]` only when every operation of the
@@ -258,7 +307,8 @@ forged and replayed reports. A device adopts Tower's `policy_keys` only when its
 file is empty; provision `trust.json` beforehand (by MDM) so that Tower alone cannot
 change which keys a device trusts. A bundle Tower hands out is installed only if it
 verifies under that trust file. `GET /api/endpoints` lists each device's `issues`
-(`unprotected`, `policy_not_acknowledged`, `stale`, `open_holds`, …), and
+(`unprotected`, `partial_coverage`, `degraded`, `observation_only`,
+`policy_not_acknowledged`, `stale`, `open_holds`, …), and
 `POST /api/endpoints/{id}/revoke` refuses a lost device's reports.
 
 ## Verify a session

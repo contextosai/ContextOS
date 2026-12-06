@@ -16,6 +16,7 @@ mod endpoint;
 mod endpoint_approver;
 mod endpoint_args;
 mod endpoint_fleet;
+mod endpoint_posture;
 mod evidence_pack;
 mod flow_presets;
 mod import_cerbos;

@@ -115,6 +115,14 @@ impl OpKind {
         )
     }
 
+    /// Consequential operations on a shared target that must not run twice at once
+    /// (a push to one branch, a change to one environment, a release). Uploads and
+    /// remote shells may legitimately run side by side.
+    #[must_use]
+    pub fn exclusive(self) -> bool {
+        self.consequential() && !matches!(self, Self::NetworkUpload | Self::RemoteShell)
+    }
+
     /// Operations that send data off the machine.
     #[must_use]
     pub fn egress(self) -> bool {

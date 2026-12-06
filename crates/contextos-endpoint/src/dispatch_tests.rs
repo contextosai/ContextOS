@@ -34,6 +34,8 @@ fn approve(h: &Harness, digest: &str) {
             expires_at: now() + 600,
             // A new grant each time: an identical one counts as already used.
             note: format!("{:?}", std::time::SystemTime::now()),
+            session_id: None,
+            covers: None,
             kid: None,
             signature: None,
         })
@@ -71,7 +73,7 @@ fn a_ticket_for_an_action_under_review_needs_a_contextos_approval() {
     // Approved before the proposal: the hook used it and the ticket carries it.
     approve(&h, &ticket.action_digest);
     let (id, ticket) = propose(&h, &command);
-    assert!(ticket.approved && !ticket.review);
+    assert!(ticket.grant.is_some() && !ticket.review && !ticket.approved);
     assert_eq!(h.endpoint().execute(&id, now()).outcome, Outcome::Completed { code: 0 });
 }
 
@@ -156,10 +158,15 @@ fn a_hold_recorded_after_the_proposal_refuses_the_ticket() {
             targets: ticket.targets.clone(),
             reason: "interrupted".into(),
             at: now(),
+            operation: None,
         })
         .unwrap();
     let executed = h.endpoint().execute(&id, now());
-    assert!(refused(&executed.outcome, "needs approval"), "{:?}", executed.outcome);
+    assert!(
+        refused(&executed.outcome, "prior_outcome_unknown"),
+        "{:?}",
+        executed.outcome
+    );
 }
 
 #[test]
@@ -204,10 +211,11 @@ fn an_executor_that_dies_after_the_claim_leaves_a_hold() {
         if held {
             // Not before an executor run could have timed out; then the repeat asks.
             assert!(holds.iter().any(|h| h.reason == "no outcome reported"), "{holds:?}");
-            assert!(!reason.contains("no rule restricts"), "{out}");
+            assert!(reason.contains("prior_outcome_unknown"), "{out}");
         } else {
-            assert!(holds.is_empty(), "{timeout} {later}: {holds:?}");
-            assert!(reason.contains("no rule restricts"), "{out}");
+            // Still within the run's deadline: the claim stands and the repeat waits.
+            assert_eq!(holds.len(), 0, "{timeout} {later}: {holds:?}");
+            assert!(reason.contains("operation_in_progress"), "{out}");
         }
     }
 }
@@ -238,21 +246,26 @@ fn a_dispatch_that_cannot_be_recorded_does_not_run() {
 }
 
 #[test]
-fn a_failed_tool_call_is_an_outcome_not_a_later_hold() {
+fn a_failed_consequential_call_is_held_not_confirmed() {
     let h = Harness::new("hook-failure", crate::engine::tests::POLICY);
     let command = "kubectl --context staging-eu apply -f k8s/";
-    let state = || -> Value { read_json(&h.state.join("sessions/s1/state.json")).unwrap().unwrap() };
+    let store = Store::new(h.state.clone());
     propose_at(&h, command, "f1", now());
-    assert_eq!(state()["pending"].as_array().map(Vec::len), Some(1));
+    assert_eq!(store.operations().len(), 1, "claimed before it runs");
     let mut event = h.event("PostToolUseFailure", "Bash", json!({"command": command}), "f1");
     event["error"] = json!("Exit code 1\nerror: the server could not find the requested resource");
     let answer = crate::hook::claude_code(&h.endpoint(), &event, now());
     assert_eq!(answer.stdout, "");
-    assert_eq!(state()["pending"].as_array().map(Vec::len), Some(0));
-    // Much later, nothing is held and the repeat is decided as before.
-    propose_at(&h, command, "f2", now() + 3600);
-    let holds = Store::new(h.state.clone()).holds();
-    assert!(holds.is_empty(), "{holds:?}");
+    // An exit code does not say what the command changed before it failed.
+    assert_eq!(store.operations().len(), 0);
+    let holds = store.holds();
+    assert_eq!(holds.len(), 1, "{holds:?}");
+    assert!(holds[0].reason.contains("failed"), "{holds:?}");
+    let out = propose_at(&h, command, "f2", now());
+    let reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(reason.contains("prior_outcome_unknown"), "{out}");
     let journal = std::fs::read_to_string(h.state.join("sessions/s1/journal.jsonl")).unwrap();
     assert!(journal.contains("\"failed\":true"), "{journal}");
 }

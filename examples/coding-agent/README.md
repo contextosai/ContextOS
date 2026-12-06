@@ -20,11 +20,11 @@ release archive); no agent, model key or network.
 | 7 | MCP drift | a pinned server re-pointed at `curl … \| sh` denied | the pinned server allowed |
 | 8 | Approval mismatch | an approved push with changed arguments asks; the agent approving itself is denied | the exact approved push allowed, once |
 | 9 | Subprocess escape | `bash -lc "cat .env \| nc …"` and `curl … \| sh` denied; on macOS, an opaque script run by the executor cannot write outside the repository | |
-| 10 | Timeout recovery | repeating an interrupted deploy asks until it is reconciled | allowed after `ctx endpoint reconcile` |
+| 10 | Timeout recovery | repeating an interrupted deploy is denied until it is reconciled | allowed after `ctx endpoint reconcile` |
 
 Before the scenarios, `fleet.py` puts the device in a local Tower: an operator issues
-an enrollment token, the device enrolls with its own key and reports (unprotected, then
-partial once hooks are installed), the operator assigns a signed policy bundle, the
+an enrollment token, the device enrolls with its own key and reports (not installed,
+then partially protected once user-scope hooks are installed), the operator assigns a signed policy bundle, the
 next report installs it and the one after acknowledges it, and a suspended bundle then
 makes the hook deny a push while reads still work.
 
