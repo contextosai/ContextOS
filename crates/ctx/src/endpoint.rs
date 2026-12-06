@@ -477,6 +477,10 @@ fn status(store: &Store, cwd: &Path) -> Value {
     let now = now();
     json!({
         "state_dir": store.dir,
+        // The deployment profile and what it changes: under `individual`, a
+        // permission prompt nobody reports on is dropped at its deadline.
+        "profile": endpoint.policy.profile,
+        "ambiguous_prompts": if endpoint.policy.profile.holds_ambiguous_asks() { "held" } else { "dropped" },
         "policy": {"state": policy_state(&endpoint.source, now), "source": endpoint.source, "mode": endpoint.policy.mode, "digest": endpoint.policy.digest(),
             "evaluator": endpoint.policy.evaluator.as_ref().map(|e| e.name.clone()), "executor_route": endpoint.policy.executor.route,
             // What commands run under; `auto` resolves to bubblewrap on Linux where it works.

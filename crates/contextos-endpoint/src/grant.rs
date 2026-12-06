@@ -113,7 +113,7 @@ impl ExecutionGrant {
         if !crate::approver::approval_valid(a, &store.approvers()) {
             return Err("the approval is not signed by an approver the trust file lists now".into());
         }
-        if store.revoked(&self.id) || store.revoked(&self.action_digest) {
+        if store.revoked(&self.id) || store.approval_revoked(&self.approval) {
             return Err(format!("the approval {} was revoked", self.id));
         }
         if let Some(auth) = &self.authorization {

@@ -14,6 +14,7 @@ mod git;
 mod interp;
 mod net;
 mod publish;
+pub mod resource_id;
 mod runs;
 mod words;
 
@@ -66,7 +67,17 @@ pub struct Analysis {
 
 impl Analysis {
     pub fn op(&mut self, kind: OpKind, target: Option<String>, evidence: Evidence) {
-        let op = Operation { kind, target, evidence };
+        self.op_on(kind, target, None, evidence);
+    }
+
+    /// An operation on `target` (policy's name) whose resource is `identity`.
+    pub fn op_on(&mut self, kind: OpKind, target: Option<String>, identity: Option<String>, evidence: Evidence) {
+        let op = Operation {
+            kind,
+            target,
+            identity,
+            evidence,
+        };
         if !self.operations.contains(&op) {
             self.operations.push(op);
         }

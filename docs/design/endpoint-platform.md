@@ -110,7 +110,9 @@ test corpus; IPC fuzzing; latency report; service-down behaviour tests per profi
 Separate the agent-writable workspace from trusted state (policy and trust anchors,
 grants and redemption markers, the ledger, device keys, telemetry spool), owned by the
 service identity so that an unconfined agent running as the developer cannot write
-it. Profiles: **individual** (today's layout), **managed** (service-owned state, signed
+it. The policy's `profile` already exists
+([ADR-0008](../adr/0008-operation-attempts-and-resource-identity.md)): today it only
+decides whether an unanswered permission prompt is held. Profiles: **individual** (today's layout), **managed** (service-owned state, signed
 policy required, verified fail-closed integration, fleet reporting), **high-assurance**
 (confined agent execution, brokered credentials, mandatory ledger, no silent fallback
 to unconfined execution). The threat model gains rows for an ordinary user, an

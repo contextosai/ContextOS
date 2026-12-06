@@ -221,6 +221,10 @@ pub struct Ticket {
     /// policy, verified again and redeemed at dispatch (see [`crate::grant`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<crate::grant::ExecutionGrant>,
+    /// The ledger attempt the executor holds once it claimed the ticket: set at
+    /// dispatch, never read from the ticket file.
+    #[serde(skip)]
+    pub attempt: Option<String>,
 }
 
 /// What happened when the executor ran a command.
@@ -430,6 +434,7 @@ pub(crate) mod tests {
             review: false,
             approved: false,
             grant: None,
+            attempt: None,
         }
     }
 

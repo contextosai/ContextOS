@@ -33,6 +33,12 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   directory and a passing `ctx endpoint verify` probe from the last 7 days. Tower
   reads reports from older endpoints (`partial`, `unprotected`); upgrade Tower before
   or with endpoints, since an older Tower rejects the new names.
+- Operation claims and holds name resources by canonical identity
+  (`git:<host>/<path>#refs/heads/<branch>`, `k8s:<server>`,
+  `aws:<account>:<region>:<service>`) instead of the label a command used, and the
+  identity is part of the resolution digest: tickets issued before upgrading for a Git
+  push or a cloud change are refused at dispatch and need proposing again. Holds
+  recorded by label still match.
 
 ### Fixed
 
@@ -55,6 +61,24 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 - An executor ticket runs only from the session it was issued to, and revoking an
   action digest stops a grant already issued for it.
 - Managed hooks without `"onFailure": "block"` are no longer reported as `protected`.
+- A tool event delivered again can no longer dispatch an operation twice. Each claim
+  is an attempt with its own id and generation; a second ticket for one tool call, or
+  its event while the executor runs it, is refused (`duplicate_delivery`), its event
+  after it ended is refused (`replayed_tool_call`), and only an attempt's own outcome
+  settles or holds it.
+- Two remotes of one repository (including `pushurl`, `insteadOf` and
+  `pushInsteadOf`), two kubeconfig contexts of one cluster (or `--server`/`--cluster`)
+  or two AWS profiles of one account no longer claim the same resource independently;
+  two repositories whose remotes are both called `origin` no longer block each other.
+  AWS access keys in the environment now take precedence over `AWS_PROFILE`, as in the
+  AWS CLI: with both set, the target is `environment-credentials:<service>` and rules
+  naming the profile no longer match.
+- Revoking an action digest voids every approval of it granted until then on every
+  route, the hook included, not only when revoked through `ctx endpoint revoke`; the
+  executor checks revocation once more after redeeming a grant.
+- Under `profile = "managed"` or `"high_assurance"`, a permission prompt whose answer
+  and outcome are never reported is held instead of dropped (Claude Code reports no
+  event for a declined prompt).
 - Canonical JSON refuses objects with the keys `$serde_json::private::RawValue` and
   `$serde_json::private::Number`. In builds where `serde_json` reserves them, the
   canonical text of such an object did not parse back, so a digest could be computed
@@ -63,6 +87,8 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 
 ### Added
 
+- `profile` in the endpoint policy (`individual`, `managed`, `high_assurance`),
+  shown by `ctx endpoint status` with what it does to unanswered prompts.
 - `ctx endpoint verify`: sends the installed hook a synthetic destructive call and
   records whether it was denied; `status` shows each posture prerequisite as
   `passed`, `failed`, `unverified` or `not_applicable`.

@@ -317,12 +317,44 @@ impl Default for Mcp {
     }
 }
 
+/// The deployment profile: which guarantees the endpoint must keep, and what it
+/// may do when it cannot establish them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    /// A developer's own machine and configuration: local decisions, documented
+    /// limits (an unanswered permission prompt is dropped at its deadline).
+    #[default]
+    Individual,
+    /// Organisation-controlled policy: ambiguous outcomes are held, never assumed.
+    Managed,
+    /// Managed, and consequential commands must run confined through the executor.
+    HighAssurance,
+}
+
+impl Profile {
+    /// Whether an `ask` that is never answered or reported back becomes a hold:
+    /// Claude Code reports no event when a person declines its permission prompt,
+    /// so a missing report cannot establish that nothing ran.
+    #[must_use]
+    pub fn holds_ambiguous_asks(self) -> bool {
+        self != Self::Individual
+    }
+
+    #[must_use]
+    pub fn is_individual(&self) -> bool {
+        *self == Self::Individual
+    }
+}
+
 /// The policy document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
     #[serde(default)]
     pub id: String,
+    #[serde(default, skip_serializing_if = "Profile::is_individual")]
+    pub profile: Profile,
     #[serde(default)]
     pub mode: Mode,
     #[serde(default)]

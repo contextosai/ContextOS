@@ -211,8 +211,15 @@ reconcile <hold> --outcome applied|not-applied --evidence "…"`, signed by a li
 approver once approvers are listed; no approval of the repeat clears it, and the hook
 denies rather than asks (the agent's permission prompt is not that authority). An
 `ask` is claimed too, marked as asked: accepted, it is settled or held like any
-other; declined, it reports nothing, is superseded by the same session's next
-proposal of it and dropped at its deadline. A command run in the background keeps its
+other; declined, it reports nothing (Claude Code has no hook event for a declined
+prompt), is superseded by the same session's next proposal of it and, at its
+deadline, dropped under the `individual` profile or held under `managed` and
+`high_assurance`. Claims name resources by canonical identity (a repository's
+normalized URL and branch, a cluster's API server, an AWS account, region and
+service), so aliases share a claim. Each claim is an attempt of its tool call with
+its own id and generation: the same event delivered again gets the existing claim, a
+second ticket or a late replay is refused, and only an attempt's own outcome ends it
+([ADR-0008](../adr/0008-operation-attempts-and-resource-identity.md)). A command run in the background keeps its
 claim until the deadline and is then held, since its outcome is never reported. Read
 failures of the ledger or of a hold refuse the decision. An arbitrary shell
 command does not get an at-most-once guarantee: it may cause several effects with no

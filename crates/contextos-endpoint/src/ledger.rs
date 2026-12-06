@@ -20,7 +20,20 @@
 //!
 //! Exclusive targets (see [`OpKind::exclusive`](crate::observation::OpKind::exclusive))
 //! admit one in-flight operation at a time; a claim on one that another operation
-//! holds is refused atomically under the ledger's lock.
+//! holds is refused atomically under the ledger's lock. Targets are canonical
+//! resource identities where the analysis resolved one, so aliases of one
+//! repository or cluster share claims and holds.
+//!
+//! One tool call is one logical operation (its id is derived from the session and
+//! the tool call). Each claim of it is an **attempt** with its own id and a
+//! **generation**: the hook claims generation 0; the executor taking it over for
+//! dispatch claims the next. A claim for a tool call that is already claimed is
+//! the same event delivered again (the hook's claim stands, nothing is replaced) or
+//! a duplicate (a second ticket, or a hook event while the executor runs it), which
+//! is refused. Settling, holding and naming a grant require the attempt's id, so a
+//! refused or stale attempt never settles the one that runs. A tool call that ended
+//! (settled, held, refused or dropped) leaves a terminal record: delivering its
+//! event again later is a replay and is refused.
 
 use std::path::PathBuf;
 
@@ -29,6 +42,9 @@ use serde::{Deserialize, Serialize};
 use crate::store::{Hold, Lock, Store, list, list_strict, safe, write_json};
 
 pub const OPERATION_SCHEMA: &str = "contextos.endpoint.operation.v1";
+
+/// How long a finished tool call is remembered, to refuse its event delivered again.
+pub const TERMINAL_KEEP_SECS: u64 = 30 * 86_400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,14 +63,21 @@ pub enum Via {
 }
 
 /// A consequential operation whose outcome is not yet known.
+// Independent flags of a persisted record, each with its own serde default.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Operation {
     pub id: String,
     pub session_id: String,
     pub tool_call_id: String,
     pub action_digest: String,
-    /// Targets of its consequential operations, for holds.
+    /// Resources of its consequential operations (canonical identities where
+    /// resolved), for holds.
     pub targets: Vec<String>,
+    /// The same operations as policy names them (`origin/main`): holds recorded
+    /// before identities named targets this way, and still match them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<String>,
     /// The targets no other operation may claim while this one is in flight.
     #[serde(default)]
     pub exclusive: Vec<String>,
@@ -75,9 +98,54 @@ pub struct Operation {
     pub detached: bool,
     /// Claimed on an `ask`: it runs only if the person accepts at the agent's
     /// prompt, and a declined prompt reports nothing. The same session proposing the
-    /// same action again supersedes it, and at its deadline it is dropped, not held.
+    /// same action again supersedes it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asked: bool,
+    /// What an asked claim becomes when nothing is reported by its deadline: a hold
+    /// (managed and high-assurance profiles: acceptance and execution cannot be
+    /// excluded), or dropped (individual profile, a weaker guarantee).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub silence_holds: bool,
+    /// This claim's attempt: required to settle, hold or rename it.
+    #[serde(default)]
+    pub attempt: String,
+    /// 0 for the hook's claim; each takeover (the executor dispatching) adds one.
+    #[serde(default)]
+    pub generation: u64,
+    /// The event carried no tool call id, so the id is derived from the action:
+    /// a later identical command is a new call, not a replay, and leaves no
+    /// terminal record.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub derived_id: bool,
+}
+
+/// How a tool call ended, kept so that its event delivered again is recognised.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Terminal {
+    pub id: String,
+    pub attempt: String,
+    /// `completed`, `held`, `refused` or `dropped`.
+    pub outcome: String,
+    pub at: u64,
+}
+
+/// A fresh attempt id.
+fn new_attempt() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let seed = format!(
+        "{nanos}\n{}\n{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    );
+    let hash = contextos_contract::canonical::sha256_text(&seed);
+    format!(
+        "att-{}",
+        hash.trim_start_matches("sha256:").get(..20).unwrap_or_default()
+    )
 }
 
 impl Operation {
@@ -124,6 +192,11 @@ pub enum Conflict {
     InFlight(Operation),
     /// One of its targets is held with an unknown outcome.
     Held(Hold),
+    /// The same tool call is claimed by an attempt this one may not replace: its
+    /// event delivered again while the executor runs it, or a second ticket.
+    Duplicate(Operation),
+    /// The same tool call already ended: delivering it again is a replay.
+    Replayed(Terminal),
 }
 
 impl Conflict {
@@ -147,7 +220,28 @@ impl Conflict {
                     h.id
                 ),
             ),
+            Self::Duplicate(o) => (
+                "duplicate_delivery",
+                format!(
+                    "tool call {} of session {} is already claimed (attempt {}, generation {}); one tool call runs once",
+                    o.tool_call_id, o.session_id, o.attempt, o.generation
+                ),
+            ),
+            Self::Replayed(t) => (
+                "replayed_tool_call",
+                format!(
+                    "tool call {} already ended ({}); one tool call runs once",
+                    t.id, t.outcome
+                ),
+            ),
         }
+    }
+
+    /// Whether `[rules] unknown_outcome = "allow"` waives it: unknown outcomes and
+    /// exclusivity, never a duplicate or replay of one tool call.
+    #[must_use]
+    pub fn waivable(&self) -> bool {
+        matches!(self, Self::InFlight(_) | Self::Held(_))
     }
 }
 
@@ -170,6 +264,46 @@ impl Store {
         self.ledger_dir().join(format!("{}.json", safe(id)))
     }
 
+    fn terminal_path(&self, id: &str) -> PathBuf {
+        self.dir.join("operations-ended").join(format!("{}.json", safe(id)))
+    }
+
+    /// How the tool call `id` ended, if it did; an unreadable record is an error.
+    pub fn terminal_checked(&self, id: &str) -> Result<Option<Terminal>, String> {
+        crate::store::read_json(&self.terminal_path(id))
+    }
+
+    /// [`Self::terminal_checked`], with an unreadable record as none.
+    #[must_use]
+    pub fn terminal(&self, id: &str) -> Option<Terminal> {
+        self.terminal_checked(id).ok().flatten()
+    }
+
+    /// Records how `op` ended, then removes its claim. Called under the ledger lock.
+    fn end_locked(&self, op: &Operation, outcome: &str, now: u64) -> Result<(), String> {
+        if !op.derived_id {
+            let terminal = Terminal {
+                id: op.id.clone(),
+                attempt: op.attempt.clone(),
+                outcome: outcome.into(),
+                at: now,
+            };
+            write_json(&self.terminal_path(&op.id), &terminal)?;
+        }
+        match std::fs::remove_file(self.operation_path(&op.id)) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("operation {}: {e}", op.id)),
+        }
+    }
+
+    /// The claim `id` if it is `attempt`'s; `Ok(None)` when another attempt holds it
+    /// or there is none.
+    fn own_locked(&self, id: &str, attempt: &str) -> Result<Option<Operation>, String> {
+        let current: Option<Operation> = crate::store::read_json(&self.operation_path(id))?;
+        Ok(current.filter(|o| o.attempt == attempt))
+    }
+
     /// Every operation in flight that could be read, from every session.
     #[must_use]
     pub fn operations(&self) -> Vec<Operation> {
@@ -181,38 +315,88 @@ impl Store {
         list_strict(&self.ledger_dir())
     }
 
-    /// Records `op` (replacing its own earlier claim) unless, under the ledger's
-    /// lock, another in-flight operation holds one of its exclusive targets or one of
-    /// its targets is held: `Ok(Err(conflict))` says which. Checking holds here
-    /// closes the gap between a decision reading holds and its claim.
-    pub fn claim_operation(&self, op: &Operation) -> Result<Result<(), Conflict>, String> {
+    /// Claims `op` unless, under the ledger's lock, its tool call already ended or
+    /// is claimed by an attempt it may not replace, another in-flight operation
+    /// holds one of its exclusive targets, or one of its targets is held:
+    /// `Ok(Err(conflict))` says which. With `waive`, the last two (the only
+    /// [waivable](Conflict::waivable) ones) do not refuse the claim: it is recorded
+    /// all the same, so a duplicate of it is still recognised. On success returns
+    /// the claim as recorded, with its attempt id: the hook's own claim when the
+    /// same event arrives again, or a new attempt (the next generation when the
+    /// executor takes the hook's claim over for dispatch).
+    pub fn claim_operation(&self, op: &Operation, waive: bool) -> Result<Result<Operation, Conflict>, String> {
         let _lock = Lock::acquire(&self.ledger_dir())?;
-        if let Some(other) = self.operations_checked()?.into_iter().find(|o| {
-            o.id != op.id && !o.yields_to(&op.session_id) && o.exclusive.iter().any(|t| op.exclusive.contains(t))
-        }) {
-            return Ok(Err(Conflict::InFlight(other)));
+        if let Some(ended) = self.terminal_checked(&op.id)? {
+            return Ok(Err(Conflict::Replayed(ended)));
         }
-        if let Some(hold) = self.holds_checked()?.into_iter().find(|h| {
-            h.operation.as_deref() != Some(op.id.as_str()) && h.targets.iter().any(|t| op.targets.contains(t))
-        }) {
-            return Ok(Err(Conflict::Held(hold)));
-        }
-        write_json(&self.operation_path(&op.id), op)?;
-        // Earlier unanswered proposals of the same action in this session are
-        // superseded by this one.
-        for old in self.operations_checked()? {
-            if old.id != op.id && old.superseded_by(&op.session_id, &op.action_digest) {
-                let _ = std::fs::remove_file(self.operation_path(&old.id));
+        let mut op = op.clone();
+        let current: Option<Operation> = crate::store::read_json(&self.operation_path(&op.id))?;
+        if let Some(current) = current {
+            let same = current.action_digest == op.action_digest;
+            match (op.via, current.via) {
+                (Via::Hook, Via::Hook) if same => return Ok(Ok(current)),
+                (Via::Executor, Via::Hook) if same => {
+                    op.generation = current.generation + 1;
+                    op.derived_id = current.derived_id;
+                }
+                _ => return Ok(Err(Conflict::Duplicate(current))),
             }
         }
-        Ok(Ok(()))
+        if !waive {
+            // Claims recorded before identities name exclusive targets by label.
+            let mine = |t: &String| op.exclusive.contains(t) || op.labels.contains(t);
+            if let Some(other) = self
+                .operations_checked()?
+                .into_iter()
+                .find(|o| o.id != op.id && !o.yields_to(&op.session_id) && o.exclusive.iter().any(mine))
+            {
+                return Ok(Err(Conflict::InFlight(other)));
+            }
+            if let Some(hold) = self.holds_checked()?.into_iter().find(|h| {
+                h.operation.as_deref() != Some(op.id.as_str())
+                    && h.targets
+                        .iter()
+                        .any(|t| op.targets.contains(t) || op.labels.contains(t))
+            }) {
+                return Ok(Err(Conflict::Held(hold)));
+            }
+        }
+        op.attempt = new_attempt();
+        write_json(&self.operation_path(&op.id), &op)?;
+        // Earlier unanswered proposals of the same action in this session are
+        // superseded by this one, and end as such (their event delivered again is a
+        // replay). Where unanswered prompts are held, they stay: the earlier one may
+        // have been accepted and run without a report.
+        for old in self.operations_checked()? {
+            if old.id != op.id && old.superseded_by(&op.session_id, &op.action_digest) && !old.silence_holds {
+                // Failing to end it is safe: it stays claimed, and is dropped (or
+                // held) at its deadline. The new claim stands either way.
+                let _ = self.end_locked(&old, "superseded", op.claimed_at);
+            }
+        }
+        Ok(Ok(op))
+    }
+
+    /// Names the grant `attempt` redeemed on its claim; `false` if the claim is no
+    /// longer that attempt's.
+    pub fn name_grant(&self, id: &str, attempt: &str, grant: &str) -> Result<bool, String> {
+        let _lock = Lock::acquire(&self.ledger_dir())?;
+        let Some(mut op) = self.own_locked(id, attempt)? else {
+            return Ok(false);
+        };
+        op.grant = Some(grant.into());
+        write_json(&self.operation_path(id), &op).map(|()| true)
     }
 
     /// Records `op` as it is, without checking conflicts: for claims that already
     /// exist (pending actions from before the ledger).
     pub fn record_operation(&self, op: &Operation) -> Result<(), String> {
         let _lock = Lock::acquire(&self.ledger_dir())?;
-        write_json(&self.operation_path(&op.id), op)
+        let mut op = op.clone();
+        if op.attempt.is_empty() {
+            op.attempt = new_attempt();
+        }
+        write_json(&self.operation_path(&op.id), &op)
     }
 
     /// The operation `id`, if in flight.
@@ -221,22 +405,26 @@ impl Store {
         crate::store::read_json(&self.operation_path(id)).ok().flatten()
     }
 
-    /// Removes a settled operation; `false` if there was none.
-    pub fn settle_operation(&self, id: &str) -> Result<bool, String> {
+    /// Ends `attempt`'s claim on `id` with `outcome` (`completed`, `refused`);
+    /// `false` if there was none or another attempt holds it now.
+    pub fn settle_operation(&self, id: &str, attempt: &str, outcome: &str, now: u64) -> Result<bool, String> {
         let _lock = Lock::acquire(&self.ledger_dir())?;
-        match std::fs::remove_file(self.operation_path(id)) {
-            Ok(()) => Ok(true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(format!("operation {id}: {e}")),
+        match self.own_locked(id, attempt)? {
+            Some(op) => self.end_locked(&op, outcome, now).map(|()| true),
+            None => Ok(false),
         }
     }
 
-    /// Holds `op` with an unknown outcome. The hold is written before the claim is
-    /// removed: if it cannot be, the claim stays and a later sweep tries again, so
-    /// an unknown outcome is never silently dropped.
+    /// Holds `op` (its attempt) with an unknown outcome. The hold is written before
+    /// the claim is removed: if it cannot be, the claim stays and a later sweep
+    /// tries again, so an unknown outcome is never silently dropped. An attempt that
+    /// no longer holds the claim cannot hold it.
     pub fn hold_operation(&self, op: &Operation, reason: &str, now: u64) -> Result<Hold, String> {
         let _lock = Lock::acquire(&self.ledger_dir())?;
-        self.hold_locked(op, reason, now)
+        match self.own_locked(&op.id, &op.attempt)? {
+            Some(current) => self.hold_locked(&current, reason, now),
+            None => Err(format!("operation {} is not held by attempt {}", op.id, op.attempt)),
+        }
     }
 
     fn hold_locked(&self, op: &Operation, reason: &str, now: u64) -> Result<Hold, String> {
@@ -252,11 +440,8 @@ impl Store {
             operation: Some(op.id.clone()),
         };
         self.hold(&hold)?;
-        match std::fs::remove_file(self.operation_path(&op.id)) {
-            Ok(()) => Ok(hold),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(hold),
-            Err(e) => Err(format!("operation {}: {e}", op.id)),
-        }
+        self.end_locked(op, "held", now)?;
+        Ok(hold)
     }
 
     /// Holds every operation past its deadline, from any session; returns the new
@@ -264,19 +449,23 @@ impl Store {
     /// is returned after the others are processed.
     pub fn recover(&self, now: u64) -> Result<Vec<Hold>, String> {
         let _lock = Lock::acquire(&self.ledger_dir())?;
+        self.prune_terminals(now);
         let mut holds = Vec::new();
         let mut failed = None;
         for op in self.operations_checked()?.into_iter().filter(|o| now > o.deadline) {
-            if op.asked {
-                // Never accepted, or accepted and silent: nothing says it ran.
-                if let Err(e) = std::fs::remove_file(self.operation_path(&op.id))
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    failed = Some(format!("operation {}: {e}", op.id));
+            if op.asked && !op.silence_holds {
+                // Declined, or accepted and silent: the individual profile drops it.
+                if let Err(e) = self.end_locked(&op, "dropped", now) {
+                    failed = Some(e);
                 }
                 continue;
             }
-            match self.hold_locked(&op, "no outcome reported", now) {
+            let reason = if op.asked {
+                "neither the permission prompt's answer nor an outcome was reported: it may have run"
+            } else {
+                "no outcome reported"
+            };
+            match self.hold_locked(&op, reason, now) {
                 Ok(hold) => holds.push(hold),
                 Err(e) => failed = Some(e),
             }
@@ -285,6 +474,26 @@ impl Store {
             Some(e) if holds.is_empty() => Err(e),
             _ => Ok(holds),
         }
+    }
+
+    /// Removes terminal records older than [`TERMINAL_KEEP_SECS`], at most once a
+    /// day. A tool call's event delivered again after that is no longer recognised
+    /// as a replay; Claude Code does not deliver events that late.
+    fn prune_terminals(&self, now: u64) {
+        let dir = self.dir.join("operations-ended");
+        let marker = dir.join(".pruned");
+        let last = std::fs::read_to_string(&marker)
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok());
+        if last.is_some_and(|at| at <= now && now - at < 86_400) {
+            return;
+        }
+        for ended in list::<Terminal>(&dir) {
+            if now.saturating_sub(ended.at) > TERMINAL_KEEP_SECS {
+                let _ = std::fs::remove_file(self.terminal_path(&ended.id));
+            }
+        }
+        let _ = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&marker, now.to_string()));
     }
 
     /// Releases the hold `rec` names, after checking the reconciliation is for it,
@@ -331,97 +540,5 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn store(name: &str) -> Store {
-        let dir = std::env::temp_dir().join(format!("contextos-ledger-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        Store::new(dir)
-    }
-
-    fn op(session: &str, call: &str, target: &str, deadline: u64) -> Operation {
-        Operation {
-            id: operation_id(session, call),
-            session_id: session.into(),
-            tool_call_id: call.into(),
-            action_digest: "sha256:a".into(),
-            targets: vec![target.into()],
-            exclusive: vec![target.into()],
-            via: Via::Hook,
-            state: OperationState::Claimed,
-            claimed_at: 1,
-            deadline,
-            lease: None,
-            grant: None,
-            detached: false,
-            asked: false,
-        }
-    }
-
-    #[test]
-    fn exclusive_targets_admit_one_operation_across_sessions() {
-        let s = store("exclusive");
-        assert!(s.claim_operation(&op("s1", "a", "origin/main", 100)).unwrap().is_ok());
-        // The same operation may renew its own claim.
-        assert!(s.claim_operation(&op("s1", "a", "origin/main", 200)).unwrap().is_ok());
-        let other = s.claim_operation(&op("s2", "b", "origin/main", 100)).unwrap();
-        assert!(matches!(other, Err(Conflict::InFlight(o)) if o.session_id == "s1"));
-        assert!(s.claim_operation(&op("s2", "c", "origin/dev", 100)).unwrap().is_ok());
-        assert_eq!(s.in_flight(&operation_id("s2", "x"), "s2").unwrap().len(), 2);
-    }
-
-    #[test]
-    fn concurrent_claims_on_one_target_admit_one() {
-        let s = store("race");
-        let threads: Vec<_> = (0..8)
-            .map(|i| {
-                let s = s.clone();
-                std::thread::spawn(move || {
-                    s.claim_operation(&op(&format!("s{i}"), "a", "prod", 100))
-                        .unwrap()
-                        .is_ok()
-                })
-            })
-            .collect();
-        let won = threads.into_iter().map(|t| t.join().unwrap()).filter(|w| *w).count();
-        assert_eq!(won, 1);
-    }
-
-    #[test]
-    fn abandoned_claims_become_holds_from_any_session() {
-        let s = store("recover");
-        s.claim_operation(&op("s1", "a", "prod", 100)).unwrap().unwrap();
-        s.claim_operation(&op("s1", "b", "staging", 500)).unwrap().unwrap();
-        assert_eq!(s.recover(50).unwrap().len(), 0, "nothing past its deadline");
-        let holds = s.recover(101).unwrap();
-        assert_eq!(holds.len(), 1);
-        assert_eq!(holds[0].targets, vec!["prod".to_string()]);
-        assert_eq!(holds[0].operation.as_deref(), Some(operation_id("s1", "a").as_str()));
-        assert_eq!(s.operations().len(), 1);
-        // A new store over the same directory (a restart) sees the same state.
-        let restarted = Store::new(s.dir.clone());
-        assert_eq!(restarted.holds().len(), 1);
-        assert_eq!(restarted.operations().len(), 1);
-    }
-
-    #[test]
-    fn a_hold_that_cannot_be_written_keeps_the_claim() {
-        use std::os::unix::fs::PermissionsExt;
-        let s = store("unwritable");
-        s.claim_operation(&op("s1", "a", "prod", 100)).unwrap().unwrap();
-        std::fs::create_dir_all(s.dir.join("holds")).unwrap();
-        let holds = s.dir.join("holds");
-        std::fs::set_permissions(&holds, std::fs::Permissions::from_mode(0o500)).unwrap();
-        // Permissions do not bind root; nothing to show there.
-        let bound = std::fs::write(holds.join("probe"), "").is_err();
-        let result = s.recover(101);
-        std::fs::set_permissions(&holds, std::fs::Permissions::from_mode(0o700)).unwrap();
-        if bound {
-            assert!(result.is_err());
-            assert_eq!(s.operations().len(), 1, "the claim is not dropped");
-        }
-        assert_eq!(s.recover(102).unwrap().len(), usize::from(bound));
-        assert_eq!(s.operations().len(), 0);
-    }
-}
+#[path = "ledger_tests.rs"]
+mod tests;

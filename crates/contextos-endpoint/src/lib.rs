@@ -24,6 +24,10 @@ pub mod grant;
 #[cfg(test)]
 mod grant_tests;
 pub mod hook;
+#[cfg(test)]
+mod integrity_review_tests;
+#[cfg(test)]
+mod integrity_tests;
 mod issue;
 pub mod ledger;
 #[cfg(test)]

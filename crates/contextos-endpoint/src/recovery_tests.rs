@@ -118,7 +118,7 @@ fn an_outcome_that_cannot_be_held_keeps_the_claim() {
         redacted: 0,
         hold: None,
     };
-    let executed = h.endpoint().finish(&t, executed, now());
+    let executed = h.endpoint().finish(&claimed, executed, now());
     std::fs::set_permissions(&holds, std::fs::Permissions::from_mode(0o700)).unwrap();
     if bound {
         assert!(executed.hold.is_none());
@@ -165,8 +165,8 @@ fn a_completed_command_settles_and_a_failed_one_is_held() {
     assert!(out["hookSpecificOutput"]["updatedInput"].is_object());
     assert_eq!(store.operations().len(), 0);
 
-    let (id, t) = ticket(&h, "s1", "b");
-    h.endpoint().claim(&id, now()).unwrap();
+    let (id, _) = ticket(&h, "s1", "b");
+    let t = h.endpoint().claim(&id, now()).unwrap();
     let completed = crate::dispatch::Executed {
         outcome: Outcome::Completed { code: 0 },
         stdout: Vec::new(),
@@ -178,8 +178,8 @@ fn a_completed_command_settles_and_a_failed_one_is_held() {
     assert!(done.hold.is_none());
     assert_eq!((store.operations().len(), store.holds().len()), (0, 0));
 
-    let (id, t) = ticket(&h, "s1", "c");
-    h.endpoint().claim(&id, now()).unwrap();
+    let (id, _) = ticket(&h, "s1", "c");
+    let t = h.endpoint().claim(&id, now()).unwrap();
     let failed = crate::dispatch::Executed {
         outcome: Outcome::Failed { code: 1 },
         ..completed

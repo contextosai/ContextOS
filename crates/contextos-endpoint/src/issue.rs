@@ -102,6 +102,7 @@ impl Endpoint {
                 action_digest: p.action_digest,
                 exclusive: Vec::new(),
                 targets: p.targets,
+                labels: Vec::new(),
                 via: Via::Hook,
                 state: OperationState::Claimed,
                 claimed_at: p.at,
@@ -110,6 +111,10 @@ impl Endpoint {
                 grant: None,
                 detached: false,
                 asked: false,
+                silence_holds: false,
+                attempt: String::new(),
+                generation: 0,
+                derived_id: false,
             };
             if let Err(e) = self.store.record_operation(&op) {
                 journal.record(json!({"kind": "migration_failed", "operation": op.id, "error": e}));
@@ -178,7 +183,7 @@ impl Endpoint {
                 .operations
                 .iter()
                 .filter(|o| o.kind.consequential())
-                .filter_map(|o| o.target.clone())
+                .filter_map(|o| o.resource().map(String::from))
                 .collect(),
             operations: obs
                 .operations
@@ -201,6 +206,7 @@ impl Endpoint {
             // Carries no authority; `false` so an older executor never honours it.
             approved: false,
             grant,
+            attempt: None,
         };
         write_json(
             &self
@@ -229,7 +235,7 @@ pub(crate) fn operation(
         obs.operations
             .iter()
             .filter(|o| o.kind.consequential() && (!exclusive || o.kind.exclusive()))
-            .filter_map(|o| o.target.clone())
+            .filter_map(|o| o.resource().map(String::from))
             .collect()
     };
     Operation {
@@ -238,6 +244,13 @@ pub(crate) fn operation(
         tool_call_id: tool_call_id.into(),
         action_digest: obs.action_digest.clone(),
         targets: targets(false),
+        labels: obs
+            .operations
+            .iter()
+            .filter(|o| o.kind.consequential())
+            .filter_map(|o| o.target.clone())
+            .filter(|t| obs.operations.iter().all(|o| o.identity.as_deref() != Some(t)))
+            .collect(),
         exclusive: targets(true),
         via,
         state: match via {
@@ -250,5 +263,9 @@ pub(crate) fn operation(
         grant: None,
         detached: false,
         asked: false,
+        silence_holds: false,
+        attempt: String::new(),
+        generation: 0,
+        derived_id: false,
     }
 }

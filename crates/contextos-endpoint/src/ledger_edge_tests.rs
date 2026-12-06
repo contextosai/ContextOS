@@ -104,6 +104,7 @@ fn a_hold_written_after_a_decision_read_holds_refuses_its_claim() {
         tool_call_id: "a".into(),
         action_digest: "sha256:y".into(),
         targets: vec!["staging-eu".into()],
+        labels: Vec::new(),
         exclusive: vec!["staging-eu".into()],
         via: Via::Hook,
         state: OperationState::Claimed,
@@ -113,8 +114,15 @@ fn a_hold_written_after_a_decision_read_holds_refuses_its_claim() {
         grant: None,
         detached: false,
         asked: false,
+        silence_holds: false,
+        attempt: String::new(),
+        generation: 0,
+        derived_id: false,
     };
-    assert!(matches!(store.claim_operation(&op).unwrap(), Err(Conflict::Held(_))));
+    assert!(matches!(
+        store.claim_operation(&op, false).unwrap(),
+        Err(Conflict::Held(_))
+    ));
 }
 
 #[test]

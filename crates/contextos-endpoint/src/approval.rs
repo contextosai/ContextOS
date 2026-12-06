@@ -107,7 +107,7 @@ impl Store {
         read_json::<Approval>(&self.approval_path(digest))
             .ok()
             .flatten()
-            .filter(|a| a.live(now) && !self.revoked(&a.id()))
+            .filter(|a| a.live(now) && !self.approval_revoked(a))
             .filter(|a| a.session_id.as_deref().is_none_or(|s| Some(s) == session))
             .filter(|a| crate::approver::approval_valid(a, &self.approvers()))
     }
@@ -195,15 +195,76 @@ impl Store {
     /// Revokes an approval, execution grant or task authorization by id. A revoked
     /// id never authorizes a dispatch again; the record is kept.
     pub fn revoke(&self, id: &str, by: &str, now: u64) -> Result<(), String> {
+        // For an action digest, every approval of it known now (waiting or already
+        // used) by content: revoked whatever its `granted_at` says, so one granted in
+        // the same second, or stamped ahead by another clock, is not missed.
+        let mut known: Vec<String> = Vec::new();
+        if contextos_contract::canonical::is_sha256_digest(id) {
+            if let Ok(Some(a)) = read_json::<Approval>(&self.approval_path(id)) {
+                known.push(a.content_hash());
+            }
+            let prefix = format!("{}.", safe(id));
+            if let Ok(entries) = std::fs::read_dir(self.dir.join("approvals").join("used")) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if let Some(hash) = name.strip_prefix(&prefix) {
+                        known.push(hash.to_string());
+                    }
+                }
+            }
+        }
         write_json(
             &self.dir.join("revoked").join(format!("{}.json", safe(id))),
-            &serde_json::json!({"id": id, "by": by, "at": now}),
+            &serde_json::json!({"id": id, "by": by, "at": now, "approvals": known}),
         )
     }
 
     #[must_use]
     pub fn revoked(&self, id: &str) -> bool {
         self.dir.join("revoked").join(format!("{}.json", safe(id))).exists()
+    }
+
+    /// When `id` was revoked. An unreadable record counts as revoked at the end of
+    /// time, so it voids everything rather than nothing.
+    #[must_use]
+    pub fn revoked_at(&self, id: &str) -> Option<u64> {
+        let path = self.dir.join("revoked").join(format!("{}.json", safe(id)));
+        if !path.exists() {
+            return None;
+        }
+        Some(
+            read_json::<serde_json::Value>(&path)
+                .ok()
+                .flatten()
+                .and_then(|v| v["at"].as_u64())
+                .unwrap_or(u64::MAX),
+        )
+    }
+
+    /// Whether `approval` is revoked: by its own id, or because its action was
+    /// revoked at or after it was granted. The one check every route uses (the
+    /// hook, the executor's lookup, grant issuance and grant verification): an
+    /// action approved again after its revocation is a new decision and counts.
+    #[must_use]
+    pub fn approval_revoked(&self, approval: &Approval) -> bool {
+        if self.revoked(&approval.id()) {
+            return true;
+        }
+        let Some(at) = self.revoked_at(&approval.action_digest) else {
+            return false;
+        };
+        let listed = read_json::<serde_json::Value>(
+            &self
+                .dir
+                .join("revoked")
+                .join(format!("{}.json", safe(&approval.action_digest))),
+        )
+        .ok()
+        .flatten()
+        .and_then(|v| v["approvals"].as_array().cloned())
+        .unwrap_or_default();
+        let hash = approval.content_hash();
+        approval.granted_at <= at || listed.iter().any(|h| h.as_str() == Some(hash.as_str()))
     }
 }
 
