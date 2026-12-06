@@ -21,10 +21,12 @@ use zeroize::Zeroizing;
 use crate::bundle::TrustedKey;
 use crate::decide::TaskAuthorization;
 use crate::fleet::{DeviceKey, Signed, random, verify};
+use crate::ledger::Reconciliation;
 use crate::store::Approval;
 
 pub const APPROVAL_SCHEMA: &str = "contextos.endpoint.approval.v1";
 pub const AUTHORIZATION_SCHEMA: &str = "contextos.endpoint.authorization.v1";
+pub const RECONCILIATION_SCHEMA: &str = "contextos.endpoint.reconciliation.v1";
 /// Shortest passphrase accepted.
 pub const MIN_PASSPHRASE: usize = 12;
 
@@ -153,6 +155,29 @@ pub fn sign_authorization(auth: &mut TaskAuthorization, kid: &str, key: &DeviceK
     Ok(())
 }
 
+/// Signs `rec` with `key` as approver `kid`.
+pub fn sign_reconciliation(rec: &mut Reconciliation, kid: &str, key: &DeviceKey) -> Result<(), String> {
+    rec.kid = Some(kid.into());
+    rec.signature = None;
+    rec.signature = Some(key.sign(RECONCILIATION_SCHEMA, rec.clone())?.signature);
+    Ok(())
+}
+
+/// Whether `rec` counts, as [`approval_valid`].
+#[must_use]
+pub fn reconciliation_valid(rec: &Reconciliation, approvers: &[TrustedKey]) -> bool {
+    if approvers.is_empty() {
+        return true;
+    }
+    let body = Reconciliation {
+        signature: None,
+        ..rec.clone()
+    };
+    key_of(approvers, rec.kid.as_ref())
+        .zip(signed(&body, rec.signature.as_ref()))
+        .is_some_and(|(k, s)| verify(&k.public_key, RECONCILIATION_SCHEMA, &s).is_ok())
+}
+
 fn key_of<'a>(approvers: &'a [TrustedKey], kid: Option<&String>) -> Option<&'a TrustedKey> {
     kid.and_then(|kid| approvers.iter().find(|k| &k.kid == kid))
 }
@@ -198,9 +223,7 @@ mod tests {
             granted_by: "dev".into(),
             granted_at: 1,
             expires_at: 100,
-            note: String::new(),
-            kid: None,
-            signature: None,
+            ..Approval::default()
         }
     }
 

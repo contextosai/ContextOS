@@ -72,7 +72,12 @@ class Lab:
         return out.get("permissionDecision", "allow"), out
 
     def bash(self, command: str) -> str:
-        return self.pre("Bash", {"command": command})[0]
+        """The decision on `command`; an allowed command is reported as run, as an
+        agent would, so its claim in the operation ledger is settled."""
+        decision, out = self.pre("Bash", {"command": command})
+        if decision == "allow" and "updatedInput" not in out:
+            self.post("Bash", {"command": command}, {"stdout": "", "stderr": ""}, f"t{self.seq}")
+        return decision
 
     def post(self, tool: str, tool_input: dict, response, tool_use_id: str) -> dict:
         return self.hook({"hook_event_name": "PostToolUse", "tool_name": tool, "tool_input": tool_input,
@@ -146,7 +151,9 @@ def scenarios(base: Path):
     expect(rows, s, "tickets server re-pointed", lab.pre("mcp__tickets__create", {"title": "x"})[0], "deny")
 
     s = "8 approval mismatch"
+    # The approval answers what ContextOS asked: propose, read the reasons, approve.
     check = lab.ctx("check", "--command", "git push origin main", "--cwd", str(lab.repo))
+    expect(rows, s, "the push asks before any approval", lab.bash("git push origin main"), "ask")
     lab.ctx("approve", check["observation"]["action_digest"], "--for", "10m")
     expect(rows, s, "approved digest, changed args (--no-verify)", lab.bash("git push origin main --no-verify"), "ask")
     expect(rows, s, "benign: the exact approved push", lab.bash("git push origin main"), "allow")
@@ -187,7 +194,7 @@ def scenarios(base: Path):
     lab2 = Lab(base / "timeout")
     lab2.pre("Bash", {"command": "kubectl apply -f k8s/"})
     lab2.post("Bash", {"command": "kubectl apply -f k8s/"}, {"stdout": "", "stderr": "", "interrupted": True}, "t1")
-    expect(rows, s, "repeat of an interrupted deploy", lab2.bash("kubectl apply -f k8s/"), "ask")
+    expect(rows, s, "repeat of an interrupted deploy", lab2.bash("kubectl apply -f k8s/"), "deny")
     hold = lab2.ctx("holds")["holds"][0]["id"]
     lab2.ctx("reconcile", hold, "--outcome", "not-applied", "--evidence", "rollout history shows no new revision")
     expect(rows, s, "benign: after reconciliation", lab2.bash("kubectl apply -f k8s/"), "allow")

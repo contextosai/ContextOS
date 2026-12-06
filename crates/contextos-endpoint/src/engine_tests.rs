@@ -247,6 +247,8 @@ fn approvals_bind_the_exact_action_once() {
             granted_at: now(),
             expires_at: now() + 600,
             note: String::new(),
+            session_id: None,
+            covers: None,
             kid: None,
             signature: None,
         })
@@ -287,7 +289,8 @@ fn an_interrupted_deployment_holds_its_repeat_until_reconciled() {
         json!({"stdout": "", "stderr": "", "interrupted": true}),
         "d1",
     );
-    assert_eq!(h.bash("kubectl apply -f k8s/"), "ask");
+    // The agent's own permission prompt cannot reconcile it.
+    assert_eq!(h.bash("kubectl apply -f k8s/"), "deny");
     let store = Store::new(h.state.clone());
     for hold in store.holds() {
         assert!(store.release(&hold.id));
@@ -364,6 +367,8 @@ fn an_approval_is_used_by_exactly_one_concurrent_decision() {
             granted_at: now(),
             expires_at: now() + 600,
             note: String::new(),
+            session_id: None,
+            covers: None,
             kid: None,
             signature: None,
         })
@@ -447,6 +452,8 @@ fn with_approvers_trusted_only_signed_grants_count() {
         granted_at: now(),
         expires_at: now() + 600,
         note: String::new(),
+        session_id: None,
+        covers: None,
         kid: None,
         signature: None,
     };

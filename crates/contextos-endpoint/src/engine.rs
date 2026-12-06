@@ -8,18 +8,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::approval::{Approval, Review};
 use crate::bundle::{Bundle, TrustedKey};
 use crate::decide::Decision;
 use crate::evaluator::{Evaluation, Source, evaluate, request};
-use crate::executor::{Route, Ticket};
+use crate::ledger::{Via, operation_id};
+use crate::obligation::obligations;
 use crate::observation::{ActionObservation, OpKind, ToolKind};
 use crate::observe::{Machine, ToolCall, observe};
 use crate::policy::{Capture, Mode, Policy, Verdict};
 use crate::secrets::Detectors;
-use crate::store::{Hold, Pending, Store, read_json, safe, write_json};
+use crate::store::{Store, read_json};
 
 /// A consequential action allowed this long ago without an outcome is held.
-const PENDING_TIMEOUT_SECS: u64 = 15 * 60;
+pub(crate) const PENDING_TIMEOUT_SECS: u64 = 15 * 60;
 
 #[must_use]
 pub fn now() -> u64 {
@@ -194,33 +196,31 @@ impl Endpoint {
             crate::mcp::status(&server, &current, &crate::mcp::pins(&self.store.dir))
         });
         let authorization = self.store.authorization_for(repo.as_deref(), now);
-        let holds = self.store.holds();
         let store = &self.store;
         let policy = &self.policy;
         let tool_call_id = call.tool_call_id.clone().unwrap_or_else(|| obs.action_digest.clone());
+        let op_id = operation_id(&call.session_id, &tool_call_id);
+        // Pending actions from before the ledger, then abandoned claims of every
+        // session, become visible before anything is decided.
+        let migrated = self.migrate_all_pending();
+        let recovered = store.recover(now);
+        // Read in-flight claims before holds: a hold is written before its claim is
+        // removed, so one of the two snapshots sees it. The claim checks both again.
+        let in_flight = store.in_flight(&op_id, &call.session_id)?;
+        let holds = store.holds_checked()?;
         store.with_session(&call.session_id, now, |state, journal| {
-            // Allowed consequential actions that never reported back are now unknown
-            // (not before an executor run could have timed out).
-            let stale_after = PENDING_TIMEOUT_SECS.max(policy.executor.timeout_secs + 60);
-            let (stale, live): (Vec<Pending>, Vec<Pending>) =
-                std::mem::take(&mut state.pending).into_iter().partition(|p| now.saturating_sub(p.at) > stale_after);
-            state.pending = live;
-            let mut unknown: Vec<String> = holds.iter().flat_map(|h| h.targets.clone()).collect();
-            for p in stale {
-                let hold = Hold {
-                    id: fresh_id("hold"),
-                    session_id: call.session_id.clone(),
-                    action_digest: p.action_digest.clone(),
-                    targets: p.targets.clone(),
-                    reason: "no outcome reported".into(),
-                    at: now,
-                };
-                unknown.extend(hold.targets.clone());
-                journal.record(json!({"kind": "hold", "hold": hold}));
-                let _ = store.hold(&hold);
+            if let Err(e) = &migrated {
+                journal.record(json!({"kind": "migration_failed", "error": e}));
             }
-            let mut view = self.session_view(&obs.action_digest, state, authorization.clone(), unknown, caps, now);
+            match &recovered {
+                Ok(new) => new.iter().for_each(|h| journal.record(json!({"kind": "hold", "hold": h}))),
+                Err(e) => journal.record(json!({"kind": "recovery_failed", "error": e})),
+            }
+            let unknown: Vec<String> = holds.iter().flat_map(|h| h.targets.clone()).collect();
+            let mut view = self.session_view(state, authorization.clone(), unknown, in_flight, caps);
             view.mcp = mcp_status;
+            let mut approval = store.approval_for(&obs.action_digest, Some(&call.session_id), now);
+            view.approval = approval.as_ref().map(Approval::scope);
             let mut decision = self.judge(&obs, &view, now);
             let mut rewrite = None;
             let original_digest = obs.action_digest.clone();
@@ -229,7 +229,8 @@ impl Endpoint {
                 let count = self.detectors.redact_json(&mut input);
                 let rewritten = ToolCall { input: input.clone(), ..call.clone() };
                 obs = observe(&rewritten, policy, &self.machine, &self.detectors);
-                view.approved = store.approved(&obs.action_digest, now);
+                approval = store.approval_for(&obs.action_digest, Some(&call.session_id), now);
+                view.approval = approval.as_ref().map(Approval::scope);
                 decision = self.judge(&obs, &view, now);
                 decision.add("secret_redacted", Verdict::Allow, format!("{count} credential(s) redacted from the arguments; decided again as {}", obs.action_digest));
                 rewrite = Some(input);
@@ -247,20 +248,44 @@ impl Endpoint {
                 }
                 _ => None,
             };
-            if approved && !store.consume_approval(&obs.action_digest) {
-                // Another decision used the approval first: it was for one action.
-                decision.reasons.retain(|r| r.code != "approved");
-                decision.verdict = decision.reasons.iter().map(|r| r.verdict).max().unwrap_or(Verdict::Allow);
-                decision.add("approval_used", Verdict::Ask, "the approval of this action was already used");
+            if let Some(reason) = self.foreign_ticket(&obs, call) {
+                decision.add("foreign_ticket", Verdict::Deny, reason);
             }
+            // Claimed before the approval is used and before anything can run, for an
+            // `ask` too: a person may accept it at the agent's prompt.
+            let targets: Vec<String> = obs.operations.iter().filter(|o| o.kind.consequential()).filter_map(|o| o.target.clone()).collect();
+            if decision.verdict != Verdict::Deny && !targets.is_empty() {
+                let stale_after = PENDING_TIMEOUT_SECS.max(policy.executor.timeout_secs + 60);
+                let mut op = crate::issue::operation(&obs, &call.session_id, &tool_call_id, Via::Hook, now + stale_after, now);
+                op.detached = call.input.get("run_in_background").and_then(Value::as_bool).unwrap_or(false);
+                op.asked = decision.verdict == Verdict::Ask;
+                if let Err(conflict) = store.claim_operation(&op)? {
+                    // Denied unless the policy opted out of holds (`unknown_outcome = "allow"`).
+                    let (code, detail) = conflict.reason();
+                    let verdict = if policy.rules.unknown_outcome == Verdict::Allow { Verdict::Allow } else { Verdict::Deny };
+                    decision.add(code, verdict, detail);
+                }
+            }
+            let used = if approved && decision.verdict == Verdict::Allow {
+                self.use_approval(approval.take(), &mut decision)
+            } else {
+                None
+            };
             if decision.verdict != Verdict::Deny && caps.rewrite_input
-                && let Some(input) = self.route(&obs, call, &tool_call_id, &decision, now)? {
+                && let Some(input) = self.route(&obs, call, &tool_call_id, &decision, used.as_ref(), authorization.as_ref(), now)? {
                     decision.add("executor_route", Verdict::Allow, "the command runs through the ContextOS executor");
                     rewrite = Some(input);
                 }
-            let targets: Vec<String> = obs.operations.iter().filter(|o| o.kind.consequential()).filter_map(|o| o.target.clone()).collect();
-            if decision.verdict == Verdict::Allow && !targets.is_empty() {
-                state.pending.push(Pending { tool_call_id: tool_call_id.clone(), action_digest: obs.action_digest.clone(), targets, at: now });
+            if decision.verdict == Verdict::Ask {
+                // What `ctx endpoint approve` binds an approval to.
+                let _ = store.record_review(&Review {
+                    action_digest: obs.action_digest.clone(),
+                    session_id: call.session_id.clone(),
+                    tool: obs.tool.clone(),
+                    summary: summarize(&obs),
+                    obligations: obligations(&decision),
+                    at: now,
+                });
             }
             if obs.consequential() {
                 state.remember(Source::Agent, &format!("{} {}", obs.tool, summarize(&obs)), now);
@@ -325,78 +350,6 @@ impl Endpoint {
         }
     }
 
-    /// Rewrites a shell call to run through the executor, when the policy routes it.
-    fn route(
-        &self,
-        obs: &ActionObservation,
-        call: &ToolCall,
-        tool_call_id: &str,
-        decision: &Decision,
-        now: u64,
-    ) -> Result<Option<Value>, String> {
-        let route = self.policy.executor.route;
-        let routed = obs.tool_kind == ToolKind::Shell
-            && match route {
-                Route::Off => false,
-                Route::Shell => true,
-                Route::Consequential => obs.consequential() || !obs.unresolved.is_empty(),
-            };
-        let Some(command) = call.input.get("command").and_then(Value::as_str).filter(|_| routed) else {
-            return Ok(None);
-        };
-        // A call of the executor itself is not wrapped in another ticket: its own
-        // ticket is judged when it runs.
-        if self.runs_executor(command) {
-            return Ok(None);
-        }
-        let cwd = Path::new(&call.cwd);
-        let ticket = Ticket {
-            id: fresh_id("tkt"),
-            session_id: call.session_id.clone(),
-            tool_call_id: Some(tool_call_id.into()),
-            command: command.into(),
-            cwd: call.cwd.clone(),
-            action_digest: obs.action_digest.clone(),
-            resolution_digest: obs.resolution_digest(),
-            targets: obs
-                .operations
-                .iter()
-                .filter(|o| o.kind.consequential())
-                .filter_map(|o| o.target.clone())
-                .collect(),
-            operations: obs
-                .operations
-                .iter()
-                .map(|o| (o.kind, o.target.clone().unwrap_or_default()))
-                .collect(),
-            network: obs
-                .operations
-                .iter()
-                .any(|o| o.kind.egress() || o.kind == OpKind::NetworkFetch),
-            roots: self
-                .policy
-                .roots(cwd, self.machine.home.as_deref())
-                .iter()
-                .map(|p| p.to_string_lossy().into_owned())
-                .collect(),
-            expires_at: now + self.policy.executor.ticket_ttl_secs,
-            policy_digest: obs.provenance.policy_digest.clone().unwrap_or_default(),
-            review: decision.verdict == Verdict::Ask,
-            approved: decision.reasons.iter().any(|r| r.code == "approved"),
-        };
-        write_json(
-            &self
-                .store
-                .dir
-                .join("tickets")
-                .join(format!("{}.json", safe(&ticket.id))),
-            &ticket,
-        )?;
-        let mut input = call.input.clone();
-        input["command"] = Value::String(format!("{} --ticket {}", self.executor_command, ticket.id));
-        Ok(Some(input))
-    }
-
     /// Records a tool's result: its outcome, the labels it raises, and a redacted
     /// copy of the result when it carries secrets.
     pub fn post_tool(&self, call: &ToolCall, response: &Value, now: u64) -> Result<PostResult, String> {
@@ -404,25 +357,34 @@ impl Endpoint {
         let tool_call_id = call.tool_call_id.clone().unwrap_or_else(|| obs.action_digest.clone());
         let found = self.detectors.high_json(response);
         let interrupted = response.get("interrupted").and_then(Value::as_bool).unwrap_or(false);
+        let failed = response.get("failed").and_then(Value::as_bool).unwrap_or(false);
         let store = &self.store;
+        let op_id = operation_id(&call.session_id, &tool_call_id);
         store.with_session(&call.session_id, now, |state, journal| {
             let mut result = PostResult::default();
-            let pending = state
-                .pending
-                .iter()
-                .position(|p| p.tool_call_id == tool_call_id)
-                .map(|i| state.pending.remove(i));
-            if let (Some(p), true) = (&pending, interrupted) {
-                let hold = Hold {
-                    id: fresh_id("hold"),
-                    session_id: call.session_id.clone(),
-                    action_digest: p.action_digest.clone(),
-                    targets: p.targets.clone(),
-                    reason: "interrupted".into(),
-                    at: now,
+            let pending = store.operation(&op_id);
+            // The executor owns what it dispatched, and a command run in the
+            // background has not finished when the agent's call returns: both keep
+            // their claim (the latter becomes a hold at its deadline).
+            if let Some(op) = pending.as_ref().filter(|o| o.via == Via::Hook && !o.detached) {
+                // An exit code does not establish what a command did: a consequential
+                // call that failed or was interrupted is held, not confirmed.
+                let settled = if interrupted || failed {
+                    let reason = if interrupted {
+                        "interrupted"
+                    } else {
+                        "the call failed; a failing command may still have applied effects"
+                    };
+                    store
+                        .hold_operation(op, reason, now)
+                        .map(|hold| journal.record(json!({"kind": "hold", "hold": hold})))
+                } else {
+                    store.settle_operation(&op.id).map(|_| ())
                 };
-                journal.record(json!({"kind": "hold", "hold": hold}));
-                let _ = store.hold(&hold);
+                if let Err(e) = settled {
+                    // The claim stays in the ledger and is held when its deadline passes.
+                    journal.record(json!({"kind": "settle_failed", "operation": op.id, "error": e}));
+                }
             }
             if (matches!(obs.tool_kind, ToolKind::Fetch | ToolKind::Mcp) || obs.tool == "WebSearch")
                 && state.labels.untrusted.is_none()

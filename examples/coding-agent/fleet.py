@@ -93,12 +93,13 @@ def run(base_dir: Path):
         enrolled = ctx("enroll", "--tower", base, extra={"CONTEXTOS_ENROLLMENT_TOKEN": token})
         rows.append(("enroll with a single-use token", enrolled["enrolled"] and enrolled["applied"]["trust_adopted"]))
         first = ctx("report")
-        rows.append(("report: no hooks yet, unprotected",
-                     first["reported"]["integrations"][0]["status"] == "unprotected"))
+        rows.append(("report: no hooks yet, not installed",
+                     first["reported"]["integrations"][0]["status"] == "not_installed"))
         ctx("install", "claude-code")
         ctx("report")
         fleet = api(base, "GET", "/api/endpoints", CISO)
-        rows.append(("tower lists the device as partial (user-scope hooks)", fleet["devices"][0]["coverage"] == "partial"))
+        rows.append(("tower lists the device as partially protected (user-scope hooks, no probe)",
+                     fleet["devices"][0]["coverage"] == "partially_protected"))
 
         policy = base_dir / "policy.toml"
         policy.write_text('id = "developers-2026-12"\n')

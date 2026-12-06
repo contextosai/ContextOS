@@ -213,9 +213,14 @@ pub struct Ticket {
     /// ticket runs only with a ContextOS approval of the action.
     #[serde(default)]
     pub review: bool,
-    /// A ContextOS approval of the action was used when the ticket was issued.
+    /// Deprecated: carries no authority. Kept so tickets from before execution grants
+    /// read; one with `approved` and no `grant` runs only with a fresh approval.
     #[serde(default)]
     pub approved: bool,
+    /// The approval the decision used, bound to this action, session, resolution and
+    /// policy, verified again and redeemed at dispatch (see [`crate::grant`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<crate::grant::ExecutionGrant>,
 }
 
 /// What happened when the executor ran a command.
@@ -424,6 +429,7 @@ pub(crate) mod tests {
             policy_digest: String::new(),
             review: false,
             approved: false,
+            grant: None,
         }
     }
 

@@ -57,9 +57,11 @@ pub struct SessionView {
     pub authorization: Option<TaskAuthorization>,
     /// Targets of consequential operations whose outcome is unknown.
     pub unknown_outcomes: Vec<String>,
+    /// Exclusive targets another operation is claiming right now.
+    pub in_flight: Vec<String>,
     pub mcp: Option<McpStatus>,
-    /// A person approved this exact action (by digest).
-    pub approved: bool,
+    /// A person's approval of this exact action (by digest), and what it covers.
+    pub approval: Option<crate::obligation::ApprovalScope>,
     /// The integration can replace a tool's output before the agent sees it.
     pub can_redact_output: bool,
     /// The integration can replace a tool's input.
@@ -257,6 +259,13 @@ pub fn decide(obs: &ActionObservation, policy: &Policy, view: &SessionView, now:
                 format!("an earlier {target} has no known outcome; reconcile it before repeating"),
             );
         }
+        if op.kind.exclusive() && view.in_flight.contains(&target) {
+            d.add(
+                "operation_in_progress",
+                rules.unknown_outcome,
+                format!("another {target} is in progress and has not reported its outcome"),
+            );
+        }
     }
 
     cloud(obs, policy, auth, now, repo, &mut d);
@@ -328,14 +337,10 @@ pub fn decide(obs: &ActionObservation, policy: &Policy, view: &SessionView, now:
         }
     }
 
-    if view.approved && d.verdict == Verdict::Ask {
-        d.verdict = Verdict::Allow;
-        d.add(
-            "approved",
-            Verdict::Allow,
-            format!("a person approved this exact action ({})", obs.action_digest),
-        );
+    if let Some(scope) = &view.approval {
+        crate::obligation::apply_approval(&mut d, scope, &obs.action_digest);
     }
+    crate::obligation::refuse_unapprovable(&mut d);
     d
 }
 

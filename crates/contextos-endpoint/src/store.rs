@@ -7,7 +7,8 @@
 //! sessions/<id>/state.json      labels, pending actions, recent evidence
 //! sessions/<id>/journal.jsonl   hash-chained record of every event
 //! authorizations/<id>.json      task authorizations granted by a person
-//! approvals/<digest>.json       single-use approvals of one exact action
+//! approvals/<digest>.json       single-use approvals of one exact action (see [`crate::approval`])
+//! operations/<id>.json          consequential operations in flight (see [`crate::ledger`])
 //! holds/<id>.json               consequential actions with an unknown outcome
 //! ```
 //!
@@ -181,23 +182,12 @@ pub struct Hold {
     pub targets: Vec<String>,
     pub reason: String,
     pub at: u64,
+    /// The ledger operation it holds (see [`crate::ledger`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
 }
 
-/// A single-use approval of one exact action.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Approval {
-    pub action_digest: String,
-    pub granted_by: String,
-    pub granted_at: u64,
-    pub expires_at: u64,
-    #[serde(default)]
-    pub note: String,
-    /// The approver whose key signed it (see [`crate::approver`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kid: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub signature: Option<String>,
-}
+pub use crate::approval::Approval;
 
 /// The state directory.
 #[derive(Debug, Clone)]
@@ -337,74 +327,16 @@ impl Store {
         )
     }
 
-    fn approval_path(&self, digest: &str) -> PathBuf {
-        self.dir.join("approvals").join(format!("{}.json", safe(digest)))
-    }
-
-    pub fn approve(&self, approval: &Approval) -> Result<(), String> {
-        write_json(&self.approval_path(&approval.action_digest), approval)
-    }
-
-    /// Whether an unexpired approval of `digest` exists, signed by a trusted approver
-    /// when the trust file lists any.
-    #[must_use]
-    pub fn approved(&self, digest: &str, now: u64) -> bool {
-        read_json::<Approval>(&self.approval_path(digest))
-            .ok()
-            .flatten()
-            .is_some_and(|a| a.expires_at > now && crate::approver::approval_valid(&a, &self.approvers()))
-    }
-
-    /// Uses up the approval of `digest`: when hooks decide the same action at once,
-    /// exactly one gets `true`. The claim is an exclusive create of a marker named for
-    /// the grant (`O_EXCL` is atomic; concurrent unlinks are not reliably exclusive),
-    /// so an approval granted again later can be used again.
-    #[must_use]
-    pub fn consume_approval(&self, digest: &str) -> bool {
-        let path = self.approval_path(digest);
-        let Ok(Some(approval)) = read_json::<Approval>(&path) else {
-            return false;
-        };
-        let marker = self.claim_marker(&approval);
-        if marker.parent().is_none_or(|d| std::fs::create_dir_all(d).is_err()) {
-            return false;
-        }
-        let claimed = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(marker)
-            .is_ok();
-        if claimed {
-            let _ = std::fs::remove_file(&path);
-        }
-        claimed
-    }
-
-    /// The marker that claims `approval`: named for its whole content, so only an
-    /// identical approval (the same grant) is already used.
-    fn claim_marker(&self, approval: &Approval) -> PathBuf {
-        let content = serde_json::to_value(approval).unwrap_or_default();
-        let hash = contextos_contract::canonical::sha256_canonical(&content)
-            .unwrap_or_else(|_| contextos_contract::canonical::sha256_text(&content.to_string()));
-        let short = hash
-            .trim_start_matches("sha256:")
-            .get(..16)
-            .unwrap_or_default()
-            .to_string();
-        self.dir
-            .join("approvals")
-            .join("used")
-            .join(format!("{}.{short}", safe(&approval.action_digest)))
-    }
-
-    /// Whether `approval`, as it stands, was already used.
-    #[must_use]
-    pub fn approval_used(&self, approval: &Approval) -> bool {
-        self.claim_marker(approval).exists()
-    }
-
+    /// Every hold that could be read. For decisions use [`Store::holds_checked`],
+    /// which fails rather than overlooks an unreadable hold.
     pub fn holds(&self) -> Vec<Hold> {
         list(&self.dir.join("holds"))
+    }
+
+    /// Every hold, or an error when the directory or any hold cannot be read: a
+    /// hold that cannot be read must not let its repeat through.
+    pub fn holds_checked(&self) -> Result<Vec<Hold>, String> {
+        list_strict(&self.dir.join("holds"))
     }
 
     pub fn hold(&self, hold: &Hold) -> Result<(), String> {
@@ -417,7 +349,7 @@ impl Store {
     }
 }
 
-fn list<T: for<'de> Deserialize<'de>>(dir: &Path) -> Vec<T> {
+pub(crate) fn list<T: for<'de> Deserialize<'de>>(dir: &Path) -> Vec<T> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -431,6 +363,24 @@ fn list<T: for<'de> Deserialize<'de>>(dir: &Path) -> Vec<T> {
         }
     }
     out
+}
+
+/// Every `*.json` item in `dir`; an unreadable directory or item is an error (a
+/// missing directory is empty).
+pub(crate) fn list_strict<T: for<'de> Deserialize<'de>>(dir: &Path) -> Result<Vec<T>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", dir.display())),
+    };
+    let mut out = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|e| format!("{}: {e}", dir.display()))?.path();
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) {
+            out.extend(read_json(&path)?);
+        }
+    }
+    Ok(out)
 }
 
 /// Events appended to a session's journal when its state is saved.
@@ -514,27 +464,6 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap().replace("\"i\":1", "\"i\":9");
         std::fs::write(&path, text).unwrap();
         assert!(verify_journal(&path).is_err());
-    }
-
-    #[test]
-    fn approvals_expire_and_are_single_use() {
-        let s = store("approvals");
-        s.approve(&Approval {
-            action_digest: "sha256:ab".into(),
-            granted_by: "dev".into(),
-            granted_at: 1,
-            expires_at: 100,
-            note: String::new(),
-            kid: None,
-            signature: None,
-        })
-        .unwrap();
-        assert!(s.approved("sha256:ab", 50));
-        assert!(!s.approved("sha256:ab", 100));
-        assert!(!s.approved("sha256:cd", 50));
-        assert!(s.consume_approval("sha256:ab"));
-        assert!(!s.approved("sha256:ab", 50));
-        assert!(!s.consume_approval("sha256:ab"), "used once");
     }
 
     #[test]

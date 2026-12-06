@@ -223,6 +223,7 @@ mod tests {
             policy_digest: String::new(),
             review: false,
             approved: false,
+            grant: None,
         };
         let args = bubblewrap_args("/usr/bin/bwrap", &ticket, &hidden).join(" ");
         let aws = home.join(".aws");

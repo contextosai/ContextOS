@@ -12,6 +12,7 @@ use contextos_endpoint::bundle::{Bundle, TrustedKey, public_key};
 use contextos_endpoint::coverage;
 use contextos_endpoint::decide::{SessionView, TaskAuthorization, decide};
 use contextos_endpoint::engine::{Endpoint, PolicySource, Trust, fresh_id, now};
+use contextos_endpoint::ledger::Reconciliation;
 use contextos_endpoint::observation::OpKind;
 use contextos_endpoint::observe::{Machine, ToolCall, observe, shell_quote};
 use contextos_endpoint::store::{Approval, Store, read_json, safe, verify_journal, write_json};
@@ -190,8 +191,11 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
                 untrusted: state.as_ref().is_some_and(|s| s.labels.untrusted.is_some()),
                 authorization: store.authorization_for(obs.context.repository.as_deref(), now()),
                 unknown_outcomes: store.holds().into_iter().flat_map(|h| h.targets).collect(),
+                in_flight: store.operations().into_iter().flat_map(|o| o.exclusive).collect(),
                 mcp: None,
-                approved: store.approved(&obs.action_digest, now()),
+                approval: store
+                    .approval_for(&obs.action_digest, Some(&call.session_id), now())
+                    .map(|a| a.scope()),
                 can_redact_output: true,
                 can_rewrite_input: true,
             };
@@ -201,6 +205,10 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
             Ok(value)
         }
         EndpointCommand::Status { cwd: dir_arg } => Ok(status(&store, &cwd(dir_arg.as_ref())?)),
+        EndpointCommand::Verify { cwd: dir_arg } => {
+            let repo = contextos_endpoint::paths::repository_root(&cwd(dir_arg.as_ref())?);
+            crate::endpoint_posture::verify(&endpoint(), repo.as_deref())
+        }
         EndpointCommand::Install {
             agent: _,
             scope,
@@ -281,14 +289,32 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
             Ok(json!({"authorization": auth}))
         }
         EndpointCommand::Revoke { id } => {
-            let path = dir.join("authorizations").join(format!("{}.json", safe(&id)));
-            std::fs::remove_file(&path).map_err(|e| Failure::Usage(format!("{id}: {e}")))?;
-            Ok(json!({"revoked": id}))
+            let mut revoked = vec![id.clone()];
+            let auth = dir.join("authorizations").join(format!("{}.json", safe(&id)));
+            if contextos_contract::canonical::is_sha256_digest(&id) {
+                // The waiting approval of this action, by its own id too.
+                let path = dir.join("approvals").join(format!("{}.json", safe(&id)));
+                if let Ok(Some(a)) = read_json::<Approval>(&path) {
+                    store.revoke(&a.id(), &user(), now()).map_err(Failure::Usage)?;
+                    revoked.push(a.id());
+                }
+                let _ = std::fs::remove_file(&path);
+            } else if auth.exists() {
+                std::fs::remove_file(&auth).map_err(|e| Failure::Usage(format!("{id}: {e}")))?;
+            } else if !id.starts_with("apr-") {
+                return Err(Failure::Usage(format!(
+                    "{id}: no task authorization, approval or grant by that id"
+                )));
+            }
+            store.revoke(&id, &user(), now()).map_err(Failure::Usage)?;
+            Ok(json!({"revoked": revoked}))
         }
         EndpointCommand::Approve {
             digest,
             duration: d,
             note,
+            any_session,
+            session,
             signer,
         } => {
             if !contextos_contract::canonical::is_sha256_digest(&digest) {
@@ -296,12 +322,37 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
                     "approve takes an action digest (sha256:…) from `ctx endpoint check` or the journal".into(),
                 ));
             }
+            // What the person reviewed: the approval covers those obligations, for the
+            // session that asked, and nothing that arises later.
+            let mut reviews = store.reviews(&digest);
+            if let Some(session) = &session {
+                reviews.retain(|r| &r.session_id == session);
+            }
+            if reviews.len() > 1 {
+                let sessions: Vec<&str> = reviews.iter().map(|r| r.session_id.as_str()).collect();
+                return Err(Failure::Usage(format!(
+                    "several sessions asked about this action ({}); name one with --session",
+                    sessions.join(", ")
+                )));
+            }
+            let review = reviews.pop();
+            if let Some(r) = &review {
+                // Shown before the passphrase is asked for: what this approval covers.
+                eprintln!("approving {} in session {}: {}", r.tool, r.session_id, r.summary);
+                for o in &r.obligations {
+                    eprintln!("  covers {}: {}", o.code, o.detail);
+                }
+            }
             let mut approval = Approval {
                 action_digest: digest,
                 granted_by: user(),
                 granted_at: now(),
                 expires_at: now() + duration(&d)?,
                 note,
+                session_id: review.as_ref().filter(|_| !any_session).map(|r| r.session_id.clone()),
+                covers: review
+                    .as_ref()
+                    .map(|r| r.obligations.iter().map(|o| o.id.clone()).collect()),
                 kid: None,
                 signature: None,
             };
@@ -319,30 +370,65 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
                 approval.expires_at += 1;
             }
             store.approve(&approval).map_err(Failure::Usage)?;
-            Ok(json!({"approval": approval, "note": "single use: it covers this exact action once"}))
+            Ok(json!({"approval": approval, "id": approval.id(), "reviewed": review,
+                "note": "single use: it covers this exact action once, and only the obligations reviewed"}))
         }
-        EndpointCommand::Holds => Ok(json!({"holds": store.holds()})),
+        EndpointCommand::Holds => {
+            let endpoint = endpoint();
+            endpoint.migrate_legacy().map_err(Failure::Usage)?;
+            let recovered = store.recover(now()).map_err(Failure::Usage)?;
+            Ok(json!({"holds": store.holds(), "operations": store.operations(), "recovered": recovered}))
+        }
+        EndpointCommand::Recover => {
+            let endpoint = endpoint();
+            endpoint.migrate_legacy().map_err(Failure::Usage)?;
+            let recovered = store.recover(now()).map_err(Failure::Usage)?;
+            Ok(json!({"recovered": recovered, "operations": store.operations()}))
+        }
         EndpointCommand::Reconcile {
             hold,
             outcome,
             evidence,
+            signer,
         } => {
             let held = store
                 .holds()
                 .into_iter()
                 .find(|h| h.id == hold)
                 .ok_or_else(|| Failure::Usage(format!("no hold {hold}")))?;
-            let outcome = match outcome {
-                Reconciled::Applied => "applied",
-                Reconciled::NotApplied => "not_applied",
+            let mut rec = Reconciliation {
+                hold: held.id.clone(),
+                operation: held.operation.clone(),
+                action_digest: held.action_digest.clone(),
+                outcome: match outcome {
+                    Reconciled::Applied => "applied",
+                    Reconciled::NotApplied => "not_applied",
+                }
+                .into(),
+                evidence,
+                by: user(),
+                at: now(),
+                kid: None,
+                signature: None,
             };
+            if let Some((kid, key)) = crate::endpoint_approver::signing_key(&store, &signer)? {
+                contextos_endpoint::approver::sign_reconciliation(&mut rec, &kid, &key).map_err(Failure::Usage)?;
+            }
+            store.reconcile(&rec).map_err(Failure::Usage)?;
+            // The record under `reconciled/` is written before the hold is released;
+            // the journal entry follows, and its failure is reported, not hidden.
             store
                 .with_session(&held.session_id, now(), |_, journal| {
-                    journal.record(json!({"kind": "reconciled", "hold": held.id, "action_digest": held.action_digest, "outcome": outcome, "evidence": evidence, "by": user()}));
+                    journal.record(json!({"kind": "reconciled", "hold": held.id, "operation": held.operation,
+                        "action_digest": held.action_digest, "outcome": rec.outcome, "evidence": rec.evidence, "by": rec.by, "kid": rec.kid}));
                 })
-                .map_err(Failure::Usage)?;
-            store.release(&held.id);
-            Ok(json!({"reconciled": held.id, "outcome": outcome}))
+                .map_err(|e| {
+                    Failure::Usage(format!(
+                        "hold {} was reconciled (record kept under reconciled/) but the session journal could not record it: {e}",
+                        held.id
+                    ))
+                })?;
+            Ok(json!({"reconciled": held.id, "outcome": rec.outcome, "signed": rec.kid.is_some()}))
         }
         EndpointCommand::Enroll { tower, token_env } => crate::endpoint_fleet::enroll(&dir, &tower, &token_env),
         EndpointCommand::Report => crate::endpoint_fleet::report(&store, &endpoint()),
@@ -373,19 +459,6 @@ fn settings_path(scope: Scope, cwd: &Path) -> Result<PathBuf, Failure> {
     }
 }
 
-/// Coverage of every agent integration, from the settings files Claude Code reads
-/// (with the repository's when `repo` is given) and the coding agents on `PATH`.
-pub(crate) fn integrations(repo: Option<&Path>) -> Vec<coverage::Integration> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let files: Vec<(&'static str, Option<Value>)> = coverage::settings_files(home.as_deref(), repo)
-        .into_iter()
-        .map(|(scope, path)| (scope, read_json::<Value>(&path).ok().flatten()))
-        .collect();
-    let mut integrations = vec![coverage::claude_code(&files)];
-    integrations.extend(coverage::unsupported(std::env::var("PATH").ok().as_deref()));
-    integrations
-}
-
 /// The policy in force, in one word.
 pub(crate) fn policy_state(source: &PolicySource, now: u64) -> &'static str {
     match source {
@@ -411,9 +484,10 @@ fn status(store: &Store, cwd: &Path) -> Value {
             // Hook coverage says the agent's calls are decided; this says whether what
             // the hook cannot read (scripts, build tools, inline code) runs confined.
             "opaque_code": if endpoint.policy.executor.confines_opaque_code() { "confined" } else { "unconfined" }},
-        "integrations": integrations(repo.as_deref()),
+        "integrations": crate::endpoint_posture::integrations(repo.as_deref(), &endpoint),
         "device": contextos_endpoint::fleet::load_device(&store.dir).ok().flatten().map(|d| json!({"device_id": d.device_id, "tower": d.tower})),
         "holds": store.holds(),
+        "operations": store.operations(),
         // Approvals and authorizations need one of these signatures; none listed means
         // any grant written to the state directory counts. `missing`: signatures are
         // required and no usable approver is listed, so no grant counts.

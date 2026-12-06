@@ -9,25 +9,26 @@ use crate::observation::ActionObservation;
 use crate::store::SessionState;
 
 impl Endpoint {
-    /// The session view for the action `action_digest` names: its labels, the task authorization, targets
-    /// whose outcome is unknown and whether a person approved this exact action.
+    /// The session view a decision sees: its labels, the task authorization, targets
+    /// whose outcome is unknown and exclusive targets other operations are claiming.
+    /// The caller sets the approval that counts, if any.
     #[must_use]
     pub fn session_view(
         &self,
-        action_digest: &str,
         state: &SessionState,
         authorization: Option<TaskAuthorization>,
         unknown_outcomes: Vec<String>,
+        in_flight: Vec<String>,
         caps: Capabilities,
-        now: u64,
     ) -> SessionView {
         SessionView {
             secrets: state.labels.secrets.is_some(),
             untrusted: state.labels.untrusted.is_some(),
             authorization,
             unknown_outcomes,
+            in_flight,
             mcp: None,
-            approved: self.store.approved(action_digest, now),
+            approval: None,
             can_redact_output: caps.redact_output,
             can_rewrite_input: caps.rewrite_input,
         }

@@ -69,6 +69,12 @@ pub enum EndpointCommand {
         #[arg(long)]
         cwd: Option<PathBuf>,
     },
+    /// Send the installed hook a synthetic call the policy must deny, and record
+    /// the result: `protected` needs a passing probe from the last 7 days.
+    Verify {
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
     /// Install the agent integration's hooks.
     Install {
         agent: Agent,
@@ -109,7 +115,8 @@ pub enum EndpointCommand {
         #[command(flatten)]
         signer: Signer,
     },
-    /// Revoke a task authorization.
+    /// Revoke a task authorization (`auth_…`), an approval or execution grant
+    /// (`apr-…`), or the waiting approval of an action digest (`sha256:…`).
     Revoke { id: String },
     /// Approve one exact action by its digest, once.
     Approve {
@@ -118,6 +125,12 @@ pub enum EndpointCommand {
         duration: String,
         #[arg(long, default_value = "")]
         note: String,
+        /// Let any session use it; by default it is bound to the session that asked.
+        #[arg(long)]
+        any_session: bool,
+        /// The session whose review it answers, when several sessions were asked.
+        #[arg(long)]
+        session: Option<String>,
         #[command(flatten)]
         signer: Signer,
     },
@@ -126,8 +139,10 @@ pub enum EndpointCommand {
         #[command(subcommand)]
         command: ApproverCommand,
     },
-    /// List actions held because their outcome is unknown.
+    /// List actions held because their outcome is unknown, and operations in flight.
     Holds,
+    /// Hold every claimed operation past its deadline, from any session.
+    Recover,
     /// Resolve a hold after checking what happened.
     Reconcile {
         hold: String,
@@ -136,6 +151,8 @@ pub enum EndpointCommand {
         /// What you checked (a deployment's revision, a remote's commit).
         #[arg(long)]
         evidence: String,
+        #[command(flatten)]
+        signer: Signer,
     },
     /// Pin or inspect MCP server configurations.
     Mcp {

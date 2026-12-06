@@ -6,6 +6,7 @@
 //! ([`secrets`]) and decides it against the organization's policy.
 
 pub mod analyze;
+pub mod approval;
 pub mod approver;
 pub mod authority;
 pub mod bundle;
@@ -19,12 +20,23 @@ pub mod engine;
 pub mod evaluator;
 pub mod executor;
 pub mod fleet;
+pub mod grant;
+#[cfg(test)]
+mod grant_tests;
 pub mod hook;
+mod issue;
+pub mod ledger;
+#[cfg(test)]
+mod ledger_edge_tests;
 pub mod mcp;
+pub mod obligation;
 pub mod observation;
 pub mod observe;
 pub mod paths;
 pub mod policy;
+pub mod posture;
+#[cfg(test)]
+mod recovery_tests;
 #[cfg(test)]
 mod route_tests;
 pub mod scope;
