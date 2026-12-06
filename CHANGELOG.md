@@ -5,6 +5,14 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Fixed
+
+- Canonical JSON refuses objects with the keys `$serde_json::private::RawValue` and
+  `$serde_json::private::Number`. In builds where `serde_json` reserves them, the
+  canonical text of such an object did not parse back, so a digest could be computed
+  over a record that could not be read again. Found by the `canonical_json` fuzz
+  target.
+
 ## 0.1.0-alpha.26 - 2026-12-05
 
 Twenty-sixth alpha: Linux confinement for the coding-agent executor (bubblewrap, on
