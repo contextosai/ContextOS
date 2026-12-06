@@ -55,6 +55,11 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 - An executor ticket runs only from the session it was issued to, and revoking an
   action digest stops a grant already issued for it.
 - Managed hooks without `"onFailure": "block"` are no longer reported as `protected`.
+- Canonical JSON refuses objects with the keys `$serde_json::private::RawValue` and
+  `$serde_json::private::Number`. In builds where `serde_json` reserves them, the
+  canonical text of such an object did not parse back, so a digest could be computed
+  over a record that could not be read again. Found by the `canonical_json` fuzz
+  target.
 
 ### Added
 
@@ -64,13 +69,6 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 - `ctx endpoint recover`; `holds` also lists operations in flight.
 - `ctx endpoint revoke` takes an approval or grant id (`apr-…`) or an action digest as
   well as a task authorization; revoked ids never authorize a dispatch.
-### Fixed
-
-- Canonical JSON refuses objects with the keys `$serde_json::private::RawValue` and
-  `$serde_json::private::Number`. In builds where `serde_json` reserves them, the
-  canonical text of such an object did not parse back, so a digest could be computed
-  over a record that could not be read again. Found by the `canonical_json` fuzz
-  target.
 
 ## 0.1.0-alpha.26 - 2026-12-05
 
