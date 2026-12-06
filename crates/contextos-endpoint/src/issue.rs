@@ -196,7 +196,7 @@ impl Endpoint {
                 .any(|o| o.kind.egress() || o.kind == OpKind::NetworkFetch),
             roots: self
                 .policy
-                .roots(cwd, self.machine.home.as_deref())
+                .roots(cwd, self.machine.home.as_deref(), self.machine.tmpdir().as_deref())
                 .iter()
                 .map(|p| p.to_string_lossy().into_owned())
                 .collect(),

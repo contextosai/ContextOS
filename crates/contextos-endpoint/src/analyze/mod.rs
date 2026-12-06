@@ -168,7 +168,10 @@ pub fn analyze_command(command: &str, ctx: &Context<'_>) -> Analysis {
     } else {
         ctx
     };
+    // Text the reader could not read may hold any command: it is decided as code
+    // that cannot be seen (`dynamic_code`), never as nothing.
     for note in script.all_unparsed() {
+        out.op(OpKind::DynamicCode, None, Evidence::Unresolved);
         out.unresolved(format!("shell text not read: {note}"));
     }
     script_into(&script, ctx, &ctx.cwd, &mut out, 0);

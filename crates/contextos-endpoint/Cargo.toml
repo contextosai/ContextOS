@@ -21,7 +21,9 @@ argon2.workspace = true
 chacha20poly1305.workspace = true
 zeroize.workspace = true
 base64.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "net", "io-util"] }
+# Safe `geteuid` for checking who owns the service socket; no new crate in the tree.
+rustix = { version = "1.1", default-features = false, features = ["fs", "process", "std"] }
 reqwest.workspace = true
 
 [lints]

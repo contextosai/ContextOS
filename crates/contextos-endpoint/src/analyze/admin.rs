@@ -133,7 +133,7 @@ pub(crate) fn script(path: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analys
         out.unresolved(format!("runs `{path}`, which this command writes"));
     }
     let readable = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MAX_SCRIPT);
-    if let Some(code) = readable.then(|| std::fs::read_to_string(&file).ok()).flatten() {
+    if let Some(code) = readable.then(|| crate::paths::read_config(&file)).flatten() {
         text(&code, ctx, out);
     }
 }

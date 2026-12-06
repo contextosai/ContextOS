@@ -61,7 +61,7 @@ fn collect(servers: Option<&Value>, out: &mut Fingerprints) {
 pub fn discover(home: Option<&Path>, repository: Option<&Path>) -> Fingerprints {
     let mut out = Fingerprints::new();
     if let Some(home) = home
-        && let Ok(text) = std::fs::read_to_string(home.join(".claude.json"))
+        && let Some(text) = crate::paths::read_config(home.join(".claude.json"))
         && let Ok(doc) = serde_json::from_str::<Value>(&text)
     {
         collect(doc.get("mcpServers"), &mut out);
@@ -76,7 +76,7 @@ pub fn discover(home: Option<&Path>, repository: Option<&Path>) -> Fingerprints 
         }
     }
     if let Some(repo) = repository
-        && let Ok(text) = std::fs::read_to_string(repo.join(".mcp.json"))
+        && let Some(text) = crate::paths::read_config(repo.join(".mcp.json"))
         && let Ok(doc) = serde_json::from_str::<Value>(&text)
     {
         collect(doc.get("mcpServers"), &mut out);

@@ -381,6 +381,8 @@ pub struct Policy {
     pub privacy: Privacy,
     #[serde(default)]
     pub approvals: Approvals,
+    #[serde(default, skip_serializing_if = "crate::service::ServiceConfig::is_default")]
+    pub service: crate::service::ServiceConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -466,16 +468,17 @@ impl Policy {
         branch == "*" || self.git.protected_branches.iter().any(|g| path_glob(g, branch))
     }
 
-    /// The permitted write roots for a working directory, canonical.
+    /// The permitted write roots for a working directory, canonical. `tmpdir` is the
+    /// agent's `$TMPDIR` (the endpoint service's own may differ).
     #[must_use]
-    pub fn roots(&self, cwd: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+    pub fn roots(&self, cwd: &Path, home: Option<&Path>, tmpdir: Option<&Path>) -> Vec<PathBuf> {
         let mut out = Vec::new();
         for root in &self.roots.permitted {
             match root.as_str() {
                 "{repo}" => out.extend(crate::paths::repository_root(cwd)),
                 "{cwd}" => out.push(cwd.to_path_buf()),
                 "{tmp}" => {
-                    out.push(std::env::temp_dir());
+                    out.push(tmpdir.map_or_else(std::env::temp_dir, Path::to_path_buf));
                     out.push(PathBuf::from("/tmp"));
                     out.push(PathBuf::from("/private/tmp"));
                     out.push(PathBuf::from("/var/folders"));

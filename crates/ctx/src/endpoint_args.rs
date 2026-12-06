@@ -28,10 +28,34 @@ pub enum Reconciled {
     NotApplied,
 }
 
+/// What `ctx endpoint service` asks the service.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+pub enum ServiceAction {
+    Health,
+    Sweep,
+    Reload,
+    Stop,
+}
+
 #[derive(Subcommand)]
 pub enum EndpointCommand {
     /// Answer one agent hook event read from standard input (run by the agent).
-    Hook { agent: Agent },
+    Hook {
+        agent: Agent,
+        /// Seconds to wait for the endpoint service; `install` sets it below the
+        /// agent's own hook timeout.
+        #[arg(long)]
+        wait: Option<u64>,
+    },
+    /// Run the endpoint service in the foreground: hooks become its clients.
+    Serve {
+        /// The socket; default `$CONTEXTOS_ENDPOINT_SOCKET`, else `endpointd.sock`
+        /// in the state directory.
+        #[arg(long)]
+        socket: Option<PathBuf>,
+    },
+    /// Ask the running endpoint service for its health, or to sweep, reload or stop.
+    Service { action: ServiceAction },
     /// Enroll this device with Tower, with an enrollment token an operator issued.
     Enroll {
         /// Tower's base URL (HTTPS, or HTTP to localhost).

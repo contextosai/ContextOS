@@ -359,6 +359,34 @@ pub fn repository_root(dir: &Path) -> Option<PathBuf> {
     dir.ancestors().find(|a| a.join(".git").exists()).map(Path::to_path_buf)
 }
 
+/// The largest configuration file the analysis reads (Git, kubeconfig, cloud CLI
+/// configuration, MCP configuration).
+pub const MAX_CONFIG: u64 = 4 * 1024 * 1024;
+
+/// Reads a configuration file the analysis consults, at a path the agent may choose:
+/// only a regular file of at most [`MAX_CONFIG`] bytes. A FIFO, device or socket is
+/// never read, and opening never blocks, so the agent cannot stall a decision (or the
+/// endpoint service) on a file that never ends.
+#[must_use]
+pub fn read_config(path: impl AsRef<Path>) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = path.as_ref();
+    let flags = i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_CONFIG {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(MAX_CONFIG).read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
