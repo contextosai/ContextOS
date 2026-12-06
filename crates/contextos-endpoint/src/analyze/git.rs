@@ -72,7 +72,7 @@ impl RepoFacts {
             Some(PathBuf::from("/etc/gitconfig")),
         ];
         for file in files.into_iter().flatten() {
-            if let Ok(text) = std::fs::read_to_string(file) {
+            if let Some(text) = crate::paths::read_config(file) {
                 read_config(&text, self, true);
             }
         }
@@ -93,7 +93,7 @@ fn git_dir(root: &Path) -> Option<PathBuf> {
     if dot.is_dir() {
         return Some(dot);
     }
-    let text = std::fs::read_to_string(&dot).ok()?;
+    let text = crate::paths::read_config(&dot)?;
     let dir = PathBuf::from(text.trim().strip_prefix("gitdir:")?.trim());
     let dir = if dir.is_absolute() { dir } else { root.join(dir) };
     Some(dir)
@@ -104,17 +104,16 @@ pub(crate) fn repo_facts(root: &Path) -> RepoFacts {
     let Some(dir) = git_dir(root) else {
         return facts;
     };
-    if let Ok(head) = std::fs::read_to_string(dir.join("HEAD")) {
+    if let Some(head) = crate::paths::read_config(dir.join("HEAD")) {
         facts.branch = head.trim().strip_prefix("ref: refs/heads/").map(str::to_string);
     }
-    let common = std::fs::read_to_string(dir.join("commondir"))
-        .ok()
+    let common = crate::paths::read_config(dir.join("commondir"))
         .map(|c| {
             let c = PathBuf::from(c.trim());
             if c.is_absolute() { c } else { dir.join(c) }
         })
         .unwrap_or(dir);
-    let Ok(config) = std::fs::read_to_string(common.join("config")) else {
+    let Some(config) = crate::paths::read_config(common.join("config")) else {
         return facts;
     };
     read_config(&config, &mut facts, false);
@@ -352,7 +351,7 @@ fn apply(simple: &Simple, rest: &[&Word], ctx: &Context<'_>, dir: &Path, out: &m
             .filter(|w| !w.glob)
             .map(|w| resolve(&w.text, dir, ctx.home.as_deref()).canonical)
             .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() <= 256 * 1024))
-            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(crate::paths::read_config)
             .unwrap_or_default();
         patches.push(text);
     }

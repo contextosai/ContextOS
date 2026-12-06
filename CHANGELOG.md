@@ -61,6 +61,14 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 - An executor ticket runs only from the session it was issued to, and revoking an
   action digest stops a grant already issued for it.
 - Managed hooks without `"onFailure": "block"` are no longer reported as `protected`.
+- A shell command longer than 64 KiB (or with text the reader cannot read) was
+  allowed when nothing in its readable part was restricted, so a destructive command
+  could be appended to a long one. Unread text is now decided as code that cannot be
+  seen (`[rules] dynamic_code`, `ask` by default).
+- The analysis no longer reads a FIFO, device or file over 4 MiB named as a Git,
+  kubeconfig or cloud CLI configuration, which could stall a decision indefinitely.
+- A tool result whose outcome could not be recorded is still redacted.
+- `{tmp}` in `[roots] permitted` names the agent's `$TMPDIR`.
 - A tool event delivered again can no longer dispatch an operation twice. Each claim
   is an attempt with its own id and generation; a second ticket for one tool call, or
   its event while the executor runs it, is refused (`duplicate_delivery`), its event
@@ -87,6 +95,15 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 
 ### Added
 
+- The endpoint service: `ctx endpoint serve` keeps the policy loaded, reloads it when
+  it changes and sweeps abandoned operations on a timer; hooks become its clients over
+  a Unix socket and decide exactly as before. Callers are named by the operating
+  system and each verb needs a role (`[service]` in the policy); a session answers
+  only to the user it started with; requests are versioned, bounded and accepted once.
+  Without the service, `individual` endpoints decide in the hook as before and
+  `managed`, `high_assurance` or `[service] required` refuse tool calls.
+  `ctx endpoint service health|sweep|reload|stop`; `status` shows it.
+  ([ADR-0009](docs/adr/0009-endpoint-service.md))
 - `profile` in the endpoint policy (`individual`, `managed`, `high_assurance`),
   shown by `ctx endpoint status` with what it does to unanswered prompts.
 - `ctx endpoint verify`: sends the installed hook a synthetic destructive call and

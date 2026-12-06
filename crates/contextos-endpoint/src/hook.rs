@@ -128,6 +128,8 @@ pub fn claude_code(endpoint: &Endpoint, event: &Value, now: u64) -> HookAnswer {
                     }})),
                     None => HookAnswer::none(),
                 },
+                // The outcome could not be recorded: the result is still redacted.
+                Err(_) if enforce => redacted_result(endpoint, event),
                 _ => HookAnswer::none(),
             }
         }
@@ -167,6 +169,21 @@ pub const EVENTS: &[&str] = &[
     "UserPromptSubmit",
     "SessionStart",
 ];
+
+/// A `PostToolUse` result with credentials redacted by the detectors alone, recording
+/// nothing: for when the outcome cannot be recorded or the service cannot be reached.
+#[must_use]
+pub fn redacted_result(endpoint: &Endpoint, event: &Value) -> HookAnswer {
+    let mut response = event.get("tool_response").cloned().unwrap_or(Value::Null);
+    if endpoint.detectors().redact_json(&mut response) == 0 {
+        return HookAnswer::none();
+    }
+    HookAnswer::json(&json!({"hookSpecificOutput": {
+        "hookEventName": "PostToolUse",
+        "updatedToolOutput": response,
+        "additionalContext": "ContextOS redacted credentials from this result. Do not try to recover them.",
+    }}))
+}
 
 /// The `hooks` settings block that runs `command` for every event and tool.
 #[must_use]

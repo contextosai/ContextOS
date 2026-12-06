@@ -67,7 +67,7 @@ fn kubeconfig(simple: &Simple, ctx: &Context<'_>, cwd: &Path) -> Option<(PathBuf
             None => ctx.home.as_ref()?.join(".kube/config"),
         }
     };
-    let text = std::fs::read_to_string(&file).ok()?;
+    let text = crate::paths::read_config(&file)?;
     Some((file, text))
 }
 
@@ -236,10 +236,10 @@ fn terraform(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis)
     }
     let workspace = match env_value(simple, ctx, "TF_WORKSPACE") {
         Some(v) => Some(v),
-        None => match std::fs::read_to_string(dir.join(".terraform/environment")) {
-            Ok(text) => Some((text.trim().to_string(), Evidence::Observed)),
-            Err(_) if dir.join(".terraform").is_dir() => Some(("default".into(), Evidence::Observed)),
-            Err(_) => None,
+        None => match crate::paths::read_config(dir.join(".terraform/environment")) {
+            Some(text) => Some((text.trim().to_string(), Evidence::Observed)),
+            None if dir.join(".terraform").is_dir() => Some(("default".into(), Evidence::Observed)),
+            None => None,
         },
     };
     let evidence = workspace.as_ref().map_or(Evidence::Unresolved, |(_, e)| *e);
@@ -372,7 +372,7 @@ fn aws(simple: &Simple, ctx: &Context<'_>, out: &mut Analysis) {
             .filter(|(_, e)| *e != Evidence::Unresolved)
             .map(|(v, _)| PathBuf::from(v))
             .or_else(|| ctx.home.as_ref().map(|h| h.join(".aws/config")));
-        let config = config_file.and_then(|p| std::fs::read_to_string(&p).ok().map(|t| (p, t)));
+        let config = config_file.and_then(|p| crate::paths::read_config(&p).map(|t| (p, t)));
         let region = option_value(simple, None, "region")
             .filter(|w| !w.dynamic)
             .map(|w| w.text.clone())
@@ -419,8 +419,8 @@ fn gcloud_project(simple: &Simple, ctx: &Context<'_>) -> Option<(String, Evidenc
         return Some(v);
     }
     let base = ctx.home.as_ref()?.join(".config/gcloud");
-    let active = std::fs::read_to_string(base.join("active_config")).unwrap_or_else(|_| "default".into());
-    let text = std::fs::read_to_string(base.join(format!("configurations/config_{}", active.trim()))).ok()?;
+    let active = crate::paths::read_config(base.join("active_config")).unwrap_or_else(|| "default".into());
+    let text = crate::paths::read_config(base.join(format!("configurations/config_{}", active.trim())))?;
     text.lines().find_map(|l| {
         let (k, v) = l.split_once('=')?;
         (k.trim() == "project").then(|| (v.trim().to_string(), Evidence::Observed))

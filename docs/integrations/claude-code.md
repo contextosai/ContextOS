@@ -302,6 +302,39 @@ that matters, confine opaque code as above (the state directory is not a permitt
 root, so confined commands cannot write it) and provision `trust.json` and the policy
 bundle read-only (owned by root, through MDM).
 
+## The endpoint service
+
+```sh
+ctx endpoint serve                 # in the foreground; under launchd or systemd in a fleet
+ctx endpoint service health        # or sweep, reload, stop
+```
+
+With the service running, hooks send their events to it over a Unix socket
+(`endpointd.sock` in the state directory, or `$CONTEXTOS_ENDPOINT_SOCKET`) and print its
+answer. It decides exactly as the hook does, keeps the policy loaded, reloads it when
+it changes and sweeps abandoned operations every minute, whether or not an agent is
+active. `ctx endpoint status` shows it under `service`.
+
+When the service does not answer, an `individual` endpoint decides in the hook as
+before; `managed`, `high_assurance` and `[service] required = true` refuse tool calls
+until it answers.
+
+```toml
+[service]
+required = true            # refuse tool calls without the service, also for individual
+agent_uids = [1001]        # users whose agents may send events (default: the service's user)
+admin_uids = [0]           # may sweep, reload and stop it (default: the service's user
+approver_uids = []         #   under individual, nobody otherwise); approvers may revoke,
+reconciler_uids = []       #   reconcilers list holds
+socket_mode = "0600"       # or "0660" for agents in the service's group
+sweep_secs = 60
+```
+
+The service knows the calling user from the operating system, not which agent session
+or person sent a request: approvals still need `ctx endpoint approve`. Until state
+moves under the service's own identity, it does not protect the state directory from
+its own user. Protocol and limits: [ADR-0009](../adr/0009-endpoint-service.md).
+
 ## A contextual evaluator
 
 `[evaluator]` sends consequential and egress actions to a security model you run

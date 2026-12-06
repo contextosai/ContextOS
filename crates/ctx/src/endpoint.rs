@@ -4,7 +4,7 @@
 //! `hook` and `exec` are run by the agent and answer on standard output; the other
 //! subcommands are for the person at the keyboard (and are denied to the agent).
 
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -29,7 +29,7 @@ pub(crate) fn state_dir() -> PathBuf {
     home.join(".contextos/endpoint")
 }
 
-fn executor_command(dir: &Path) -> String {
+pub(crate) fn executor_command(dir: &Path) -> String {
     let exe = std::env::current_exe().map_or_else(|_| "ctx".into(), |p| p.to_string_lossy().into_owned());
     format!(
         "CONTEXTOS_ENDPOINT_HOME={} {} endpoint exec",
@@ -38,7 +38,7 @@ fn executor_command(dir: &Path) -> String {
     )
 }
 
-fn endpoint() -> Endpoint {
+pub(crate) fn endpoint() -> Endpoint {
     let dir = state_dir();
     let command = executor_command(&dir);
     Endpoint::load(dir.clone(), Machine::current(dir), command)
@@ -77,7 +77,8 @@ fn user() -> String {
 /// Runs `ctx endpoint …`; `hook` and `exec` print their own output.
 pub(crate) fn main(command: EndpointCommand) -> ExitCode {
     match command {
-        EndpointCommand::Hook { agent: _ } => hook(),
+        EndpointCommand::Hook { agent: _, wait } => crate::endpoint_service::hook(wait),
+        EndpointCommand::Serve { socket } => crate::endpoint_service::serve(socket),
         EndpointCommand::Exec { ticket } => exec(&ticket),
         other => match run(other) {
             Ok(value) => {
@@ -94,35 +95,6 @@ pub(crate) fn main(command: EndpointCommand) -> ExitCode {
             }
         },
     }
-}
-
-fn hook() -> ExitCode {
-    let mut input = String::new();
-    let event: Value = match std::io::stdin().take(16 * 1024 * 1024).read_to_string(&mut input) {
-        Ok(_) => serde_json::from_str(&input).unwrap_or(Value::Null),
-        Err(_) => Value::Null,
-    };
-    let endpoint = endpoint();
-    let answer = if event.is_null() {
-        // An unreadable event cannot be decided: refuse a tool call in enforce mode.
-        let enforce = endpoint.policy.mode == contextos_endpoint::policy::Mode::Enforce;
-        contextos_endpoint::hook::HookAnswer {
-            stdout: if enforce {
-                json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                    "permissionDecisionReason": "ContextOS: the hook event could not be read"}})
-                .to_string()
-            } else {
-                String::new()
-            },
-            exit_code: 0,
-        }
-    } else {
-        contextos_endpoint::hook::claude_code(&endpoint, &event, now())
-    };
-    if !answer.stdout.is_empty() {
-        println!("{}", answer.stdout);
-    }
-    ExitCode::from(u8::try_from(answer.exit_code).unwrap_or(1))
 }
 
 fn exec(ticket: &str) -> ExitCode {
@@ -155,7 +127,9 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
     let dir = state_dir();
     let store = Store::new(dir.clone()).requiring_signed(endpoint().policy.approvals.require_signed);
     match command {
-        EndpointCommand::Hook { .. } | EndpointCommand::Exec { .. } => unreachable!("handled in main"),
+        EndpointCommand::Hook { .. } | EndpointCommand::Exec { .. } | EndpointCommand::Serve { .. } => {
+            unreachable!("handled in main")
+        }
         EndpointCommand::Check {
             command,
             tool,
@@ -205,6 +179,7 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
             Ok(value)
         }
         EndpointCommand::Status { cwd: dir_arg } => Ok(status(&store, &cwd(dir_arg.as_ref())?)),
+        EndpointCommand::Service { action } => crate::endpoint_service::service(action),
         EndpointCommand::Verify { cwd: dir_arg } => {
             let repo = contextos_endpoint::paths::repository_root(&cwd(dir_arg.as_ref())?);
             crate::endpoint_posture::verify(&endpoint(), repo.as_deref())
@@ -215,11 +190,14 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
             cwd: dir_arg,
             timeout,
         } => {
+            // The hook gives up on the service before the agent gives up on the hook,
+            // so its own answer (a refusal under `managed`) is the one that counts.
             let hook_command = format!(
-                "{} endpoint hook claude-code",
+                "{} endpoint hook claude-code --wait {}",
                 shell_quote(
                     &std::env::current_exe().map_or_else(|_| "ctx".into(), |p| p.to_string_lossy().into_owned())
-                )
+                ),
+                timeout.saturating_sub(timeout / 4 + 2).max(1)
             );
             let mut settings = json!({});
             if scope == Scope::Managed {
@@ -498,6 +476,7 @@ fn status(store: &Store, cwd: &Path) -> Value {
         "approvers": store.approvers().into_iter().map(|k| k.kid).collect::<Vec<_>>(),
         "approver_state": store.approver_state(),
         "authorizations": store.authorizations().into_iter().filter(|a| a.expires_at > now).collect::<Vec<_>>(),
+        "service": crate::endpoint_service::status(&endpoint.policy),
     })
 }
 

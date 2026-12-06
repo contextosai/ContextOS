@@ -62,6 +62,24 @@ impl Machine {
         }
     }
 
+    /// The agent's `$TMPDIR`.
+    #[must_use]
+    pub fn tmpdir(&self) -> Option<PathBuf> {
+        (self.env)("TMPDIR").filter(|t| !t.is_empty()).map(PathBuf::from)
+    }
+
+    /// A machine seen through an environment captured elsewhere: the agent's, as
+    /// its hook sent it to the endpoint service.
+    #[must_use]
+    pub fn from_env(state_dir: PathBuf, env: std::collections::HashMap<String, String>) -> Self {
+        Self {
+            home: env.get("HOME").map(PathBuf::from),
+            env: Box::new(move |name| env.get(name).cloned()),
+            state_dir,
+            admin_programs: vec!["ctx".into()],
+        }
+    }
+
     #[must_use]
     pub fn catalog(&self, policy: &Policy) -> Catalog {
         Catalog {
@@ -107,7 +125,7 @@ pub fn observe(call: &ToolCall, policy: &Policy, machine: &Machine, detectors: &
     let cwd = crate::paths::canonicalize_lenient(Path::new(&call.cwd));
     let cwd_text = cwd.to_string_lossy().into_owned();
     let catalog = machine.catalog(policy);
-    let roots = policy.roots(&cwd, machine.home.as_deref());
+    let roots = policy.roots(&cwd, machine.home.as_deref(), machine.tmpdir().as_deref());
     let environments = |kind: ResourceKind, value: &str| policy.environment_of(kind, value).map(|e| e.name.clone());
     let ctx = Context {
         cwd: cwd.clone(),

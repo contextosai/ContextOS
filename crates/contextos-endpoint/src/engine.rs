@@ -109,7 +109,10 @@ pub struct Trust {
     pub approvers: Vec<TrustedKey>,
 }
 
-fn load_policy(dir: &Path) -> (Policy, PolicySource) {
+/// The policy installed in `dir` and where it came from; never fails (see
+/// [`Endpoint::load`]).
+#[must_use]
+pub fn load_policy(dir: &Path) -> (Policy, PolicySource) {
     let bundle_path = dir.join("policy.bundle.json");
     if bundle_path.exists() {
         let trust: Trust = read_json(&dir.join("trust.json")).ok().flatten().unwrap_or_default();
@@ -158,7 +161,20 @@ impl Endpoint {
     /// is not a read is denied.
     #[must_use]
     pub fn load(dir: PathBuf, machine: Machine, executor_command: String) -> Self {
-        let (policy, mut source) = load_policy(&dir);
+        let (policy, source) = load_policy(&dir);
+        Self::assemble(dir, policy, source, machine, executor_command)
+    }
+
+    /// The endpoint for a policy already loaded from `dir` (the service's, which
+    /// loads it once) and `machine` (the calling agent's environment).
+    #[must_use]
+    pub fn assemble(
+        dir: PathBuf,
+        policy: Policy,
+        mut source: PolicySource,
+        machine: Machine,
+        executor_command: String,
+    ) -> Self {
         let detectors = match machine.detectors(&policy) {
             Ok(d) => d,
             Err(reason) => {

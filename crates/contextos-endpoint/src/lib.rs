@@ -45,6 +45,7 @@ mod recovery_tests;
 mod route_tests;
 pub mod scope;
 pub mod secrets;
+pub mod service;
 pub mod shell;
 pub mod store;
 

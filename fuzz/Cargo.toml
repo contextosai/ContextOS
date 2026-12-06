@@ -54,3 +54,10 @@ path = "fuzz_targets/shell_analysis.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "service_wire"
+path = "fuzz_targets/service_wire.rs"
+test = false
+doc = false
+bench = false

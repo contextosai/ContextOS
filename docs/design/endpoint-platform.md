@@ -43,7 +43,7 @@ or unavailable test is never reported as a pass.
 | Protection posture | `posture`, `coverage`, ctx `endpoint_posture` | `contextos.endpoint.posture.v1` | `ctx endpoint status`, `verify` | `posture::tests`, `coverage::tests` | IMPLEMENTED_AND_VERIFIED | Agent discovery is a `PATH` scan |
 | Fleet enrollment and reports | `fleet`, towerd `ops/endpoints_view` | Signed, numbered reports | `ctx endpoint enroll`, `report`; Tower `/api/endpoints` | `towerd/tests/endpoints.rs`, `examples/coding-agent/fleet.py` | IMPLEMENTED_AND_VERIFIED | Reports carry status, not each check |
 | Scanner findings | ctx `scan_*` | SARIF 2.1.0, findings ledger | `ctx scan-findings` | ctx scan tests | IMPLEMENTED_AND_VERIFIED | Import only; no scanner orchestration |
-| Persistent endpoint service, local IPC | — | — | — | — | MISSING | Every hook call is a new process |
+| Persistent endpoint service, local IPC | `contextos-endpoint` `service/` | Protocol v1 ([ADR-0009](../adr/0009-endpoint-service.md)) | `ctx endpoint serve`, `service`; hooks as clients | `service::tests` (parity, roles, replay, limits, restart, concurrency), `service_wire` fuzz target, cross-user checks on Linux | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | The hook is still the `ctx` process; executor and admin commands use the state directory directly; no Windows transport; no launchd or systemd unit yet |
 | Protected endpoint state | — | — | — | — | MISSING | State directory is the developer's; protection is policy denial plus signatures |
 | Packaging (installers, services, MDM) | — | — | — | — | MISSING | Release archives only |
 | Codex, Cursor and other agent integrations | — | — | — | — | MISSING (reported as `unsupported`) | Integration contracts not yet assessed |
@@ -104,6 +104,11 @@ unreachable the hook falls back to the in-process decision of today (individual
 profile) or denies (managed and high-assurance profiles). The ledger sweep runs on a
 timer. Gate: decision parity between in-process and service paths on the existing
 test corpus; IPC fuzzing; latency report; service-down behaviour tests per profile.
+
+Progress: the service, its protocol, per-verb roles, profile-dependent fallback, the
+timed sweep and policy reload are implemented ([ADR-0009](../adr/0009-endpoint-service.md)).
+Remaining: the executor and the administrative commands as clients, a smaller hook
+binary, service units (P1.3).
 
 ### P1.2: protected state and deployment profiles
 
@@ -170,3 +175,17 @@ journal) with `ctx endpoint hook claude-code` over a synthetic repository; resul
 are reported in the release notes with the hardware and workload used. Targets to
 validate: deterministic local decisions under 50 ms at p95, no network call on an
 ordinary decision.
+
+2026-12-06, Apple M4 Pro (14 CPUs), macOS, release build, 200 calls per scenario on a
+synthetic repository, decided by the hook in its own process and through the service:
+
+| Scenario | In process p50 / p95 / p99 | Through the service p50 / p95 / p99 |
+| --- | --- | --- |
+| read-only shell (`ls`) | 17.1 / 19.4 / 21.7 ms | 15.2 / 17.2 / 18.7 ms |
+| destructive, denied (`rm -rf ~/`) | 17.2 / 20.1 / 20.8 ms | 15.5 / 17.6 / 18.3 ms |
+| consequential, claim and settle (`kubectl apply`) | 17.5 / 19.8 / 21.5 ms | 15.8 / 18.5 / 21.4 ms |
+
+The hook's own CPU fell from 8.1 to 5.0 ms per call; the service used about 1.8 ms of
+CPU per call and grew from 8.9 to 13 MiB resident over 800 calls. A request over the
+socket alone takes 0.1 ms (p99 0.2 ms); starting the `ctx` process takes 11.3 ms, most
+of what remains.
