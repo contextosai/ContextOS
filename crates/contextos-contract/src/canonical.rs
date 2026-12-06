@@ -9,6 +9,13 @@
 //!   object keys are ordered by ICU root collation (JavaScript `localeCompare`).
 //!   `compiled_context_hash` and other legacy compiler hashes keep this encoding so
 //!   records produced by earlier runtimes stay verifiable.
+//!
+//! [`canonicalize`] refuses objects with a key `serde_json` reserves for its own
+//! tokens ([`RESERVED_KEYS`]): with its `raw_value` or `arbitrary_precision` feature
+//! enabled anywhere in a build, text whose object starts with such a key does not
+//! parse back into a value, so a digest over it could be computed but the record it
+//! covers not read again. Canonical ordering puts `$`-keys first, so the reserved
+//! key would lead the object even when it came last in the input.
 
 use std::cmp::Ordering;
 use std::fmt::Write as _;
@@ -26,6 +33,18 @@ pub const MAX_DEPTH: usize = 64;
 pub const MAX_VALUES: usize = 10_000;
 /// Maximum UTF-8 output size of [`canonicalize`], and maximum UTF-16 length of any string.
 pub const MAX_BYTES: usize = 1_048_576;
+
+/// Object keys `serde_json` reserves for its own tokens; [`canonicalize`] refuses
+/// them as [`CanonicalError::InvalidJson`].
+pub const RESERVED_KEYS: [&str; 2] = ["$serde_json::private::RawValue", "$serde_json::private::Number"];
+
+/// Checks an object key: within the string limits and not reserved.
+fn check_key(key: &str) -> Result<(), CanonicalError> {
+    if RESERVED_KEYS.contains(&key) {
+        return Err(CanonicalError::InvalidJson);
+    }
+    check_string(key)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CanonicalError {
@@ -97,7 +116,7 @@ impl LimitCounter {
                 }
                 self.add(2 + map.len().saturating_sub(1))?;
                 for (key, item) in map {
-                    check_string(key)?;
+                    check_key(key)?;
                     self.add(quoted_len(key) + 1)?;
                     self.visit(item, depth + 1)?;
                 }
@@ -255,6 +274,7 @@ impl JcsWriter {
                     if index > 0 {
                         self.emit(",")?;
                     }
+                    check_key(key)?;
                     self.emit_quoted(key)?;
                     self.emit(":")?;
                     self.visit(item, depth + 1)?;
@@ -446,170 +466,5 @@ pub fn legacy_stable_sha256<T: Serialize + ?Sized>(value: &T) -> Result<String, 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn rfc8785_orders_keys_by_utf16_code_units() {
-        // U+1F600 (surrogate pair D83D DE00) sorts before U+FFFD in UTF-16 order
-        // although it is the larger code point.
-        let value = json!({"\u{fffd}": 1, "\u{1f600}": 2, "a": 3, "B": 4});
-        assert_eq!(
-            canonicalize(&value).unwrap(),
-            "{\"B\":4,\"a\":3,\"\u{1f600}\":2,\"\u{fffd}\":1}"
-        );
-    }
-
-    #[test]
-    fn numbers_follow_ecmascript_formatting() {
-        let cases = [
-            (json!(0), "0"),
-            (json!(-0.0), "0"),
-            (json!(1.0), "1"),
-            (json!(1e21), "1e+21"),
-            (json!(1e-7), "1e-7"),
-            (json!(123_456_789_012_345_680_000.0), "123456789012345680000"),
-            (json!(0.1), "0.1"),
-            (json!(-5), "-5"),
-            (json!(9_007_199_254_740_993_u64), "9007199254740992"),
-        ];
-        for (value, expected) in cases {
-            assert_eq!(canonicalize(&value).unwrap(), expected, "{value}");
-        }
-    }
-
-    #[test]
-    fn strings_escape_like_json_stringify() {
-        let value = json!("a\"b\\c\u{8}\u{c}\n\r\t\u{1}\u{7f}\u{2028}é");
-        assert_eq!(
-            canonicalize(&value).unwrap(),
-            "\"a\\\"b\\\\c\\b\\f\\n\\r\\t\\u0001\u{7f}\u{2028}é\""
-        );
-    }
-
-    #[test]
-    fn depth_limit_is_enforced() {
-        let mut value = json!(0);
-        for _ in 0..=MAX_DEPTH {
-            value = json!([value]);
-        }
-        assert_eq!(canonicalize(&value), Err(CanonicalError::ResourceLimit));
-    }
-
-    #[test]
-    fn value_count_limit_is_enforced() {
-        let value = Value::Array(vec![json!(1); MAX_VALUES]);
-        assert_eq!(canonicalize(&value), Err(CanonicalError::ResourceLimit));
-        let value = Value::Array(vec![json!(1); MAX_VALUES - 1]);
-        assert!(canonicalize(&value).is_ok());
-    }
-
-    #[test]
-    fn legacy_encoding_uses_collation_order() {
-        // localeCompare places "_" before letters and is case-insensitive at primary strength.
-        let value = json!({"b": 1, "a_b": 2, "ab": 3, "A": 4, "a": 5});
-        assert_eq!(
-            legacy_stable_stringify(&value),
-            "{\"a\":5,\"A\":4,\"a_b\":2,\"ab\":3,\"b\":1}"
-        );
-    }
-
-    #[test]
-    fn limit_check_matches_canonicalize() {
-        let big = Value::String("é\"\u{1}".repeat(MAX_BYTES / 9));
-        let cases = [
-            json!({"a": [1, 2.5, "x\ny", null, true], "b": {"c": -0.0}}),
-            Value::Array(vec![json!(1); MAX_VALUES - 1]),
-            Value::Array(vec![json!(1); MAX_VALUES]),
-            big.clone(),
-            json!([big.clone(), big]),
-        ];
-        for value in cases {
-            assert_eq!(check_canonical(&value).is_ok(), canonicalize(&value).is_ok());
-            if let Ok(text) = canonicalize(&value) {
-                let mut counter = LimitCounter { bytes: 0, values: 0 };
-                counter.visit(&value, 0).unwrap();
-                assert_eq!(counter.bytes, text.len());
-            }
-        }
-    }
-
-    #[test]
-    fn canonical_equality_matches_canonical_text() {
-        let pairs = [
-            (json!({"a": 1, "b": [1.0, "x"]}), json!({"b": [1, "x"], "a": 1.0})),
-            (json!(0), json!(-0.0)),
-            (json!(9_007_199_254_740_993_u64), json!(9_007_199_254_740_992_u64)),
-            (json!({"a": 1}), json!({"a": 1, "b": null})),
-            (json!([1, 2]), json!([2, 1])),
-            (json!("1"), json!(1)),
-        ];
-        for (a, b) in pairs {
-            assert_eq!(
-                canonical_eq(&a, &b),
-                canonicalize(&a).unwrap() == canonicalize(&b).unwrap(),
-                "{a} vs {b}"
-            );
-        }
-    }
-
-    #[test]
-    fn digest_format() {
-        let digest = sha256_text("");
-        assert_eq!(
-            digest,
-            "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
-        assert!(is_sha256_digest(&digest));
-        assert!(!is_sha256_digest("sha256:E3B0"));
-    }
-}
-
-#[cfg(test)]
-mod length_tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn counted_lengths_match_the_encoding() {
-        let strings = [
-            "",
-            "plain",
-            "quote\"back\\slash",
-            "\u{1}\u{8}\u{c}\n\r\t\u{1f}",
-            "é€😀",
-            "\u{7f}\u{fffd}",
-        ];
-        for text in strings {
-            assert_eq!(quoted_len(text), canonicalize(&json!(text)).unwrap().len(), "{text:?}");
-        }
-        let numbers = [
-            json!(0),
-            json!(-0.0),
-            json!(7),
-            json!(-7),
-            json!(10),
-            json!(999_999),
-            json!(-1_000_000),
-            json!(9_007_199_254_740_992_i64),
-            json!(-9_007_199_254_740_992_i64),
-            json!(9_007_199_254_740_993_i64),
-            json!(9_999_999_999_999_999_i64),
-            json!(u64::MAX),
-            json!(i64::MIN),
-            json!(1.5),
-            json!(1e21),
-            json!(1e-7),
-        ];
-        let mut buffer = ryu_js::Buffer::new();
-        for number in numbers {
-            let Value::Number(n) = &number else { unreachable!() };
-            assert_eq!(
-                number_len(n, &mut buffer).unwrap(),
-                canonicalize(&number).unwrap().len(),
-                "{number}"
-            );
-        }
-    }
-}
+#[path = "canonical_tests.rs"]
+mod tests;
