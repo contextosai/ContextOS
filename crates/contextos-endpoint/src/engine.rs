@@ -114,7 +114,13 @@ pub struct Trust {
 #[must_use]
 pub fn load_policy(dir: &Path) -> (Policy, PolicySource) {
     let bundle_path = dir.join("policy.bundle.json");
-    if bundle_path.exists() {
+    // Absent is the only state that means "no policy installed": a policy this
+    // process cannot see (no permission, an I/O error) is invalid, never the default.
+    let bundle_present = match bundle_path.try_exists() {
+        Ok(present) => present,
+        Err(e) => return unreadable(&bundle_path, &e),
+    };
+    if bundle_present {
         let trust: Trust = read_json(&dir.join("trust.json")).ok().flatten().unwrap_or_default();
         return match read_json::<Bundle>(&bundle_path) {
             Ok(Some(bundle)) => match bundle.verify(&trust.keys) {
@@ -151,8 +157,18 @@ pub fn load_policy(dir: &Path) -> (Policy, PolicySource) {
             ),
             Err(reason) => (Policy::default(), PolicySource::Invalid { reason }),
         },
-        Err(_) => (Policy::default(), PolicySource::Default),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Policy::default(), PolicySource::Default),
+        Err(e) => unreadable(&toml_path, &e),
     }
+}
+
+fn unreadable(path: &Path, error: &std::io::Error) -> (Policy, PolicySource) {
+    (
+        Policy::default(),
+        PolicySource::Invalid {
+            reason: format!("{}: {error}", path.display()),
+        },
+    )
 }
 
 impl Endpoint {

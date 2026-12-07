@@ -10,6 +10,7 @@ use std::sync::{Mutex, RwLock};
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::state::Protection;
 use super::wire::{
     HookBody, MAX_SKEW_SECS, PROTOCOL, Refusal, Request, Response, RevokeBody, Role, Verb, decode_request,
 };
@@ -90,8 +91,16 @@ pub struct Service {
     sessions: Mutex<HashMap<String, (u32, u64)>>,
     remembered: Mutex<HashMap<u32, Remembered>>,
     counters: Mutex<Counters>,
+    /// Tickets the executor claimed and has not reported on.
+    claimed: Mutex<HashMap<String, verbs::Claimed>>,
+    /// Whether the state is protected from the agents' users, checked at start and
+    /// on every tick.
+    protection: RwLock<Protection>,
     stop: AtomicBool,
 }
+
+#[path = "verbs.rs"]
+mod verbs;
 
 impl std::fmt::Debug for Service {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -117,6 +126,12 @@ pub fn fingerprint(dir: &Path) -> String {
     contextos_contract::canonical::sha256_text(&text)
 }
 
+/// The state's protection for a service running as `uid` under `policy`.
+fn protection(dir: &Path, uid: u32, policy: &Policy) -> Protection {
+    let agents = policy.service.holders(Role::Agent, uid, policy.profile);
+    Protection::check(dir, uid, policy.profile, &agents)
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -127,6 +142,7 @@ impl Service {
     pub fn new(dir: PathBuf, uid: u32, executor_command: String, now: u64) -> Self {
         let (policy, source) = load_policy(&dir);
         let fingerprint = fingerprint(&dir);
+        let protection = protection(&dir, uid, &policy);
         Self {
             dir,
             uid,
@@ -141,8 +157,27 @@ impl Service {
             sessions: Mutex::new(HashMap::new()),
             remembered: Mutex::new(HashMap::new()),
             counters: Mutex::new(Counters::default()),
+            claimed: Mutex::new(HashMap::new()),
+            protection: RwLock::new(protection),
             stop: AtomicBool::new(false),
         }
+    }
+
+    /// Whether the state is protected, as last checked.
+    #[must_use]
+    pub fn protection(&self) -> Protection {
+        self.protection
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn check_protection(&self) {
+        let checked = protection(&self.dir, self.uid, &self.read().policy);
+        *self
+            .protection
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = checked;
     }
 
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Loaded> {
@@ -232,6 +267,12 @@ impl Service {
                 self.request_stop();
                 Ok(json!({"stopping": true}))
             }
+            Verb::ExecBegin => self.exec_begin(peer, &request.body, now),
+            Verb::ExecEnd => self.exec_end(peer, &request.body, now),
+            Verb::Reviews => self.reviews(&request.body),
+            Verb::Approve => self.approve(peer, &request.body),
+            Verb::Authorize => self.authorize(peer, &request.body),
+            Verb::Reconcile => self.reconcile(peer, &request.body, now),
         };
         match answer {
             Ok(body) => Response::ok(&request.id, body),
@@ -266,10 +307,17 @@ impl Service {
     /// The endpoint as `env` sees the machine, under the loaded policy.
     fn endpoint(&self, env: HashMap<String, String>) -> Endpoint {
         let loaded = self.read();
+        // State that must be protected and is not decides nothing but reads.
+        let source = match self.protection() {
+            Protection::Violated(reason) => PolicySource::Invalid {
+                reason: format!("the endpoint state is not protected: {reason}"),
+            },
+            _ => loaded.source.clone(),
+        };
         Endpoint::assemble(
             self.dir.clone(),
             loaded.policy.clone(),
-            loaded.source.clone(),
+            source,
             Machine::from_env(self.dir.clone(), env),
             self.executor_command.clone(),
         )
@@ -297,7 +345,7 @@ impl Service {
         let store = crate::store::Store::new(self.dir.clone());
         store
             .holds_checked()
-            .map(|holds| json!({"holds": holds}))
+            .map(|holds| json!({"holds": holds, "operations": store.operations()}))
             .map_err(|e| Refusal::new("state_unreadable", e))
     }
 
@@ -316,10 +364,12 @@ impl Service {
                 format!(" ({})", body.reason)
             }
         );
-        crate::store::Store::new(self.dir.clone())
-            .revoke(&body.id, &by, now)
-            .map(|()| json!({"revoked": body.id}))
-            .map_err(|e| Refusal::new("state_unwritable", e))
+        crate::operator::revoke(&crate::store::Store::new(self.dir.clone()), &body.id, &by, now)
+            .map(|revoked| json!({"revoked": revoked}))
+            .map_err(|e| match e {
+                crate::operator::Refused::Invalid(m) => Refusal::new("invalid", m),
+                other => Refusal::new("state_unwritable", other.to_string()),
+            })
     }
 
     /// The recovery sweep: claims past their deadline become holds (or are
@@ -368,6 +418,8 @@ impl Service {
     /// sessions.
     pub fn tick(&self, now: u64) {
         self.reload(now, false);
+        self.check_protection();
+        self.forget_claims(now);
         let every = self.config().sweep_secs.max(1);
         let due = lock(&self.counters)
             .last_sweep_at
@@ -415,9 +467,12 @@ impl Service {
                 "overdue": sweep_overdue},
             "requests": {"served": counters.served, "refused": counters.refused},
             "sessions": lock(&self.sessions).len(),
+            "state": self.protection().as_json(),
+            "executing": lock(&self.claimed).len(),
             "caller": {"uid": peer.uid, "roles": self.roles(peer.uid)},
             "healthy": counters.last_sweep_error.is_none() && !sweep_overdue
-                && !matches!(loaded.source, PolicySource::Invalid { .. }),
+                && !matches!(loaded.source, PolicySource::Invalid { .. })
+                && !matches!(self.protection(), Protection::Violated(_)),
         })
     }
 }

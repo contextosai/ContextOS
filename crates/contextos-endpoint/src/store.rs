@@ -19,6 +19,7 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -56,7 +57,7 @@ pub struct Lock(PathBuf);
 
 impl Lock {
     pub fn acquire(dir: &Path) -> Result<Self, String> {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        create_dirs(dir)?;
         let path = dir.join(".lock");
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -89,15 +90,66 @@ impl Drop for Lock {
     }
 }
 
-/// Writes `value` to `path` atomically (a temporary file renamed over it).
+/// Creates `dir` and its missing parents, owner-only (`0700`) whatever the umask.
+pub fn create_dirs(dir: &Path) -> Result<(), String> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+/// Makes a directory's entries (a file created, renamed or removed in it) durable.
+pub fn sync_dir(dir: &Path) -> Result<(), String> {
+    std::fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| format!("{}: could not be made durable: {e}", dir.display()))
+}
+
+/// Writes so far, naming each temporary file uniquely.
+static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Writes `value` to `path` atomically and durably: a temporary file, flushed to
+/// disk, renamed over it, and the directory flushed. An error means the write may
+/// not survive a crash, and the caller must not act as if it had.
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let dir = path.parent().unwrap_or(Path::new("."));
+    create_dirs(dir)?;
+    // Unique per write: the service writes from several threads at once.
+    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = path.with_extension(format!("tmp{}-{n}", std::process::id()));
     let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    // Readable by the state's owner only, from the moment it exists: some records
+    // hold keys (the device key) and all of them describe the developer's work.
+    let written = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_all()));
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: {e}", tmp.display()));
+    }
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))?;
+    sync_dir(dir).map_err(|e| format!("{} was written, but may not survive a crash: {e}", path.display()))
+}
+
+/// Creates the marker `path` exclusively and durably: `Ok(true)` when this call
+/// created it, `Ok(false)` when it already existed. A marker that cannot be made
+/// durable is an error, so nothing is used up that a crash could give back.
+pub fn create_marker(path: &Path) -> Result<bool, String> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    create_dirs(dir)?;
+    match OpenOptions::new().write(true).create_new(true).mode(0o600).open(path) {
+        Ok(file) => {
+            file.sync_all().map_err(|e| format!("{}: {e}", path.display()))?;
+            sync_dir(dir).map(|()| true)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 pub fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Option<T>, String> {
@@ -262,18 +314,30 @@ impl Store {
         let seen = self.dir.join(APPROVERS_SEEN);
         match read_json::<crate::engine::Trust>(&self.dir.join("trust.json")) {
             Ok(Some(trust)) if !trust.approvers.is_empty() => {
-                if !seen.exists() {
-                    let _ = std::fs::write(
-                        &seen,
-                        "Approvers were listed in trust.json: approvals need their signature until an administrator removes this file.\n",
-                    );
+                if !seen.try_exists().unwrap_or(true) {
+                    // Owner-only like every record: it is one of the trusted files.
+                    let created = OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&seen)
+                        .and_then(|mut f| {
+                            f.write_all(b"Approvers were listed in trust.json: approvals need their signature until an administrator removes this file.\n")
+                                .and_then(|()| f.sync_all())
+                        });
+                    if created.is_ok() {
+                        let _ = sync_dir(&self.dir);
+                    }
                 }
                 trust.approvers
             }
             Ok(_) if self.require_signed => {
                 unsatisfiable("the policy requires signed approvals and no approver is listed")
             }
-            Ok(_) if seen.exists() => unsatisfiable("approvers were listed and the trust file no longer lists them"),
+            // A marker that cannot be checked counts as present.
+            Ok(_) if seen.try_exists().unwrap_or(true) => {
+                unsatisfiable("approvers were listed and the trust file no longer lists them")
+            }
             Ok(_) => Vec::new(),
             Err(_) => unsatisfiable("unreadable trust file"),
         }
@@ -296,13 +360,14 @@ impl Store {
         list(&self.dir.join("authorizations"))
     }
 
-    /// The task authorizations that count: signed by a trusted approver, when the
-    /// trust file lists any.
+    /// The task authorizations that count: not revoked, and signed by a trusted
+    /// approver when the trust file lists any. A revoked one written back (a signed
+    /// record replayed) does not count again.
     pub fn authorizations(&self) -> Vec<TaskAuthorization> {
         let approvers = self.approvers();
         list::<TaskAuthorization>(&self.dir.join("authorizations"))
             .into_iter()
-            .filter(|a| crate::approver::authorization_valid(a, &approvers))
+            .filter(|a| crate::approver::authorization_valid(a, &approvers) && !self.revoked(&a.id))
             .collect()
     }
 
@@ -402,6 +467,7 @@ impl Journal {
         let mut file = OpenOptions::new()
             .create(true)
             .append(true)
+            .mode(0o600)
             .open(&self.path)
             .map_err(|e| format!("{}: {e}", self.path.display()))?;
         for event in self.entries.drain(..) {
@@ -413,7 +479,10 @@ impl Journal {
             writeln!(file, "{line}").map_err(|e| e.to_string())?;
             state.journal_head = hash;
         }
-        Ok(())
+        // The journal is evidence: an entry that might not survive a crash is an
+        // error, and the state that names its head is not written.
+        file.sync_data()
+            .map_err(|e| format!("{}: could not be made durable: {e}", self.path.display()))
     }
 }
 

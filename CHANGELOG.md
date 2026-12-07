@@ -92,6 +92,16 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   canonical text of such an object did not parse back, so a digest could be computed
   over a record that could not be read again. Found by the `canonical_json` fuzz
   target.
+- An endpoint policy that cannot be read (no permission, an I/O error) is invalid,
+  so everything but reads is denied; it was taken as "no policy" and the defaults
+  applied. A grant redemption, approval use or revocation that cannot be checked
+  counts as present.
+- Endpoint state is written durably: records, markers and journal lines are flushed
+  to disk with their directory before they count, and a write that cannot be made
+  durable is an error rather than ignored. Records are created readable by their owner
+  only; the device key file was briefly readable by others when first written.
+- `approve` and `authorize` refuse an unsigned record once approvers are listed,
+  instead of writing one that would never count.
 
 ### Added
 
@@ -104,6 +114,14 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   `managed`, `high_assurance` or `[service] required` refuse tool calls.
   `ctx endpoint service health|sweep|reload|stop`; `status` shows it.
   ([ADR-0009](docs/adr/0009-endpoint-service.md))
+- Protected endpoint state: under `managed` and `high_assurance` the service runs as
+  its own user and owns the state directory, and refuses to start (or, while running,
+  denies everything but reads) unless no agent's user can reach or replace it. The
+  executor (`ctx endpoint exec`) claims and reports through the service, which
+  releases scoped credentials only for a ticket it has just claimed; `approve`,
+  `authorize`, `revoke`, `holds`, `reconcile` and `recover` go through the service
+  when it runs, and a user who also runs agents must sign them with a listed approver
+  key. ([ADR-0010](docs/adr/0010-protected-endpoint-state.md))
 - `profile` in the endpoint policy (`individual`, `managed`, `high_assurance`),
   shown by `ctx endpoint status` with what it does to unanswered prompts.
 - `ctx endpoint verify`: sends the installed hook a synthetic destructive call and

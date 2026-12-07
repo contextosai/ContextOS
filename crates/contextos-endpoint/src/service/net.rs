@@ -181,7 +181,11 @@ impl Running {
 }
 
 /// Binds the socket and starts serving on a new thread.
-pub fn start(options: Options) -> Result<Running, String> {
+pub fn start(mut options: Options) -> Result<Running, String> {
+    // The state directory's resolved path, once: no link on it can be repointed later.
+    if let Ok(resolved) = options.dir.canonicalize() {
+        options.dir = resolved;
+    }
     let (policy, _) = crate::engine::load_policy(&options.dir);
     // Decisions run on blocking threads, each holding a connection slot: no more
     // threads than slots.
@@ -191,6 +195,15 @@ pub fn start(options: Options) -> Result<Running, String> {
         .max_blocking_threads(policy.service.max_connections.max(1))
         .build()
         .map_err(|e| e.to_string())?;
+    // State that must be protected and is not: refuse to start rather than serve
+    // decisions an agent's user could rewrite.
+    let euid = rustix::process::geteuid().as_raw();
+    let agents = policy.service.holders(super::wire::Role::Agent, euid, policy.profile);
+    if let super::state::Protection::Violated(reason) =
+        super::state::Protection::check(&options.dir, euid, policy.profile, &agents)
+    {
+        return Err(format!("the endpoint state is not protected: {reason}"));
+    }
     let mode = policy.service.socket_mode()?;
     let listener = runtime.block_on(async { bind(&options.socket, mode) })?;
     // The socket is created by this process: its owner is the service's user.

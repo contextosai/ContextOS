@@ -10,16 +10,18 @@ use std::process::ExitCode;
 
 use contextos_endpoint::bundle::{Bundle, TrustedKey, public_key};
 use contextos_endpoint::coverage;
-use contextos_endpoint::decide::{SessionView, TaskAuthorization, decide};
-use contextos_endpoint::engine::{Endpoint, PolicySource, Trust, fresh_id, now};
-use contextos_endpoint::ledger::Reconciliation;
-use contextos_endpoint::observation::OpKind;
+use contextos_endpoint::decide::{SessionView, decide};
+use contextos_endpoint::engine::{Endpoint, PolicySource, Trust, now};
 use contextos_endpoint::observe::{Machine, ToolCall, observe, shell_quote};
-use contextos_endpoint::store::{Approval, Store, read_json, safe, verify_journal, write_json};
+use contextos_endpoint::store::{Store, read_json, verify_journal, write_json};
 use serde_json::{Value, json};
 
 use crate::Failure;
-use crate::endpoint_args::{EndpointCommand, McpCommand, PolicyCommand, Reconciled, Scope};
+use crate::endpoint_args::{EndpointCommand, McpCommand, PolicyCommand, Scope};
+
+/// The operator commands, through the service when it runs.
+#[path = "endpoint_operator.rs"]
+mod endpoint_operator;
 
 pub(crate) fn state_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("CONTEXTOS_ENDPOINT_HOME") {
@@ -30,9 +32,23 @@ pub(crate) fn state_dir() -> PathBuf {
 }
 
 pub(crate) fn executor_command(dir: &Path) -> String {
+    executor_command_via(dir, None, None)
+}
+
+/// The command routed calls are rewritten to. From the service: with its `socket`
+/// when that is not the default one in the state directory, and its user `uid` when
+/// that is not the agent's, so the executor finds the service and trusts its socket.
+pub(crate) fn executor_command_via(dir: &Path, socket: Option<&Path>, uid: Option<u32>) -> String {
     let exe = std::env::current_exe().map_or_else(|_| "ctx".into(), |p| p.to_string_lossy().into_owned());
+    let socket = socket
+        .filter(|s| *s != dir.join("endpointd.sock"))
+        .map_or_else(String::new, |s| {
+            format!("CONTEXTOS_ENDPOINT_SOCKET={} ", shell_quote(&s.to_string_lossy()))
+        });
+    let uid = uid.map_or_else(String::new, |uid| format!("CONTEXTOS_ENDPOINT_SERVICE_UID={uid} "));
+    let env = format!("{socket}{uid}");
     format!(
-        "CONTEXTOS_ENDPOINT_HOME={} {} endpoint exec",
+        "CONTEXTOS_ENDPOINT_HOME={} {env}{} endpoint exec",
         shell_quote(&dir.to_string_lossy()),
         shell_quote(&exe)
     )
@@ -44,7 +60,7 @@ pub(crate) fn endpoint() -> Endpoint {
     Endpoint::load(dir.clone(), Machine::current(dir), command)
 }
 
-fn cwd(given: Option<&PathBuf>) -> Result<PathBuf, Failure> {
+pub(crate) fn cwd(given: Option<&PathBuf>) -> Result<PathBuf, Failure> {
     let dir = match given {
         Some(d) => d.clone(),
         None => std::env::current_dir().map_err(|e| Failure::Usage(e.to_string()))?,
@@ -68,7 +84,7 @@ pub(crate) fn duration(text: &str) -> Result<u64, Failure> {
     Ok(n.saturating_mul(scale))
 }
 
-fn user() -> String {
+pub(crate) fn user() -> String {
     std::env::var("USER")
         .or_else(|_| std::env::var("LOGNAME"))
         .unwrap_or_else(|_| "unknown".into())
@@ -98,7 +114,7 @@ pub(crate) fn main(command: EndpointCommand) -> ExitCode {
 }
 
 fn exec(ticket: &str) -> ExitCode {
-    let executed = endpoint().execute(ticket, now());
+    let executed = crate::endpoint_service::execute(ticket);
     let _ = std::io::stdout().write_all(&executed.stdout);
     let _ = std::io::stderr().write_all(&executed.stderr);
     match &executed.outcome {
@@ -126,10 +142,20 @@ fn exec(ticket: &str) -> ExitCode {
 fn run(command: EndpointCommand) -> Result<Value, Failure> {
     let dir = state_dir();
     let store = Store::new(dir.clone()).requiring_signed(endpoint().policy.approvals.require_signed);
+    let command = match endpoint_operator::run(command, &store) {
+        Ok(result) => return result,
+        Err(other) => *other,
+    };
     match command {
         EndpointCommand::Hook { .. } | EndpointCommand::Exec { .. } | EndpointCommand::Serve { .. } => {
             unreachable!("handled in main")
         }
+        EndpointCommand::Authorize { .. }
+        | EndpointCommand::Revoke { .. }
+        | EndpointCommand::Approve { .. }
+        | EndpointCommand::Holds
+        | EndpointCommand::Recover
+        | EndpointCommand::Reconcile { .. } => unreachable!("handled in endpoint_operator"),
         EndpointCommand::Check {
             command,
             tool,
@@ -233,180 +259,6 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
             }
             write_json(&path, &settings).map_err(Failure::Usage)?;
             Ok(json!({"uninstalled": path}))
-        }
-        EndpointCommand::Authorize {
-            task,
-            environments,
-            operations,
-            repo,
-            duration: d,
-            signer,
-        } => {
-            let operations: Vec<OpKind> = operations
-                .iter()
-                .map(|o| serde_json::from_value(json!(o)).map_err(|_| Failure::Usage(format!("unknown operation {o}"))))
-                .collect::<Result<_, _>>()?;
-            let repo_dir = cwd(repo.as_ref())?;
-            let repository = contextos_endpoint::paths::repository_root(&repo_dir).unwrap_or(repo_dir);
-            let mut auth = TaskAuthorization {
-                id: fresh_id("auth"),
-                task,
-                repository: Some(repository.to_string_lossy().into_owned()),
-                environments,
-                operations,
-                granted_by: user(),
-                granted_at: now(),
-                expires_at: now() + duration(&d)?,
-                kid: None,
-                signature: None,
-            };
-            if let Some((kid, key)) = crate::endpoint_approver::signing_key(&store, &signer)? {
-                contextos_endpoint::approver::sign_authorization(&mut auth, &kid, &key).map_err(Failure::Usage)?;
-            }
-            store.grant(&auth).map_err(Failure::Usage)?;
-            Ok(json!({"authorization": auth}))
-        }
-        EndpointCommand::Revoke { id } => {
-            let mut revoked = vec![id.clone()];
-            let auth = dir.join("authorizations").join(format!("{}.json", safe(&id)));
-            if contextos_contract::canonical::is_sha256_digest(&id) {
-                // The waiting approval of this action, by its own id too.
-                let path = dir.join("approvals").join(format!("{}.json", safe(&id)));
-                if let Ok(Some(a)) = read_json::<Approval>(&path) {
-                    store.revoke(&a.id(), &user(), now()).map_err(Failure::Usage)?;
-                    revoked.push(a.id());
-                }
-                let _ = std::fs::remove_file(&path);
-            } else if auth.exists() {
-                std::fs::remove_file(&auth).map_err(|e| Failure::Usage(format!("{id}: {e}")))?;
-            } else if !id.starts_with("apr-") {
-                return Err(Failure::Usage(format!(
-                    "{id}: no task authorization, approval or grant by that id"
-                )));
-            }
-            store.revoke(&id, &user(), now()).map_err(Failure::Usage)?;
-            Ok(json!({"revoked": revoked}))
-        }
-        EndpointCommand::Approve {
-            digest,
-            duration: d,
-            note,
-            any_session,
-            session,
-            signer,
-        } => {
-            if !contextos_contract::canonical::is_sha256_digest(&digest) {
-                return Err(Failure::Usage(
-                    "approve takes an action digest (sha256:…) from `ctx endpoint check` or the journal".into(),
-                ));
-            }
-            // What the person reviewed: the approval covers those obligations, for the
-            // session that asked, and nothing that arises later.
-            let mut reviews = store.reviews(&digest);
-            if let Some(session) = &session {
-                reviews.retain(|r| &r.session_id == session);
-            }
-            if reviews.len() > 1 {
-                let sessions: Vec<&str> = reviews.iter().map(|r| r.session_id.as_str()).collect();
-                return Err(Failure::Usage(format!(
-                    "several sessions asked about this action ({}); name one with --session",
-                    sessions.join(", ")
-                )));
-            }
-            let review = reviews.pop();
-            if let Some(r) = &review {
-                // Shown before the passphrase is asked for: what this approval covers.
-                eprintln!("approving {} in session {}: {}", r.tool, r.session_id, r.summary);
-                for o in &r.obligations {
-                    eprintln!("  covers {}: {}", o.code, o.detail);
-                }
-            }
-            let mut approval = Approval {
-                action_digest: digest,
-                granted_by: user(),
-                granted_at: now(),
-                expires_at: now() + duration(&d)?,
-                note,
-                session_id: review.as_ref().filter(|_| !any_session).map(|r| r.session_id.clone()),
-                covers: review
-                    .as_ref()
-                    .map(|r| r.obligations.iter().map(|o| o.id.clone()).collect()),
-                kid: None,
-                signature: None,
-            };
-            let signing = crate::endpoint_approver::signing_key(&store, &signer)?;
-            loop {
-                if let Some((kid, key)) = &signing {
-                    contextos_endpoint::approver::sign_approval(&mut approval, kid, key).map_err(Failure::Usage)?;
-                }
-                // The same grant made again within a second would match the one already
-                // used; a later grant time makes it a new one.
-                if !store.approval_used(&approval) {
-                    break;
-                }
-                approval.granted_at += 1;
-                approval.expires_at += 1;
-            }
-            store.approve(&approval).map_err(Failure::Usage)?;
-            Ok(json!({"approval": approval, "id": approval.id(), "reviewed": review,
-                "note": "single use: it covers this exact action once, and only the obligations reviewed"}))
-        }
-        EndpointCommand::Holds => {
-            let endpoint = endpoint();
-            endpoint.migrate_legacy().map_err(Failure::Usage)?;
-            let recovered = store.recover(now()).map_err(Failure::Usage)?;
-            Ok(json!({"holds": store.holds(), "operations": store.operations(), "recovered": recovered}))
-        }
-        EndpointCommand::Recover => {
-            let endpoint = endpoint();
-            endpoint.migrate_legacy().map_err(Failure::Usage)?;
-            let recovered = store.recover(now()).map_err(Failure::Usage)?;
-            Ok(json!({"recovered": recovered, "operations": store.operations()}))
-        }
-        EndpointCommand::Reconcile {
-            hold,
-            outcome,
-            evidence,
-            signer,
-        } => {
-            let held = store
-                .holds()
-                .into_iter()
-                .find(|h| h.id == hold)
-                .ok_or_else(|| Failure::Usage(format!("no hold {hold}")))?;
-            let mut rec = Reconciliation {
-                hold: held.id.clone(),
-                operation: held.operation.clone(),
-                action_digest: held.action_digest.clone(),
-                outcome: match outcome {
-                    Reconciled::Applied => "applied",
-                    Reconciled::NotApplied => "not_applied",
-                }
-                .into(),
-                evidence,
-                by: user(),
-                at: now(),
-                kid: None,
-                signature: None,
-            };
-            if let Some((kid, key)) = crate::endpoint_approver::signing_key(&store, &signer)? {
-                contextos_endpoint::approver::sign_reconciliation(&mut rec, &kid, &key).map_err(Failure::Usage)?;
-            }
-            store.reconcile(&rec).map_err(Failure::Usage)?;
-            // The record under `reconciled/` is written before the hold is released;
-            // the journal entry follows, and its failure is reported, not hidden.
-            store
-                .with_session(&held.session_id, now(), |_, journal| {
-                    journal.record(json!({"kind": "reconciled", "hold": held.id, "operation": held.operation,
-                        "action_digest": held.action_digest, "outcome": rec.outcome, "evidence": rec.evidence, "by": rec.by, "kid": rec.kid}));
-                })
-                .map_err(|e| {
-                    Failure::Usage(format!(
-                        "hold {} was reconciled (record kept under reconciled/) but the session journal could not record it: {e}",
-                        held.id
-                    ))
-                })?;
-            Ok(json!({"reconciled": held.id, "outcome": rec.outcome, "signed": rec.kid.is_some()}))
         }
         EndpointCommand::Enroll { tower, token_env } => crate::endpoint_fleet::enroll(&dir, &tower, &token_env),
         EndpointCommand::Report => crate::endpoint_fleet::report(&store, &endpoint()),

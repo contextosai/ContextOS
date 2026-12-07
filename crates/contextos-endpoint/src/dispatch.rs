@@ -25,7 +25,8 @@ pub struct Executed {
 }
 
 impl Executed {
-    fn refused(reason: impl Into<String>) -> Self {
+    #[must_use]
+    pub fn refused(reason: impl Into<String>) -> Self {
         Self {
             outcome: Outcome::Refused { reason: reason.into() },
             stdout: Vec::new(),
@@ -65,6 +66,14 @@ impl Endpoint {
             Err(refused) => return refused,
         };
         let (outcome, stdout, stderr) = run(&self.policy.executor, &ticket);
+        self.settle(&ticket, outcome, stdout, stderr, now)
+    }
+
+    /// Records what a claimed ticket's command did, with secrets redacted from its
+    /// output: the second half of [`Endpoint::execute`], which the endpoint service
+    /// runs when the command ran in the executor's own process.
+    #[must_use]
+    pub fn settle(&self, ticket: &Ticket, outcome: Outcome, stdout: Vec<u8>, stderr: Vec<u8>, now: u64) -> Executed {
         let (out, n1) = self.detectors().redact(&String::from_utf8_lossy(&stdout));
         let (err, n2) = self.detectors().redact(&String::from_utf8_lossy(&stderr));
         let executed = Executed {
@@ -74,13 +83,13 @@ impl Endpoint {
             redacted: n1 + n2,
             hold: None,
         };
-        self.finish(&ticket, executed, now)
+        self.finish(ticket, executed, now)
     }
 
     /// Consumes a ticket and authorizes it: everything before the command starts.
     /// After this an executor that dies leaves the action pending, and a pending
     /// action nobody reports on becomes a hold.
-    pub(crate) fn claim(&self, ticket_id: &str, now: u64) -> Result<Ticket, Executed> {
+    pub fn claim(&self, ticket_id: &str, now: u64) -> Result<Ticket, Executed> {
         let path = self.store.dir.join("tickets").join(format!("{}.json", safe(ticket_id)));
         let consumed = path.with_extension("used");
         // Renaming is the single use: a second run finds no ticket.

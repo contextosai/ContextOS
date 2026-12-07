@@ -6,6 +6,9 @@
 //! - [`server`]: the decisions behind each verb, independent of the transport.
 //! - [`net`]: the Unix socket, peer credentials, limits and the timer.
 //! - [`client`]: what a hook runs: checks the socket before trusting it.
+//! - [`remote_exec`]: the executor's side: the service claims and records, the
+//!   command runs in the executor's process.
+//! - [`state`]: whether the state directory is protected from the agents' users.
 //!
 //! The service decides with the same code as the in-process hook
 //! ([`crate::hook::claude_code`]); only where the policy is loaded and how the
@@ -19,7 +22,9 @@
 pub mod client;
 pub mod config;
 pub mod net;
+pub mod remote_exec;
 pub mod server;
+pub mod state;
 pub mod wire;
 
 #[cfg(test)]

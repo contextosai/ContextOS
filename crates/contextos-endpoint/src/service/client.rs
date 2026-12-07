@@ -45,6 +45,12 @@ pub fn socket_path(state_dir: &Path) -> PathBuf {
     std::env::var_os("CONTEXTOS_ENDPOINT_SOCKET").map_or_else(|| state_dir.join("endpointd.sock"), PathBuf::from)
 }
 
+/// This process's effective user.
+#[must_use]
+pub fn euid() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
 /// The users a service socket may belong to: this user, root, and the service
 /// identity in `$CONTEXTOS_ENDPOINT_SERVICE_UID`.
 fn trusted_owners() -> Vec<u32> {
@@ -167,7 +173,10 @@ pub fn without_service(
     let policy = &endpoint.policy;
     // The service's own refusal of this caller is a decision, not an outage.
     let decided = matches!(error, CallError::Refused(r) if r.code == "unauthorized" || r.code == "foreign_session");
-    if !decided && !policy.service.required_under(policy.profile) {
+    // A policy this process cannot read (the service's own, under a managed
+    // profile) says nothing about whether deciding here is allowed: it is not.
+    let unreadable = matches!(endpoint.source, crate::engine::PolicySource::Invalid { .. });
+    if !decided && !unreadable && !policy.service.required_under(policy.profile) {
         return None;
     }
     let name = event.get("hook_event_name").and_then(Value::as_str);

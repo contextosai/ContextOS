@@ -32,6 +32,19 @@ pub enum Verb {
     Reload,
     /// Stops the service.
     Shutdown,
+    /// The executor claims a ticket: the service decides it again and records the
+    /// dispatch, then returns what to run and the credentials it may run with.
+    ExecBegin,
+    /// The executor reports what the claimed ticket's command did.
+    ExecEnd,
+    /// The reviews put to a person for an action digest.
+    Reviews,
+    /// Records an approval of one exact action.
+    Approve,
+    /// Records a task authorization.
+    Authorize,
+    /// Releases a hold with what a person found.
+    Reconcile,
 }
 
 /// Who may call a verb. Roles are granted to operating-system users in
@@ -52,9 +65,9 @@ impl Verb {
     pub fn role(self) -> Role {
         match self {
             Self::Health => Role::Peer,
-            Self::Hook => Role::Agent,
-            Self::Revoke => Role::Approver,
-            Self::Holds => Role::Reconciler,
+            Self::Hook | Self::ExecBegin | Self::ExecEnd => Role::Agent,
+            Self::Revoke | Self::Reviews | Self::Approve | Self::Authorize => Role::Approver,
+            Self::Holds | Self::Reconcile => Role::Reconciler,
             Self::Sweep | Self::Reload | Self::Shutdown => Role::Admin,
         }
     }
@@ -162,6 +175,35 @@ pub struct RevokeBody {
     pub id: String,
     #[serde(default)]
     pub reason: String,
+}
+
+/// The body of [`Verb::ExecBegin`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecBeginBody {
+    pub ticket: String,
+    /// The executor's environment, as [`HookBody::env`].
+    #[serde(default)]
+    pub env: HashMap<String, String>,
+}
+
+/// The body of [`Verb::ExecEnd`]: the outcome and the output, base64-encoded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecEndBody {
+    pub ticket: String,
+    pub outcome: crate::executor::Outcome,
+    #[serde(default)]
+    pub stdout: String,
+    #[serde(default)]
+    pub stderr: String,
+}
+
+/// The body of [`Verb::Reviews`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewsBody {
+    pub digest: String,
 }
 
 /// `value` as a frame.

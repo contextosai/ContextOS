@@ -155,7 +155,7 @@ fn the_client_refuses_a_socket_others_could_have_replaced() {
 
 #[test]
 fn claims_survive_a_restart_and_are_recovered_by_the_next_service() {
-    let h = Harness::new("sock-restart", &format!("profile = \"managed\"\n{POLICY}"));
+    let h = Harness::new("sock-restart", POLICY);
     let r = running(&h, "restart");
     let socket = r.socket.clone();
     let event = h.event("PreToolUse", "Bash", json!({"command": "git push origin main"}), "t1");
@@ -171,8 +171,10 @@ fn claims_survive_a_restart_and_are_recovered_by_the_next_service() {
     .unwrap();
     let store = crate::store::Store::new(h.state.clone());
     assert_eq!(store.operations().len(), 1, "the claim outlived the service");
+    // The next service's sweep resolves it (held under a managed profile, which the
+    // cross-user test covers; dropped under `individual`).
     r.service.tick(now() + 7200);
-    assert_eq!(store.holds_checked().unwrap().len(), 1);
+    assert_eq!(store.operations().len(), 0, "the sweep resolved the claim");
     r.stop();
 }
 

@@ -34,7 +34,7 @@ or unavailable test is never reported as a pass.
 | Typed obligations | `obligation` | `contextos.endpoint.obligation.v1` | every decision with `ask` | `obligation::tests`, `grant_tests.rs` | IMPLEMENTED_AND_VERIFIED | Break-glass and evidence verification have no issuing workflow yet |
 | Approvals bound to reviews and sessions | `approval`, `approver` | `contextos.endpoint.approval.v1` (Ed25519 signed when approvers are listed) | `ctx endpoint approve`, `revoke` | `approval::tests`, `grant_tests.rs` | IMPLEMENTED_AND_VERIFIED | Approver keys are local passphrase-encrypted files |
 | Execution grants | `grant`, `issue`, `dispatch` | `contextos.endpoint.execution_grant.v1` | `ctx endpoint exec --ticket` | `grant_tests.rs`, `dispatch_tests.rs` | IMPLEMENTED_AND_VERIFIED | Grant verification trusts the state directory's revocation and redemption markers |
-| Operation ledger and recovery | `ledger`, `engine`, `dispatch` | `contextos.endpoint.operation.v1`; holds; `contextos.endpoint.reconciliation.v1` | hook, executor, `ctx endpoint holds`, `recover`, `reconcile` | `ledger::tests`, `recovery_tests.rs` | IMPLEMENTED_AND_VERIFIED | Sweeps run on activity, not on a timer (no service yet); not exactly-once for arbitrary shell |
+| Operation ledger and recovery | `ledger`, `engine`, `dispatch` | `contextos.endpoint.operation.v1`; holds; `contextos.endpoint.reconciliation.v1` | hook, executor, `ctx endpoint holds`, `recover`, `reconcile` | `ledger::tests`, `recovery_tests.rs` | IMPLEMENTED_AND_VERIFIED | Sweeps run on activity, and on a timer when the service runs; not exactly-once for arbitrary shell |
 | Controlled execution and confinement | `executor`, `confine` | Ticket | `ctx endpoint exec` | `executor` tests, Linux bubblewrap tests (Docker) | IMPLEMENTED_AND_VERIFIED on macOS sandbox and Linux bubblewrap | Confines what the executor starts, not the agent process |
 | Secret detection and redaction | `secrets` | Detector catalog | hook pre and post | `secrets` tests, scenarios | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | Pattern detectors; no classification beyond credentials and sensitive files |
 | Contextual evaluator | `evaluator` | Trusted action-monitor answer | `[evaluator]` command or HTTPS | `evaluator` tests | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | No recorded-response provider, circuit breaker or model pinning |
@@ -43,8 +43,8 @@ or unavailable test is never reported as a pass.
 | Protection posture | `posture`, `coverage`, ctx `endpoint_posture` | `contextos.endpoint.posture.v1` | `ctx endpoint status`, `verify` | `posture::tests`, `coverage::tests` | IMPLEMENTED_AND_VERIFIED | Agent discovery is a `PATH` scan |
 | Fleet enrollment and reports | `fleet`, towerd `ops/endpoints_view` | Signed, numbered reports | `ctx endpoint enroll`, `report`; Tower `/api/endpoints` | `towerd/tests/endpoints.rs`, `examples/coding-agent/fleet.py` | IMPLEMENTED_AND_VERIFIED | Reports carry status, not each check |
 | Scanner findings | ctx `scan_*` | SARIF 2.1.0, findings ledger | `ctx scan-findings` | ctx scan tests | IMPLEMENTED_AND_VERIFIED | Import only; no scanner orchestration |
-| Persistent endpoint service, local IPC | `contextos-endpoint` `service/` | Protocol v1 ([ADR-0009](../adr/0009-endpoint-service.md)) | `ctx endpoint serve`, `service`; hooks as clients | `service::tests` (parity, roles, replay, limits, restart, concurrency), `service_wire` fuzz target, cross-user checks on Linux | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | The hook is still the `ctx` process; executor and admin commands use the state directory directly; no Windows transport; no launchd or systemd unit yet |
-| Protected endpoint state | — | — | — | — | MISSING | State directory is the developer's; protection is policy denial plus signatures |
+| Persistent endpoint service, local IPC | `contextos-endpoint` `service/` | Protocol v1 ([ADR-0009](../adr/0009-endpoint-service.md)) | `ctx endpoint serve`, `service`; hooks as clients | `service::tests` (parity, roles, replay, limits, restart, concurrency), `service_wire` fuzz target, `scripts/endpoint-crossuser.sh` (Linux) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | The hook is still the `ctx` process; administering the trusted files is done as the service's user directly; no Windows transport; no launchd or systemd unit yet |
+| Protected endpoint state | `service::state`, `operator`, `service::verbs`, `store` | [ADR-0010](../adr/0010-protected-endpoint-state.md) | `ctx endpoint serve` under `managed`; executor and operator commands through the service | `protected_tests.rs`, `migration_tests.rs`, `scripts/endpoint-crossuser.sh` (Linux, across real users) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | Cross-user checks on Linux only (macOS single-user); not protected from root or the service's user; `individual` state stays the developer's |
 | Packaging (installers, services, MDM) | — | — | — | — | MISSING | Release archives only |
 | Codex, Cursor and other agent integrations | — | — | — | — | MISSING (reported as `unsupported`) | Integration contracts not yet assessed |
 
@@ -106,9 +106,9 @@ timer. Gate: decision parity between in-process and service paths on the existin
 test corpus; IPC fuzzing; latency report; service-down behaviour tests per profile.
 
 Progress: the service, its protocol, per-verb roles, profile-dependent fallback, the
-timed sweep and policy reload are implemented ([ADR-0009](../adr/0009-endpoint-service.md)).
-Remaining: the executor and the administrative commands as clients, a smaller hook
-binary, service units (P1.3).
+timed sweep and policy reload are implemented ([ADR-0009](../adr/0009-endpoint-service.md)),
+and the executor and the operator commands are its clients (P1.2). Remaining: a
+smaller hook binary, service units (P1.3).
 
 ### P1.2: protected state and deployment profiles
 
@@ -124,6 +124,17 @@ to unconfined execution). The threat model gains rows for an ordinary user, an
 administrator and a compromised agent process; protection against a hostile local
 administrator is not claimed. Gate: tests that a process running as the developer
 cannot alter trusted state under the managed profile on macOS and Linux.
+
+Progress (protected state): under `managed` and `high_assurance` the service owns the
+state and refuses unprotected state; writes are durable; unreadable state fails
+closed; the executor and operator commands go through role-checked verbs; a user
+who also runs agents must sign what grants authority; the storage evaluation keeps
+the file store ([ADR-0010](../adr/0010-protected-endpoint-state.md)). Threat model
+T99–T103. Gate status: PASSED on Linux across real users
+(`scripts/endpoint-crossuser.sh`); macOS UNVERIFIED across users (single-user tests
+only). Remaining: the profiles' other requirements (signed
+policy required, verified integration, confinement and brokered credentials for
+high-assurance).
 
 ### P1.3: packaging
 

@@ -331,9 +331,63 @@ sweep_secs = 60
 ```
 
 The service knows the calling user from the operating system, not which agent session
-or person sent a request: approvals still need `ctx endpoint approve`. Until state
-moves under the service's own identity, it does not protect the state directory from
-its own user. Protocol and limits: [ADR-0009](../adr/0009-endpoint-service.md).
+or person sent a request: approvals still need `ctx endpoint approve`. Protocol and
+limits: [ADR-0009](../adr/0009-endpoint-service.md).
+
+### Protected state (managed)
+
+Under `individual` the state directory belongs to the developer, and the policy denies
+the agent writes to it, which an agent running other programs as the developer can
+get around. A managed deployment runs the service as its own user and gives it the
+state, so a process running as the developer can neither read nor change the policy,
+trust anchors, grants, the ledger or the journal
+([ADR-0010](../adr/0010-protected-endpoint-state.md)). On Linux, for example:
+
+```sh
+# as root, once per machine
+useradd --system contextos-endpoint
+groupadd contextos-agents && usermod -aG contextos-agents alice
+install -d -o contextos-endpoint -m 0700 /var/lib/contextos/endpoint
+install -d -o contextos-endpoint -g contextos-agents -m 2750 /run/contextos
+# the policy (or signed bundle) and trust.json go in /var/lib/contextos/endpoint, owned
+# by contextos-endpoint; its [service] section names alice's uid in agent_uids
+sudo -u contextos-endpoint env CONTEXTOS_ENDPOINT_HOME=/var/lib/contextos/endpoint \
+  CONTEXTOS_ENDPOINT_SOCKET=/run/contextos/endpointd.sock ctx endpoint serve
+```
+
+with `socket_mode = "0660"`, and hooks that carry the same `CONTEXTOS_ENDPOINT_HOME`,
+`CONTEXTOS_ENDPOINT_SOCKET` and `CONTEXTOS_ENDPOINT_SERVICE_UID` (the service's uid).
+Under `managed` and `high_assurance` the service refuses to start unless the state
+directory is its own with no access for others (`0700`; `0750` lets its group read
+it, so only with a group no agent's user belongs to), no directory on
+the way to it can be written by another user or is a symbolic link, the policy,
+trust, device and MCP pin files are its own with a single link (and, on Linux, no
+access control list), and it does not run as a user listed in `agent_uids`. It
+checks again every second, and if the protection is gone it denies everything but
+reads until it is restored. `ctx endpoint service health` reports it under `state`.
+
+Through the service, the developer's commands keep working on state they cannot
+write:
+
+- `ctx endpoint exec` (the executor route): the service claims the ticket, decides it
+  again and hands back the command and the scoped credentials it qualifies for; the
+  command runs as the developer, and the service records the outcome and redacts the
+  output. Without the service a managed executor runs nothing.
+- `approve`, `authorize`, `revoke` (approver role), `holds` and `reconcile`
+  (reconciler role), `recover` (admin role). A user who also runs agents must sign
+  approvals, authorizations and reconciliations with an approver key listed in
+  `trust.json`, so an agent acting as its user cannot grant itself authority.
+- Administering the policy, trust anchors, MCP pins and Tower enrollment is done as
+  the service's user (`sudo -u contextos-endpoint ctx endpoint policy install …`).
+
+Moving an existing endpoint: stop it, move its state directory to the service's
+location, `chown -R` it to the service's user, `chmod 0700` it, switch the policy to
+`managed`, and start the service. Holds, approvals, revocations and claims carry over;
+a claim made under `individual` keeps that profile's recovery rule.
+
+This protects the state from the developer's ordinary processes and from an agent
+running as the developer. It does not protect it from root, or from anyone who can
+act as the service's user.
 
 ## A contextual evaluator
 

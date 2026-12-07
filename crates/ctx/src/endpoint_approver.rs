@@ -121,11 +121,39 @@ pub(crate) fn command(store: &Store, command: ApproverCommand) -> Result<Value, 
 /// The approver key to sign with, when the trust file lists approvers; `None` when it
 /// lists none and no approver was named (grants then work as before).
 pub(crate) fn signing_key(store: &Store, signer: &Signer) -> Result<Option<(String, DeviceKey)>, Failure> {
+    let dir = keys_dir();
+    // State owned by the endpoint service: this user cannot read which approvers
+    // are listed. Sign with the key named, or the only one this user has; the
+    // service checks the signature.
+    if read_json::<serde_json::Value>(&store.dir.join("trust.json")).is_err() {
+        let kid = if let Some(kid) = &signer.approver {
+            kid.clone()
+        } else {
+            let mine: Vec<String> = std::fs::read_dir(&dir)
+                .map(|entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .filter_map(|e| e.file_name().to_str()?.strip_suffix(".json").map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            match mine.as_slice() {
+                [only] => only.clone(),
+                [] => return Ok(None),
+                _ => {
+                    return Err(usage(format!(
+                        "several approver keys ({}); name one with --approver",
+                        mine.join(", ")
+                    )));
+                }
+            }
+        };
+        return open_key(&kid, signer).map(|key| Some((kid, key)));
+    }
     let approvers = store.approvers();
     if approvers.is_empty() && signer.approver.is_none() {
         return Ok(None);
     }
-    let dir = keys_dir();
     let kid = if let Some(kid) = &signer.approver {
         kid.clone()
     } else {
@@ -154,10 +182,5 @@ pub(crate) fn signing_key(store: &Store, signer: &Signer) -> Result<Option<(Stri
             "approver {kid} is not in the trust file: its signature would not count"
         )));
     }
-    let file: KeyFile = read_json(&key_path(&dir, &kid))
-        .map_err(usage)?
-        .ok_or_else(|| usage(format!("no key file for approver {kid}")))?;
-    let secret = passphrase(signer, &format!("Passphrase for approver {kid}: "))?;
-    let key = file.open(&secret).map_err(usage)?;
-    Ok(Some((kid, key)))
+    open_key(&kid, signer).map(|key| Some((kid, key)))
 }
