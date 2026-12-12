@@ -84,6 +84,11 @@ fn issues(d: &Device, report: &Value, assigned: Option<&str>, stale: bool) -> Ve
     if report["holds"].as_u64().unwrap_or(0) > 0 {
         out.push("open_holds");
     }
+    // A required guarantee of the endpoint's profile failed. (Unverified ones are
+    // shown with the device, not raised: some cannot be checked on any endpoint yet.)
+    if report["degraded"].as_array().is_some_and(|d| !d.is_empty()) {
+        out.push("guarantees_degraded");
+    }
     out
 }
 
@@ -93,6 +98,7 @@ pub fn summarize(devices: &[Device], assigned: Option<&str>, now: u64, stale_aft
     let mut coverage: BTreeMap<&str, u64> = BTreeMap::new();
     let mut by_issue: BTreeMap<&str, u64> = BTreeMap::new();
     let mut holds = 0;
+    let mut profiles: BTreeMap<String, u64> = BTreeMap::new();
     for d in devices {
         let latest = d.latest.clone().unwrap_or(Value::Null);
         let report = &latest["report"];
@@ -112,6 +118,10 @@ pub fn summarize(devices: &[Device], assigned: Option<&str>, now: u64, stale_aft
                 *by_issue.entry(i).or_default() += 1;
             }
             holds += report["holds"].as_u64().unwrap_or(0);
+            if !report.is_null() {
+                let profile = report["profile"].as_str().unwrap_or("individual");
+                *profiles.entry(profile.to_string()).or_default() += 1;
+            }
         }
         let unsupported: Vec<&str> = integrations
             .iter()
@@ -133,13 +143,18 @@ pub fn summarize(devices: &[Device], assigned: Option<&str>, now: u64, stale_aft
                 "applied_bundle": report["policy"]["bundle_digest"], "acknowledged": acknowledged},
             "holds": report["holds"],
             "authorizations": report["authorizations"],
+            // The deployment profile and what of it is not kept: an earlier endpoint
+            // version reports neither, which reads as `individual`.
+            "profile": if report.is_null() { Value::Null } else { report.get("profile").cloned().unwrap_or_else(|| json!("individual")) },
+            "guarantees": {"degraded": report["degraded"].as_array().cloned().unwrap_or_default(),
+                "unverified": report["unverified"].as_array().cloned().unwrap_or_default()},
             "stale": stale,
             "revoked": d.record["revoked"],
             "issues": found,
         }));
     }
     let active = devices.iter().filter(|d| !d.record["revoked"].is_object()).count();
-    let totals = json!({"devices": active, "coverage": coverage, "issues": by_issue, "open_holds": holds,
+    let totals = json!({"devices": active, "coverage": coverage, "issues": by_issue, "open_holds": holds, "profiles": profiles,
         "revoked": devices.len() - active});
     (rows, totals)
 }
@@ -184,6 +199,28 @@ mod tests {
         let (rows, totals) = summarize(&[silent], None, 0, 600);
         assert_eq!(rows[0]["issues"], json!(["never_reported"]));
         assert_eq!(totals["coverage"]["unknown"], 1);
+    }
+
+    #[test]
+    fn a_profile_and_its_degraded_guarantees_are_shown_and_raised() {
+        let report = json!({"version": "0.1.0", "holds": 0, "authorizations": 0, "profile": "managed",
+            "degraded": ["protected_state"], "unverified": ["controlled_upgrades"],
+            "policy": {"state": "active", "mode": "enforce"},
+            "integrations": [{"agent": "claude-code", "status": "protected"}]});
+        let (rows, totals) = summarize(&[device(report, 1_000)], None, 1_000, 600);
+        assert_eq!(rows[0]["profile"], "managed");
+        assert_eq!(rows[0]["guarantees"]["degraded"], json!(["protected_state"]));
+        assert_eq!(rows[0]["guarantees"]["unverified"], json!(["controlled_upgrades"]));
+        assert_eq!(rows[0]["issues"], json!(["guarantees_degraded"]));
+        assert_eq!(totals["profiles"]["managed"], 1);
+        // An earlier endpoint reports no profile: it reads as individual, nothing raised.
+        let earlier = json!({"version": "0.0.9", "holds": 0, "authorizations": 0,
+            "policy": {"state": "local", "mode": "enforce"},
+            "integrations": [{"agent": "claude-code", "status": "protected"}]});
+        let (rows, totals) = summarize(&[device(earlier, 1_000)], None, 1_000, 600);
+        assert_eq!(rows[0]["profile"], "individual");
+        assert_eq!(rows[0]["issues"], json!([]));
+        assert_eq!(totals["profiles"]["individual"], 1);
     }
 
     #[test]

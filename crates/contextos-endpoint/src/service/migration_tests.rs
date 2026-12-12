@@ -51,6 +51,14 @@ fn state_an_individual_endpoint_wrote_is_adopted_by_a_managed_service() {
     let health = s.health(super::peer(agent_uid()), now());
     assert_eq!(health["state"]["protected"], true, "{health}");
     assert_eq!(health["profile"], "managed");
+    // The service reports the profile's guarantees from what it can check itself.
+    let guarantees = health["guarantees"]["guarantees"].as_array().unwrap();
+    let named = |n: &str| guarantees.iter().find(|g| g["name"] == n).unwrap()["state"].clone();
+    assert_eq!(named("protected_state"), "passed", "{health}");
+    assert_eq!(named("service"), "passed");
+    assert_eq!(named("signed_policy"), "failed");
+    assert_eq!(named("enrollment"), "failed");
+    assert_eq!(named("verified_integration"), "unverified");
     // Everything recorded before counts: the hold stays, the approval still waits,
     // the revocation still revokes. (A claim still in flight is recovered under the
     // profile it was made under: migrating does not strengthen a past guarantee.)

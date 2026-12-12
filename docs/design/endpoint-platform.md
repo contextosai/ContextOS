@@ -132,9 +132,18 @@ who also runs agents must sign what grants authority; the storage evaluation kee
 the file store ([ADR-0010](../adr/0010-protected-endpoint-state.md)). Threat model
 T99–T103. Gate status: PASSED on Linux across real users
 (`scripts/endpoint-crossuser.sh`); macOS UNVERIFIED across users (single-user tests
-only). Remaining: the profiles' other requirements (signed
-policy required, verified integration, confinement and brokered credentials for
-high-assurance).
+only).
+
+Progress (profiles): each profile is a list of guarantees, evaluated in
+`ctx endpoint status`, the service's health and fleet reports as passed, failed or
+unverified; the required ones not kept are named there and in Tower
+(`guarantees_degraded`). Enforced: an invalid policy, unprotected state and a missing
+service fail closed under the profiles that require them, and a `high_assurance`
+policy that cannot confine commands denies all but reads instead of running them
+unconfined. Reported: signed policy, enrollment, verified integration, durable claims,
+restricted filesystem and network, brokered credentials, verified boundary.
+`controlled_upgrades` stays unverified until P1.3. T104. Remaining: confining the agent
+process itself (today the executor confines what it starts).
 
 ### P1.3: packaging
 

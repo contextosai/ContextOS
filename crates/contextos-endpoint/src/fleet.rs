@@ -89,6 +89,16 @@ pub struct Report {
     pub holds: u64,
     /// Task authorizations in force.
     pub authorizations: u64,
+    /// The deployment profile in force. Absent from an individual endpoint's report,
+    /// and the lists below when empty, so reports from earlier versions verify.
+    #[serde(default, skip_serializing_if = "crate::policy::Profile::is_individual")]
+    pub profile: crate::policy::Profile,
+    /// Required guarantees of the profile that failed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub degraded: Vec<String>,
+    /// Required guarantees the endpoint could not check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unverified: Vec<String>,
 }
 
 /// A message and the base64 Ed25519 signature over its domain digest.
@@ -302,7 +312,28 @@ mod tests {
             }],
             holds: 0,
             authorizations: 0,
+            profile: crate::policy::Profile::default(),
+            degraded: Vec::new(),
+            unverified: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_report_without_a_profile_is_signed_as_earlier_versions_signed_it() {
+        // Tower re-serializes a report to check its signature: fields an earlier
+        // endpoint never sent must not appear when they hold their defaults.
+        let key = DeviceKey::from_seed([9; 32]);
+        let plain = serde_json::to_value(report(&key, 1)).unwrap();
+        for absent in ["profile", "degraded", "unverified"] {
+            assert!(plain.get(absent).is_none(), "{absent}: {plain}");
+        }
+        let mut managed = report(&key, 2);
+        managed.profile = crate::policy::Profile::Managed;
+        managed.degraded = vec!["protected_state".into()];
+        let signed = key.sign(REPORT_SCHEMA, managed).unwrap();
+        let wire: Signed<Report> = serde_json::from_value(serde_json::to_value(&signed).unwrap()).unwrap();
+        assert!(verify(&key.public_key(), REPORT_SCHEMA, &wire).is_ok());
+        assert_eq!(wire.body.degraded, ["protected_state"]);
     }
 
     #[test]

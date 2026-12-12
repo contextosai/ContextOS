@@ -124,6 +124,31 @@ fn settings(repo: Option<&Path>) -> Vec<(&'static str, Option<Value>)> {
 
 /// Posture of every agent integration, from the settings files Claude Code reads
 /// (with the repository's when `repo` is given), and the coding agents on `PATH`.
+/// The profile's guarantees as this process sees them (agent settings, the policy
+/// it can read), completed by the service's view of the state it owns, from
+/// `service` (what `endpoint_service::status` returned).
+pub(crate) fn guarantees(
+    endpoint: &Endpoint,
+    integrations: &[coverage::Integration],
+    service: &serde_json::Value,
+    now: u64,
+) -> contextos_endpoint::guarantees::Guarantees {
+    use contextos_endpoint::guarantees::{Facts, Guarantees, evaluate, weakest};
+    let dir = &endpoint.store.dir;
+    let facts = Facts {
+        service_running: service["running"].as_bool(),
+        protected_state: None,
+        enrolled: contextos_endpoint::fleet::load_device(dir).ok().map(|d| d.is_some()),
+        integration: Some(weakest(integrations.iter().map(|i| i.status))),
+        credentials_private: None,
+    };
+    let mine = evaluate(&endpoint.policy, &endpoint.source, now, &facts);
+    match serde_json::from_value::<Guarantees>(service["health"]["guarantees"].clone()) {
+        Ok(theirs) => mine.completed_by(&theirs),
+        Err(_) => mine,
+    }
+}
+
 pub(crate) fn integrations(repo: Option<&Path>, endpoint: &Endpoint) -> Vec<coverage::Integration> {
     let mut integrations = vec![coverage::claude_code(&settings(repo), &environment(endpoint))];
     integrations.extend(coverage::unsupported(std::env::var("PATH").ok().as_deref()));

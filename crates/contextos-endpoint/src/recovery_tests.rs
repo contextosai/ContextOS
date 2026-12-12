@@ -142,9 +142,12 @@ fn a_ledger_that_cannot_be_written_fails_the_decision_closed() {
     let bound = std::fs::write(ledger.join("probe"), "").is_err();
     let out = answer(&h, DEPLOY, "s1", "a", now());
     std::fs::set_permissions(&ledger, std::fs::Permissions::from_mode(0o700)).unwrap();
-    if bound {
-        assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny", "{out}");
+    if !bound {
+        // As root, a directory's mode does not stop writes: the ledger could not be
+        // made unwritable, and the call above claimed the change. Nothing to check.
+        return;
     }
+    assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny", "{out}");
     // Writable again, the same change is allowed and claimed.
     let out = answer(&h, DEPLOY, "s1", "b", now());
     assert_eq!(

@@ -54,6 +54,9 @@ fn report(key: &DeviceKey, sequence: u64, bundle: Option<&str>, status: Status) 
         }],
         holds: 0,
         authorizations: 0,
+        profile: contextos_endpoint::policy::Profile::default(),
+        degraded: Vec::new(),
+        unverified: Vec::new(),
     };
     serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap()
 }
@@ -219,6 +222,28 @@ async fn devices_enroll_report_and_acknowledge_the_assigned_policy() {
     assert_eq!(list["totals"]["coverage"]["protected"], 1);
     assert_eq!(list["policy"]["digest"], digest);
 
+    // A managed endpoint reports its profile and the guarantees it does not keep;
+    // the list is covered by the signature, so it cannot be emptied on the way.
+    let mut body: Report =
+        serde_json::from_value(report(&key, 4, Some(&digest), Status::Protected)["body"].clone()).unwrap();
+    body.profile = contextos_endpoint::policy::Profile::Managed;
+    body.degraded = vec!["protected_state".into()];
+    body.unverified = vec!["controlled_upgrades".into()];
+    let managed = serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap();
+    let mut hidden = managed.clone();
+    hidden["body"]["degraded"] = json!([]);
+    let (status, _) = call(&base, "POST", "/api/endpoints/report", "", Some(hidden)).await;
+    assert_eq!(status, 401, "a degraded guarantee removed after signing is refused");
+    let (status, _) = call(&base, "POST", "/api/endpoints/report", "", Some(managed)).await;
+    assert_eq!(status, 200);
+    let (_, list) = call(&base, "GET", "/api/endpoints", "viewer", None).await;
+    let device = &list["devices"][0];
+    assert_eq!(device["profile"], "managed", "{list}");
+    assert_eq!(device["guarantees"]["degraded"], json!(["protected_state"]));
+    assert_eq!(device["guarantees"]["unverified"], json!(["controlled_upgrades"]));
+    assert_eq!(device["issues"], json!(["guarantees_degraded"]));
+    assert_eq!(list["totals"]["profiles"]["managed"], 1);
+
     // A revoked device's reports are refused.
     let (status, _) = call(
         &base,
@@ -234,7 +259,7 @@ async fn devices_enroll_report_and_acknowledge_the_assigned_policy() {
         "POST",
         "/api/endpoints/report",
         "",
-        Some(report(&key, 4, Some(&digest), Status::Protected)),
+        Some(report(&key, 5, Some(&digest), Status::Protected)),
     )
     .await;
     assert_eq!(status, 403);

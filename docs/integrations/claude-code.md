@@ -223,6 +223,38 @@ Evidence is required. Once approvers are listed, a reconciliation must be signed
 one (it asks for the passphrase, like `approve`), and the record is kept under
 `reconciled/`.
 
+### What each profile guarantees
+
+A profile is a set of guarantees. `ctx endpoint status` lists them under
+`guarantees`, each `passed`, `failed` or `unverified` (could not be checked where it
+ran), with whether the profile requires it and what happens when it fails;
+`degraded` and `unverified` name the required ones not kept. The service's health
+and each fleet report carry the same, and Tower lists every device's profile and
+raises `guarantees_degraded`.
+
+| Guarantee | Required from | When it fails |
+|---|---|---|
+| `policy_valid`: a policy loaded, unexpired, not suspended | individual | every action but reads is denied |
+| `hooks_enforcing`: a covered agent's calls are decided before they run | individual | reported |
+| `signed_policy`: a bundle signed by the organization, not a `policy.toml` | managed | reported |
+| `protected_state`: the state is the service's alone ([protected state](#protected-state-managed)) | managed | every action but reads is denied |
+| `service`: the endpoint service decides | managed | calls are refused |
+| `enrollment`: enrolled with Tower, so it reports centrally | managed | reported |
+| `verified_integration`: managed hooks, fail-closed, a recent enforcement probe | managed | reported |
+| `controlled_upgrades`: signed packages with controlled upgrades | managed | always `unverified`: not provided yet |
+| `durable_claims`: every shell command claimed before it runs, unknown outcomes held | high_assurance | reported |
+| `confined_execution`: shell commands run through the executor under a confinement or wrapper | high_assurance | every action but reads is denied |
+| `restricted_filesystem_and_network`: writes outside the roots and undecided network use denied | high_assurance | reported (`unverified` for a wrapper, whose limits ContextOS cannot check) |
+| `brokered_credentials`: credentials released by the service only for a claimed ticket, from files only it can read | high_assurance | reported |
+| `verified_boundary`: confined execution verified on this machine | high_assurance | reported |
+
+A `high_assurance` policy that cannot confine commands is never run as a weaker
+profile: until `[executor] route = "shell"` and a working confinement (or a wrapper)
+are configured, every action but reads is denied. What the profiles do not provide:
+`high_assurance` confines what the executor starts, not the agent process itself; the
+agent still runs as the developer, so run it in a container or VM whose only route to
+credentials and the network is the executor.
+
 **Pin MCP servers.** `ctx endpoint mcp pin` records each configured server's launch
 configuration; a server whose configuration later changes is denied (`mcp_drift`)
 until pinned again.

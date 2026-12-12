@@ -10,6 +10,11 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 
 ### Breaking
 
+- A `high_assurance` policy whose shell commands cannot run confined (no
+  `[executor] route = "shell"`, or no working confinement or wrapper) denies every
+  action but reads. Before, the profile changed only how unanswered prompts were
+  recovered, and commands ran unconfined.
+
 - Approvals cover only what was reviewed. A decision's `ask` reasons are typed
   obligations; `ctx endpoint approve` binds the approval to the obligations listed when
   ContextOS asked and to the asking session (`--any-session` lifts the binding). An
@@ -104,6 +109,15 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   instead of writing one that would never count.
 
 ### Added
+
+- Deployment profiles as guarantees: `ctx endpoint status`, the endpoint service's
+  health and fleet reports list each guarantee of the profile (signed policy,
+  protected state, service, enrollment, verified integration, controlled upgrades,
+  durable claims, confined execution, restricted filesystem and network, brokered
+  credentials, verified boundary) as passed, failed or unverified, and name the
+  required ones not kept. Tower lists each device's profile and its degraded and
+  unverified guarantees, counts devices per profile, and raises
+  `guarantees_degraded`.
 
 - The endpoint service: `ctx endpoint serve` keeps the policy loaded, reloads it when
   it changes and sweeps abandoned operations on a timer; hooks become its clients over
