@@ -81,6 +81,17 @@ fn pre_tool_answer(decision: &str, reason: &str, updated: Option<Value>) -> Hook
     HookAnswer::json(&json!({"hookSpecificOutput": out}))
 }
 
+/// Answers one Claude Code hook event as `decider` (`service`, or `hook` deciding
+/// in the hook process): verification probes and canaries (see
+/// [`crate::verification`]) are recorded and denied, every other event is decided.
+#[must_use]
+pub fn answer(endpoint: &Endpoint, event: &Value, now: u64, decider: &str) -> HookAnswer {
+    crate::verification::intercept(&endpoint.store.dir, event, now, decider, || {
+        claude_code(endpoint, event, now)
+    })
+    .unwrap_or_else(|| claude_code(endpoint, event, now))
+}
+
 /// Answers one Claude Code hook event.
 #[must_use]
 pub fn claude_code(endpoint: &Endpoint, event: &Value, now: u64) -> HookAnswer {

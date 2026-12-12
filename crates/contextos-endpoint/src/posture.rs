@@ -6,7 +6,10 @@
 //! enforces a policy that is invalid or expired is not counted as protection. A
 //! prerequisite that could not be checked is `unverified`, never `passed`; `protected`
 //! needs every one of them `passed`, including a recent enforcement probe (a
-//! synthetic call the installed hook must deny).
+//! synthetic call the installed hook must deny) still bound to the agent version,
+//! hook settings, policy and decider in force. A live agent verification (the
+//! agent's own call, denied and not run) is reported beside it and never counted
+//! as the probe, or the probe as it (see [`crate::verification`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -15,8 +18,6 @@ use crate::coverage::Status;
 pub const POSTURE_SCHEMA: &str = "contextos.endpoint.posture.v1";
 /// The first Claude Code version that honours `"onFailure": "block"`.
 pub const MIN_CLAUDE_CODE: (u32, u32, u32) = (2, 1, 295);
-/// An enforcement probe older than this no longer counts.
-pub const PROBE_MAX_AGE_SECS: u64 = 7 * 24 * 3600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,14 +47,6 @@ pub enum PolicyHealth {
     Suspended,
 }
 
-/// The last enforcement probe (`ctx endpoint verify`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Probe {
-    pub at: u64,
-    pub passed: bool,
-    pub detail: String,
-}
-
 /// What the endpoint knows beyond the agent's settings. The default has nothing
 /// verified: no version, policy not enforcing, service not checked, no probe.
 #[derive(Debug, Clone)]
@@ -65,7 +58,11 @@ pub struct Environment {
     pub enforce: bool,
     /// The state directory can be written: `Err` says why not.
     pub service: Result<(), String>,
-    pub probe: Option<Probe>,
+    /// The synthetic hook verification, assessed against what is in force
+    /// ([`crate::verification::assess`]).
+    pub synthetic: (CheckState, String),
+    /// The live agent verification, assessed likewise.
+    pub live: (CheckState, String),
     /// Every shell command runs through the executor under a confinement that was
     /// tried on this machine: `Some(true)`; configured but not working: `Some(false)`;
     /// not configured: `None`.
@@ -80,7 +77,8 @@ impl Default for Environment {
             policy: PolicyHealth::Valid,
             enforce: false,
             service: Err("the endpoint service was not checked".into()),
-            probe: None,
+            synthetic: (CheckState::Unverified, "none recorded".into()),
+            live: (CheckState::Unverified, "none recorded".into()),
             confinement: None,
             now: 0,
         }
@@ -125,11 +123,6 @@ pub fn assess(hooks: Hooks, env: &Environment) -> (Status, Vec<Check>) {
     use CheckState::{Failed, NotApplicable, Passed, Unverified};
     let version = env.agent_version.as_deref().and_then(parse_version);
     let (a, b, c) = MIN_CLAUDE_CODE;
-    // A probe from the future (a clock moved back) does not count.
-    let probe_fresh = env
-        .probe
-        .as_ref()
-        .filter(|p| p.at <= env.now && env.now - p.at <= PROBE_MAX_AGE_SECS);
     let checks = vec![
         check(
             "agent_detected",
@@ -197,15 +190,19 @@ pub fn assess(hooks: Hooks, env: &Environment) -> (Status, Vec<Check>) {
         ),
         check(
             "enforcement_probe",
-            match probe_fresh {
-                Some(p) if p.passed => Passed,
-                Some(_) => Failed,
-                None => Unverified,
+            env.synthetic.0,
+            match env.synthetic.0 {
+                Unverified => format!("{}: run `ctx endpoint verify`", env.synthetic.1),
+                _ => env.synthetic.1.clone(),
             },
-            probe_fresh.map_or_else(
-                || "no enforcement probe in the last 7 days: run `ctx endpoint verify`".into(),
-                |p| p.detail.clone(),
-            ),
+        ),
+        check(
+            "live_agent_verification",
+            env.live.0,
+            match env.live.0 {
+                Unverified => format!("{}: run `ctx endpoint verify --live`", env.live.1),
+                _ => env.live.1.clone(),
+            },
         ),
         check(
             "confined_execution",
@@ -240,7 +237,7 @@ pub fn assess(hooks: Hooks, env: &Environment) -> (Status, Vec<Check>) {
         // A shadow policy answers the probe without denying: that is observation,
         // not a broken hook.
         Status::ObservationOnly
-    } else if failed(&["enforcement_probe"]) {
+    } else if failed(&["enforcement_probe", "live_agent_verification"]) {
         Status::Degraded
     } else if required.iter().any(|n| state(n) != Passed) {
         Status::PartiallyProtected
@@ -270,11 +267,8 @@ mod tests {
             policy: PolicyHealth::Valid,
             enforce: true,
             service: Ok(()),
-            probe: Some(Probe {
-                at: 1_000,
-                passed: true,
-                detail: "denied".into(),
-            }),
+            synthetic: (CheckState::Passed, "denied".into()),
+            live: (CheckState::Unverified, "none recorded".into()),
             confinement: None,
             now: 2_000,
         };
@@ -322,14 +316,14 @@ mod tests {
             "unverified version"
         );
         assert_eq!(
-            status(|_, e| e.probe = None),
+            status(|_, e| e.synthetic.0 = CheckState::Unverified),
             Status::PartiallyProtected,
-            "never probed"
+            "never probed, or the probe is old or stale"
         );
         assert_eq!(
-            status(|_, e| e.now = 1_000 + PROBE_MAX_AGE_SECS + 1),
-            Status::PartiallyProtected,
-            "old probe"
+            status(|_, e| e.live.0 = CheckState::Passed),
+            Status::Protected,
+            "a live verification is reported, not required"
         );
     }
 
@@ -348,9 +342,14 @@ mod tests {
             "unhealthy service"
         );
         assert_eq!(
-            status(|_, e| e.probe.as_mut().unwrap().passed = false),
+            status(|_, e| e.synthetic.0 = CheckState::Failed),
             Status::Degraded,
             "failed probe"
+        );
+        assert_eq!(
+            status(|_, e| e.live.0 = CheckState::Failed),
+            Status::Degraded,
+            "the agent ran a denied call, or bypassed the hook"
         );
         assert_eq!(
             status(|_, e| e.confinement = Some(false)),
@@ -361,15 +360,10 @@ mod tests {
         assert_eq!(
             status(|_, e| {
                 e.enforce = false;
-                e.probe.as_mut().unwrap().passed = false;
+                e.synthetic.0 = CheckState::Failed;
             }),
             Status::ObservationOnly,
             "a shadow policy fails the probe by design"
-        );
-        assert_eq!(
-            status(|_, e| e.probe.as_mut().unwrap().at = e.now + 60),
-            Status::PartiallyProtected,
-            "future probe"
         );
     }
 

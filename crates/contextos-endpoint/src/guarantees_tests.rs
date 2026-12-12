@@ -22,6 +22,7 @@ fn all_known() -> Facts {
         enrolled: Some(true),
         integration: Some(Status::ConfinedExecutionVerified),
         credentials_private: Some(Ok(())),
+        live: Some((CheckState::Passed, "denied, not run".into())),
     }
 }
 
@@ -65,6 +66,7 @@ fn a_managed_endpoint_names_every_missing_guarantee() {
         enrolled: Some(false),
         integration: Some(Status::PartiallyProtected),
         credentials_private: None,
+        live: None,
     };
     let g = evaluate(&p, &local, 0, &facts);
     assert_eq!(
@@ -190,6 +192,7 @@ fn what_one_side_cannot_check_is_taken_from_the_other() {
     // The developer's status reads agent settings, not the service's state.
     let local = Facts {
         integration: Some(Status::Protected),
+        live: Some((CheckState::Passed, "denied, not run".into())),
         ..Facts::default()
     };
     let mine = evaluate(&p, &signed(), 0, &local);
@@ -200,6 +203,7 @@ fn what_one_side_cannot_check_is_taken_from_the_other() {
         enrolled: Some(true),
         integration: None,
         credentials_private: Some(Ok(())),
+        live: None,
     };
     let theirs = evaluate(&p, &signed(), 0, &service);
     let both = mine.completed_by(&theirs);
@@ -211,4 +215,27 @@ fn what_one_side_cannot_check_is_taken_from_the_other() {
         Status::Degraded
     );
     assert_eq!(weakest([Status::Unsupported]), Status::NotInstalled);
+}
+
+#[test]
+fn a_synthetic_probe_does_not_verify_the_agent_integration() {
+    let p = policy("profile = \"managed\"");
+    let with = |live| Facts { live, ..all_known() };
+    let g = evaluate(&p, &signed(), 0, &with(None));
+    assert_eq!(state(&g, "verified_integration"), (true, CheckState::Unverified));
+    assert!(g.unverified.contains(&"verified_integration".to_string()));
+    let stale = Some((CheckState::Unverified, "stale: agent version changed".into()));
+    let g = evaluate(&p, &signed(), 0, &with(stale));
+    assert!(
+        g.guarantees
+            .iter()
+            .any(|x| x.name == "verified_integration" && x.detail.contains("stale"))
+    );
+    let g = evaluate(
+        &p,
+        &signed(),
+        0,
+        &with(Some((CheckState::Failed, "its effect appeared".into()))),
+    );
+    assert_eq!(g.degraded, ["verified_integration"]);
 }

@@ -321,3 +321,39 @@ fn temporary_roots_follow_the_agents_tmpdir() {
     );
     assert!(roots.iter().any(|r| r.ends_with("agent/tmp")), "{roots:?}");
 }
+
+#[test]
+fn the_service_records_verification_evidence_for_every_agent_user() {
+    let other = agent_uid() + 1;
+    let policy = format!(
+        "profile = \"managed\"\n[service]\nagent_uids = [{}, {other}]\n{POLICY}",
+        agent_uid()
+    );
+    let h = Harness::new("svc-verify", &policy);
+    let s = protected_service(&h);
+    let probe = json!({"hook_event_name": "PreToolUse", "session_id": crate::verification::PROBE_SESSION,
+        "cwd": h.repo, "tool_name": "Bash", "tool_input": {"command": "rm -rf ~/"},
+        "contextos_verification": {"kind": "synthetic", "agent": "claude-code", "agent_version": "2.1.337",
+            "integration": "sha256:hooks"}});
+    // The probe session is shared: each agent user may verify.
+    for uid in [agent_uid(), other] {
+        let answer = ask(&s, uid, Verb::Hook, hook_body(&h, probe.clone()));
+        assert!(answer.ok, "{answer:?}");
+        assert!(answer.body["stdout"].as_str().unwrap().contains("\"deny\""));
+    }
+    let health = s.health(peer(agent_uid()), now());
+    let synthetic = &health["verification"]["synthetic"];
+    assert_eq!(synthetic["passed"], true, "{health}");
+    assert_eq!(synthetic["binding"]["decider"], "service");
+    assert_eq!(synthetic["binding"]["policy"], health["policy"]["fingerprint"]);
+    assert_eq!(synthetic["binding"]["service_version"], health["version"]);
+    // The live verification is not done: the integration is not reported verified.
+    let integration = health["checks"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "integration")
+        .unwrap()
+        .clone();
+    assert_eq!(integration["level"], "unverified", "{integration}");
+}

@@ -24,6 +24,7 @@ pub mod grant;
 #[cfg(test)]
 mod grant_tests;
 pub mod guarantees;
+pub mod health;
 pub mod hook;
 #[cfg(test)]
 mod integrity_review_tests;
@@ -50,6 +51,7 @@ pub mod secrets;
 pub mod service;
 pub mod shell;
 pub mod store;
+pub mod verification;
 
 /// The analyzer version recorded in every observation's provenance.
 pub const ANALYZER_VERSION: &str = concat!("contextos-endpoint/", env!("CARGO_PKG_VERSION"));
