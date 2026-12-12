@@ -191,6 +191,12 @@ impl Endpoint {
         machine: Machine,
         executor_command: String,
     ) -> Self {
+        // A profile whose guarantees cannot hold as configured fails closed.
+        if let Some(reason) = crate::guarantees::refusal(&policy)
+            && !matches!(source, PolicySource::Invalid { .. })
+        {
+            source = PolicySource::Invalid { reason };
+        }
         let detectors = match machine.detectors(&policy) {
             Ok(d) => d,
             Err(reason) => {

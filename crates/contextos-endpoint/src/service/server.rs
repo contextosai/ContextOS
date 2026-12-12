@@ -172,6 +172,23 @@ impl Service {
             .clone()
     }
 
+    /// The profile's guarantees as the service sees them: agent settings are the
+    /// developer's, so integration posture is left to `ctx endpoint status`.
+    fn guarantees(&self, policy: &Policy, source: &PolicySource, now: u64) -> Value {
+        let protected_state = match self.protection() {
+            Protection::Protected => Ok(()),
+            Protection::Individual(reason) | Protection::Violated(reason) => Err(reason),
+        };
+        let facts = crate::guarantees::Facts {
+            service_running: Some(true),
+            protected_state: Some(protected_state),
+            enrolled: crate::fleet::load_device(&self.dir).ok().map(|d| d.is_some()),
+            integration: None,
+            credentials_private: Some(crate::guarantees::credentials_private(policy, self.uid)),
+        };
+        serde_json::to_value(crate::guarantees::evaluate(policy, source, now, &facts)).unwrap_or(Value::Null)
+    }
+
     fn check_protection(&self) {
         let checked = protection(&self.dir, self.uid, &self.read().policy);
         *self
@@ -468,6 +485,7 @@ impl Service {
             "requests": {"served": counters.served, "refused": counters.refused},
             "sessions": lock(&self.sessions).len(),
             "state": self.protection().as_json(),
+            "guarantees": self.guarantees(&loaded.policy, &loaded.source, now),
             "executing": lock(&self.claimed).len(),
             "caller": {"uid": peer.uid, "roles": self.roles(peer.uid)},
             "healthy": counters.last_sweep_error.is_none() && !sweep_overdue

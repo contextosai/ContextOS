@@ -133,13 +133,16 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
     // The sequence is saved before sending, so a crash never reuses it.
     device.sequence += 1;
     fleet::save_device(dir, &device).map_err(Failure::Usage)?;
+    let integrations = crate::endpoint_posture::integrations(None, endpoint);
+    let service = crate::endpoint_service::status(&endpoint.policy);
+    let guarantees = crate::endpoint_posture::guarantees(endpoint, &integrations, &service, now);
     let body = Report {
         device_id: device.device_id.clone(),
         sequence: device.sequence,
         sent_at: now,
         version: env!("CARGO_PKG_VERSION").into(),
         policy: policy_report(endpoint, now),
-        integrations: crate::endpoint_posture::integrations(None, endpoint)
+        integrations: integrations
             .into_iter()
             .map(|i| IntegrationReport {
                 agent: i.agent,
@@ -148,8 +151,12 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
             .collect(),
         holds: store.holds().len() as u64,
         authorizations: store.authorizations().iter().filter(|a| a.expires_at > now).count() as u64,
+        profile: guarantees.profile,
+        degraded: guarantees.degraded,
+        unverified: guarantees.unverified,
     };
-    let summary = json!({"sequence": body.sequence, "policy": body.policy, "integrations": body.integrations});
+    let summary = json!({"sequence": body.sequence, "policy": body.policy, "integrations": body.integrations,
+        "profile": body.profile, "degraded": body.degraded, "unverified": body.unverified});
     let signed = key.sign(REPORT_SCHEMA, body).map_err(Failure::Usage)?;
     let value = serde_json::to_value(&signed).unwrap_or(Value::Null);
     let reply =

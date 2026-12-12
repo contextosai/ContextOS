@@ -305,8 +305,13 @@ fn status(store: &Store, cwd: &Path) -> Value {
     let endpoint = endpoint();
     let repo = contextos_endpoint::paths::repository_root(cwd);
     let now = now();
+    let integrations = crate::endpoint_posture::integrations(repo.as_deref(), &endpoint);
+    let service = crate::endpoint_service::status(&endpoint.policy);
+    let guarantees = crate::endpoint_posture::guarantees(&endpoint, &integrations, &service, now);
     json!({
         "state_dir": store.dir,
+        // What the profile guarantees and which of it this endpoint keeps now.
+        "guarantees": guarantees,
         // The deployment profile and what it changes: under `individual`, a
         // permission prompt nobody reports on is dropped at its deadline.
         "profile": endpoint.policy.profile,
@@ -318,7 +323,7 @@ fn status(store: &Store, cwd: &Path) -> Value {
             // Hook coverage says the agent's calls are decided; this says whether what
             // the hook cannot read (scripts, build tools, inline code) runs confined.
             "opaque_code": if endpoint.policy.executor.confines_opaque_code() { "confined" } else { "unconfined" }},
-        "integrations": crate::endpoint_posture::integrations(repo.as_deref(), &endpoint),
+        "integrations": integrations,
         "device": contextos_endpoint::fleet::load_device(&store.dir).ok().flatten().map(|d| json!({"device_id": d.device_id, "tower": d.tower})),
         "holds": store.holds(),
         "operations": store.operations(),
@@ -328,7 +333,7 @@ fn status(store: &Store, cwd: &Path) -> Value {
         "approvers": store.approvers().into_iter().map(|k| k.kid).collect::<Vec<_>>(),
         "approver_state": store.approver_state(),
         "authorizations": store.authorizations().into_iter().filter(|a| a.expires_at > now).collect::<Vec<_>>(),
-        "service": crate::endpoint_service::status(&endpoint.policy),
+        "service": service,
     })
 }
 

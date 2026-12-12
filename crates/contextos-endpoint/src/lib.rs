@@ -23,6 +23,7 @@ pub mod fleet;
 pub mod grant;
 #[cfg(test)]
 mod grant_tests;
+pub mod guarantees;
 pub mod hook;
 #[cfg(test)]
 mod integrity_review_tests;
