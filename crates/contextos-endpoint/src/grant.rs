@@ -145,17 +145,13 @@ impl Store {
     /// Redeems grant `id`: exactly one caller gets `true`.
     #[must_use]
     pub fn redeem_grant(&self, id: &str) -> bool {
-        let marker = self.redemption_marker(id);
-        marker.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok())
-            && std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(marker)
-                .is_ok()
+        // Durably, or not at all: a crash must not make a redeemed grant usable again.
+        crate::store::create_marker(&self.redemption_marker(id)) == Ok(true)
     }
 
     #[must_use]
     pub fn grant_redeemed(&self, id: &str) -> bool {
-        self.redemption_marker(id).exists()
+        // A marker that cannot be checked counts as redeemed: refuse, never reuse.
+        self.redemption_marker(id).try_exists().unwrap_or(true)
     }
 }

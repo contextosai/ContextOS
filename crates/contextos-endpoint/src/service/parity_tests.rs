@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::socket_tests::running;
-use super::{OWNER, ask, hook_body, service};
+use super::{OWNER, agent_uid, ask, hook_body, managed, protected_service, service};
 use crate::engine::now;
 use crate::engine::tests::{Harness, POLICY};
 use crate::hook::claude_code;
@@ -78,11 +78,16 @@ fn in_process(policy: &str, name: &str) -> Vec<String> {
 
 fn through_service(policy: &str, name: &str) -> Vec<String> {
     let h = Harness::new(name, policy);
-    let s = service(&h);
+    // A managed service serves agents of another user, on state they cannot reach.
+    let (s, uid) = if policy.contains("managed") {
+        (protected_service(&h), agent_uid())
+    } else {
+        (service(&h), OWNER)
+    };
     corpus(&h)
         .into_iter()
         .map(|e| {
-            let answer = ask(&s, OWNER, Verb::Hook, hook_body(&h, e));
+            let answer = ask(&s, uid, Verb::Hook, hook_body(&h, e));
             assert!(answer.ok, "{answer:?}");
             masked(&h, answer.body["stdout"].as_str().unwrap())
         })
@@ -110,10 +115,13 @@ fn assert_parity(policy: &str, tag: &str) -> Vec<String> {
     assert!(count("\"deny\"") >= 4, "the corpus is decided: {expected:#?}");
     assert!(expected.iter().filter(|a| a.is_empty()).count() >= 10, "and allows");
     assert!(count("[REDACTED:") >= 10, "and redacts: {expected:#?}");
-    for (route, answers) in [
-        ("service", through_service(policy, &format!("par-{tag}-b"))),
-        ("socket", through_socket(policy, &format!("par{tag}c"))),
-    ] {
+    let mut routes = vec![("service", through_service(policy, &format!("par-{tag}-b")))];
+    // Through a real socket the caller is this user, which a managed service refuses
+    // to serve as an agent: that route is checked across users on Linux.
+    if !policy.contains("managed") {
+        routes.push(("socket", through_socket(policy, &format!("par{tag}c"))));
+    }
+    for (route, answers) in routes {
         assert_eq!(answers.len(), expected.len());
         for (i, (got, want)) in answers.iter().zip(&expected).enumerate() {
             assert_eq!(got, want, "{route}, event {i}");
@@ -129,8 +137,9 @@ fn the_service_decides_as_the_hook_does() {
 
 #[test]
 fn the_service_routes_and_holds_as_the_hook_does() {
-    let routed = format!("profile = \"managed\"\n[executor]\nroute = \"consequential\"\n{POLICY}");
-    let answers = assert_parity(&routed, "routed");
+    let routed = format!("[executor]\nroute = \"consequential\"\n{POLICY}");
+    assert_parity(&routed, "routed");
+    let answers = assert_parity(&managed(&routed), "managed");
     assert!(
         answers
             .iter()

@@ -295,8 +295,30 @@ pub fn run(config: &ExecutorConfig, ticket: &Ticket) -> (Outcome, Vec<u8>, Vec<u
     run_in(config, ticket, home.as_deref())
 }
 
+/// The scoped credentials `ticket` receives, as (variable, value), read where this
+/// process can read them.
+#[must_use]
+pub fn resolved_credentials(config: &ExecutorConfig, ticket: &Ticket) -> Vec<(String, String)> {
+    credentials_for(config, ticket)
+        .into_iter()
+        .filter_map(|c| credential_value(c).map(|v| (c.env.clone(), v)))
+        .collect()
+}
+
 /// [`run`] for the user whose home directory is `home`.
 pub(crate) fn run_in(config: &ExecutorConfig, ticket: &Ticket, home: Option<&Path>) -> (Outcome, Vec<u8>, Vec<u8>) {
+    run_with(config, ticket, home, &resolved_credentials(config, ticket))
+}
+
+/// Runs `ticket` with `credentials` already resolved: by the endpoint service, which
+/// releases them only for a ticket it has just claimed.
+#[must_use]
+pub fn run_with(
+    config: &ExecutorConfig,
+    ticket: &Ticket,
+    home: Option<&Path>,
+    credentials: &[(String, String)],
+) -> (Outcome, Vec<u8>, Vec<u8>) {
     let mut argv: Vec<String> = config.wrapper.clone();
     let profile;
     let hidden = crate::confine::hidden(config, home);
@@ -339,10 +361,8 @@ pub(crate) fn run_in(config: &ExecutorConfig, ticket: &Ticket, home: Option<&Pat
             command.env(var, value);
         }
     }
-    for c in credentials_for(config, ticket) {
-        if let Some(value) = credential_value(c) {
-            command.env(&c.env, value);
-        }
+    for (var, value) in credentials {
+        command.env(var, value);
     }
     let mut child = match command.spawn() {
         Ok(child) => child,

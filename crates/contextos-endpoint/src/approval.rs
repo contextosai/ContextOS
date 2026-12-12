@@ -128,15 +128,9 @@ impl Store {
     /// exclusive), so an approval granted again later can be used again.
     #[must_use]
     pub fn consume(&self, approval: &Approval) -> bool {
-        let marker = self.claim_marker(approval);
-        if marker.parent().is_none_or(|d| std::fs::create_dir_all(d).is_err()) {
-            return false;
-        }
-        let claimed = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(marker)
-            .is_ok();
+        // A claim that could not be made durable is not a claim: a crash could give
+        // the approval back after it was used.
+        let claimed = crate::store::create_marker(&self.claim_marker(approval)) == Ok(true);
         if claimed {
             let path = self.approval_path(&approval.action_digest);
             // Remove the file only if it still holds this approval.
@@ -169,7 +163,8 @@ impl Store {
     /// Whether `approval`, as it stands, was already used.
     #[must_use]
     pub fn approval_used(&self, approval: &Approval) -> bool {
-        self.claim_marker(approval).exists()
+        // A marker that cannot be checked counts as used.
+        self.claim_marker(approval).try_exists().unwrap_or(true)
     }
 
     /// Records the obligations put to a person for `review.action_digest` in
@@ -221,7 +216,12 @@ impl Store {
 
     #[must_use]
     pub fn revoked(&self, id: &str) -> bool {
-        self.dir.join("revoked").join(format!("{}.json", safe(id))).exists()
+        // A record that cannot be checked counts as a revocation.
+        self.dir
+            .join("revoked")
+            .join(format!("{}.json", safe(id)))
+            .try_exists()
+            .unwrap_or(true)
     }
 
     /// When `id` was revoked. An unreadable record counts as revoked at the end of
@@ -229,7 +229,7 @@ impl Store {
     #[must_use]
     pub fn revoked_at(&self, id: &str) -> Option<u64> {
         let path = self.dir.join("revoked").join(format!("{}.json", safe(id)));
-        if !path.exists() {
+        if matches!(path.try_exists(), Ok(false)) {
             return None;
         }
         Some(

@@ -11,8 +11,12 @@ use crate::engine::now;
 use crate::engine::tests::{Harness, POLICY};
 use crate::policy::Policy;
 
+#[path = "migration_tests.rs"]
+mod migration_tests;
 #[path = "parity_tests.rs"]
 mod parity_tests;
+#[path = "protected_tests.rs"]
+mod protected_tests;
 #[path = "socket_tests.rs"]
 mod socket_tests;
 
@@ -25,6 +29,28 @@ pub(super) fn peer(uid: u32) -> Peer {
 
 pub(super) fn service(h: &Harness) -> Service {
     Service::new(h.state.clone(), OWNER, "ctx endpoint exec".into(), now())
+}
+
+/// The user agents run as when the service runs as this one.
+pub(super) fn agent_uid() -> u32 {
+    rustix::process::geteuid().as_raw() + 1
+}
+
+/// A managed policy whose agents run as [`agent_uid`].
+pub(super) fn managed(rest: &str) -> String {
+    format!(
+        "profile = \"managed\"\n[service]\nagent_uids = [{}]\n{rest}",
+        agent_uid()
+    )
+}
+
+/// The service as a managed deployment runs it: as this user, on state only this
+/// user can reach, serving agents of another user.
+pub(super) fn protected_service(h: &Harness) -> Service {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&h.state, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let me = rustix::process::geteuid().as_raw();
+    Service::new(h.state.canonicalize().unwrap(), me, "ctx endpoint exec".into(), now())
 }
 
 /// `request` as the bytes of a frame, without the length header.
@@ -116,9 +142,9 @@ fn an_individual_service_is_administered_by_its_user() {
     let s = service(&h);
     assert_eq!(code(&ask(&s, OWNER, Verb::Reload, Value::Null)), "ok");
     assert_eq!(code(&ask(&s, OTHER, Verb::Reload, Value::Null)), "unauthorized");
-    let revoked = ask(&s, OWNER, Verb::Revoke, json!({"id": "apr_test", "reason": "test"}));
+    let revoked = ask(&s, OWNER, Verb::Revoke, json!({"id": "apr-test", "reason": "test"}));
     assert_eq!(code(&revoked), "ok");
-    assert!(crate::store::Store::new(h.state.clone()).revoked("apr_test"));
+    assert!(crate::store::Store::new(h.state.clone()).revoked("apr-test"));
 }
 
 #[test]
@@ -166,10 +192,10 @@ fn a_changed_policy_is_loaded_and_an_invalid_one_fails_closed() {
 
 #[test]
 fn the_timer_holds_claims_abandoned_while_no_agent_is_active() {
-    let h = Harness::new("svc-sweep", &format!("profile = \"managed\"\n{POLICY}"));
-    let s = service(&h);
+    let h = Harness::new("svc-sweep", &managed(POLICY));
+    let s = protected_service(&h);
     let event = h.event("PreToolUse", "Bash", json!({"command": "git push origin main"}), "t1");
-    let answer = ask(&s, OWNER, Verb::Hook, hook_body(&h, event)).body;
+    let answer = ask(&s, agent_uid(), Verb::Hook, hook_body(&h, event)).body;
     assert!(!answer["stdout"].as_str().unwrap().contains("\"deny\""), "{answer}");
     let store = crate::store::Store::new(h.state.clone());
     assert_eq!(store.operations().len(), 1);
@@ -177,7 +203,7 @@ fn the_timer_holds_claims_abandoned_while_no_agent_is_active() {
     s.tick(now() + 7200);
     assert_eq!(store.operations().len(), 0);
     assert_eq!(store.holds_checked().unwrap().len(), 1);
-    let health = s.health(peer(OWNER), now() + 7200);
+    let health = s.health(peer(agent_uid()), now() + 7200);
     assert_eq!(health["sweep"]["last_held"], 1);
 }
 

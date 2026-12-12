@@ -18,7 +18,7 @@ use contextos_endpoint::service::wire::{Request, Verb};
 use serde_json::{Value, json};
 
 use crate::Failure;
-use crate::endpoint::{endpoint, executor_command, state_dir};
+use crate::endpoint::{endpoint, executor_command_via, state_dir};
 use crate::endpoint_args::ServiceAction;
 
 /// How long the hook waits for the service: `--wait` (which `install` sets below the
@@ -27,7 +27,7 @@ fn hook_timeout(wait: Option<u64>) -> Duration {
     wait.map_or_else(ipc_timeout, Duration::from_secs)
 }
 
-fn ipc_timeout() -> Duration {
+pub(crate) fn ipc_timeout() -> Duration {
     let ms = std::env::var("CONTEXTOS_ENDPOINT_IPC_TIMEOUT_MS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -85,13 +85,63 @@ fn unreadable() -> contextos_endpoint::hook::HookAnswer {
     }
 }
 
+/// Whether this process may decide (or execute) without the service: an
+/// `individual` endpoint that does not require it, with a policy it can read.
+fn may_act_alone(endpoint: &contextos_endpoint::engine::Endpoint) -> bool {
+    let policy = &endpoint.policy;
+    !policy.service.required_under(policy.profile)
+        && !matches!(
+            endpoint.source,
+            contextos_endpoint::engine::PolicySource::Invalid { .. }
+        )
+}
+
+/// Runs ticket `id`: the service claims it and records the outcome, and the command
+/// runs here. Without the service, in this process when the deployment allows it.
+pub(crate) fn execute(id: &str) -> contextos_endpoint::dispatch::Executed {
+    let dir = state_dir();
+    let endpoint = endpoint();
+    let env: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    match contextos_endpoint::service::remote_exec::execute(
+        &socket_path(&dir),
+        id,
+        env,
+        home.as_deref(),
+        endpoint.detectors(),
+        ipc_timeout(),
+        now,
+    ) {
+        Ok(executed) => executed,
+        // The service's refusal of this caller is a decision, not an outage.
+        Err(CallError::Refused(r)) => {
+            contextos_endpoint::dispatch::Executed::refused(format!("the endpoint service refused: {}", r.message))
+        }
+        Err(_) if may_act_alone(&endpoint) => endpoint.execute(id, now()),
+        Err(e) => contextos_endpoint::dispatch::Executed::refused(format!(
+            "{e}; commands are not run without the endpoint service"
+        )),
+    }
+}
+
+/// The service's own user, for the executor to trust its socket, when the deployment
+/// runs agents as another user (a managed policy names them).
+fn service_uid() -> Option<u32> {
+    let uid = client::euid();
+    let (policy, _) = contextos_endpoint::engine::load_policy(&state_dir());
+    let agents = policy
+        .service
+        .holders(contextos_endpoint::service::wire::Role::Agent, uid, policy.profile);
+    (agents != [uid]).then_some(uid)
+}
+
 /// Runs the service in the foreground.
 pub(crate) fn serve(socket: Option<PathBuf>) -> ExitCode {
     let dir = state_dir();
     let socket = socket.unwrap_or_else(|| socket_path(&dir));
     eprintln!("contextos-endpointd: serving {} on {}", dir.display(), socket.display());
     let options = Options {
-        executor_command: executor_command(&dir),
+        executor_command: executor_command_via(&dir, Some(&socket), service_uid()),
         dir,
         socket,
     };

@@ -235,16 +235,10 @@ pub struct Device {
     pub sequence: u64,
 }
 
-/// Writes `device` to `dir/device.json`, readable only by its owner.
+/// Writes `device` to `dir/device.json`, readable only by its owner from the moment
+/// it is created (see [`crate::store::write_json`]).
 pub fn save_device(dir: &Path, device: &Device) -> Result<(), String> {
-    let path = dir.join("device.json");
-    crate::store::write_json(&path, device)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    crate::store::write_json(&dir.join("device.json"), device)
 }
 
 pub fn load_device(dir: &Path) -> Result<Option<Device>, String> {
