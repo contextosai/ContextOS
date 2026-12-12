@@ -241,7 +241,7 @@ pub fn unsupported(path: Option<&str>) -> Vec<Integration> {
 mod tests {
     use super::*;
     use crate::hook::settings_block;
-    use crate::posture::{Environment, Probe};
+    use crate::posture::Environment;
     use serde_json::json;
 
     /// Everything outside the settings verified.
@@ -250,11 +250,7 @@ mod tests {
             agent_version: Some("2.1.337 (Claude Code)".into()),
             enforce: true,
             service: Ok(()),
-            probe: Some(Probe {
-                at: 10,
-                passed: true,
-                detail: "denied".into(),
-            }),
+            synthetic: (crate::posture::CheckState::Passed, "denied".into()),
             now: 20,
             ..Environment::default()
         }
@@ -295,7 +291,7 @@ mod tests {
         let unprobed = super::claude_code(
             &files,
             &Environment {
-                probe: None,
+                synthetic: (crate::posture::CheckState::Unverified, "none recorded".into()),
                 ..verified()
             },
         );

@@ -34,13 +34,15 @@ or unavailable test is never reported as a pass.
 | Typed obligations | `obligation` | `contextos.endpoint.obligation.v1` | every decision with `ask` | `obligation::tests`, `grant_tests.rs` | IMPLEMENTED_AND_VERIFIED | Break-glass and evidence verification have no issuing workflow yet |
 | Approvals bound to reviews and sessions | `approval`, `approver` | `contextos.endpoint.approval.v1` (Ed25519 signed when approvers are listed) | `ctx endpoint approve`, `revoke` | `approval::tests`, `grant_tests.rs` | IMPLEMENTED_AND_VERIFIED | Approver keys are local passphrase-encrypted files |
 | Execution grants | `grant`, `issue`, `dispatch` | `contextos.endpoint.execution_grant.v1` | `ctx endpoint exec --ticket` | `grant_tests.rs`, `dispatch_tests.rs` | IMPLEMENTED_AND_VERIFIED | Grant verification trusts the state directory's revocation and redemption markers |
-| Operation ledger and recovery | `ledger`, `engine`, `dispatch` | `contextos.endpoint.operation.v1`; holds; `contextos.endpoint.reconciliation.v1` | hook, executor, `ctx endpoint holds`, `recover`, `reconcile` | `ledger::tests`, `recovery_tests.rs` | IMPLEMENTED_AND_VERIFIED | Sweeps run on activity, and on a timer when the service runs; not exactly-once for arbitrary shell |
+| Operation ledger and recovery | `ledger`, `engine`, `dispatch` | `contextos.endpoint.operation.v1`; holds; `contextos.endpoint.reconciliation.v1` | hook, executor, `ctx endpoint holds`, `recover`, `reconcile` | `ledger::tests`, `recovery_tests.rs` | IMPLEMENTED_AND_VERIFIED | Sweeps run on activity, and on a timer when the service runs; a dispatch whose executor is gone is held before its deadline; not exactly-once for arbitrary shell |
 | Controlled execution and confinement | `executor`, `confine` | Ticket | `ctx endpoint exec` | `executor` tests, Linux bubblewrap tests (Docker) | IMPLEMENTED_AND_VERIFIED on macOS sandbox and Linux bubblewrap | Confines what the executor starts, not the agent process |
 | Secret detection and redaction | `secrets` | Detector catalog | hook pre and post | `secrets` tests, scenarios | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | Pattern detectors; no classification beyond credentials and sensitive files |
 | Contextual evaluator | `evaluator` | Trusted action-monitor answer | `[evaluator]` command or HTTPS | `evaluator` tests | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | No recorded-response provider, circuit breaker or model pinning |
 | MCP configuration pinning | `mcp` | Pins file | `ctx endpoint mcp pin` | `mcp_configuration_drift_quarantines_the_server` | IMPLEMENTED_AND_VERIFIED | Launch configuration only; tool definitions need the gateway's MCP proxy |
 | Signed policy bundles | `bundle` | Ed25519 bundle | `ctx endpoint policy` | `bundles_verify_only_unchanged_under_a_trusted_key` | IMPLEMENTED_AND_VERIFIED | Single scope; no rollout rings |
 | Protection posture | `posture`, `coverage`, ctx `endpoint_posture` | `contextos.endpoint.posture.v1` | `ctx endpoint status`, `verify` | `posture::tests`, `coverage::tests` | IMPLEMENTED_AND_VERIFIED | Agent discovery is a `PATH` scan |
+| Verification evidence (synthetic and live) | `verification`, ctx `endpoint_verify` | `contextos.endpoint.verification.v1` ([ADR-0011](../adr/0011-continuous-health-and-verification-evidence.md)) | `ctx endpoint verify [--live]` | `verification_tests.rs`, `scripts/endpoint-live-verify.sh` (scripted agent) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | Live verification against Claude Code itself not run in CI (needs an account); agent version and settings are read by the developer's account |
+| Continuous health | `health`, `service::monitor` | `contextos.endpoint.health.v1` | service timer, `health` verb, `ctx endpoint status`, fleet report `health_failed` | `health_tests.rs`, `protected_tests.rs`, `towerd/tests/endpoints.rs` | IMPLEMENTED_AND_VERIFIED | Lease liveness is a process id (a reused id delays the hold to the deadline); journals checked are the 200 most recent |
 | Fleet enrollment and reports | `fleet`, towerd `ops/endpoints_view` | Signed, numbered reports | `ctx endpoint enroll`, `report`; Tower `/api/endpoints` | `towerd/tests/endpoints.rs`, `examples/coding-agent/fleet.py` | IMPLEMENTED_AND_VERIFIED | Reports carry status, not each check |
 | Scanner findings | ctx `scan_*` | SARIF 2.1.0, findings ledger | `ctx scan-findings` | ctx scan tests | IMPLEMENTED_AND_VERIFIED | Import only; no scanner orchestration |
 | Persistent endpoint service, local IPC | `contextos-endpoint` `service/` | Protocol v1 ([ADR-0009](../adr/0009-endpoint-service.md)) | `ctx endpoint serve`, `service`; hooks as clients | `service::tests` (parity, roles, replay, limits, restart, concurrency), `service_wire` fuzz target, `scripts/endpoint-crossuser.sh` (Linux) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | The hook is still the `ctx` process; administering the trusted files is done as the service's user directly; no Windows transport; no launchd or systemd unit yet |
@@ -144,6 +146,19 @@ unconfined. Reported: signed policy, enrollment, verified integration, durable c
 restricted filesystem and network, brokered credentials, verified boundary.
 `controlled_upgrades` stays unverified until P1.3. T104. Remaining: confining the agent
 process itself (today the executor confines what it starts).
+
+Progress (continuous recovery and health,
+[ADR-0011](../adr/0011-continuous-health-and-verification-evidence.md)): the service's
+timer sweeps, holds a dispatch whose executor no longer holds its lease (gone, or the
+service restarted) without waiting for the deadline, and runs the health checks:
+recovery, abandoned claims, leases and fencing, pending holds, policy freshness,
+integration evidence, state integrity (trusted files, ledger, journals against their
+session's head) and connectivity to Tower. `ctx endpoint status` shows them (running
+them itself when no service does); fleet reports carry the failed ones and Tower
+raises `health_failed`. Verification evidence is recorded by the decider and bound to
+the agent version, hook settings, policy and decider version; a change makes it stale
+(unverified). A synthetic hook probe and a live agent verification are separate
+records, and `verified_integration` needs the live one. T105, T106.
 
 ### P1.3: packaging
 

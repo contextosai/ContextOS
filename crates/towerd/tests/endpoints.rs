@@ -57,6 +57,7 @@ fn report(key: &DeviceKey, sequence: u64, bundle: Option<&str>, status: Status) 
         profile: contextos_endpoint::policy::Profile::default(),
         degraded: Vec::new(),
         unverified: Vec::new(),
+        health_failed: Vec::new(),
     };
     serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap()
 }
@@ -229,11 +230,16 @@ async fn devices_enroll_report_and_acknowledge_the_assigned_policy() {
     body.profile = contextos_endpoint::policy::Profile::Managed;
     body.degraded = vec!["protected_state".into()];
     body.unverified = vec!["controlled_upgrades".into()];
+    body.health_failed = vec!["abandoned_claims".into()];
     let managed = serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap();
     let mut hidden = managed.clone();
     hidden["body"]["degraded"] = json!([]);
     let (status, _) = call(&base, "POST", "/api/endpoints/report", "", Some(hidden)).await;
     assert_eq!(status, 401, "a degraded guarantee removed after signing is refused");
+    let mut healed = managed.clone();
+    healed["body"]["health_failed"] = json!([]);
+    let (status, _) = call(&base, "POST", "/api/endpoints/report", "", Some(healed)).await;
+    assert_eq!(status, 401, "a failed health check removed after signing is refused");
     let (status, _) = call(&base, "POST", "/api/endpoints/report", "", Some(managed)).await;
     assert_eq!(status, 200);
     let (_, list) = call(&base, "GET", "/api/endpoints", "viewer", None).await;
@@ -241,7 +247,8 @@ async fn devices_enroll_report_and_acknowledge_the_assigned_policy() {
     assert_eq!(device["profile"], "managed", "{list}");
     assert_eq!(device["guarantees"]["degraded"], json!(["protected_state"]));
     assert_eq!(device["guarantees"]["unverified"], json!(["controlled_upgrades"]));
-    assert_eq!(device["issues"], json!(["guarantees_degraded"]));
+    assert_eq!(device["health"]["failed"], json!(["abandoned_claims"]));
+    assert_eq!(device["issues"], json!(["guarantees_degraded", "health_failed"]));
     assert_eq!(list["totals"]["profiles"]["managed"], 1);
 
     // A revoked device's reports are refused.

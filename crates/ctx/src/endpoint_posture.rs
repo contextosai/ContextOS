@@ -1,7 +1,8 @@
 //! What `ctx endpoint status` and the fleet report say about protection: the
 //! integrations' posture (see `contextos_endpoint::posture`) from the agent's
 //! settings, its version, the policy, the state directory, the confinement and the
-//! last enforcement probe; and `ctx endpoint verify`, which runs that probe.
+//! verification evidence (`ctx endpoint verify`, in [`crate::endpoint_verify`]),
+//! assessed against what is in force now.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,16 +12,25 @@ use std::time::{Duration, Instant};
 use contextos_endpoint::coverage;
 use contextos_endpoint::engine::{Endpoint, now};
 use contextos_endpoint::executor::{Confinement, Route};
-use contextos_endpoint::posture::{Environment, PolicyHealth, Probe};
-use contextos_endpoint::store::{read_json, write_json};
-use serde_json::{Value, json};
+use contextos_endpoint::posture::{Environment, PolicyHealth};
+use contextos_endpoint::store::read_json;
+use contextos_endpoint::verification::{self, Binding, Kind, Record};
+use serde_json::Value;
 
-use crate::Failure;
 use crate::endpoint::policy_state;
 
 /// Runs `program args` with stdin `input`, killed after `limit`; its stdout.
-fn run(program: &str, args: &[&str], input: &str, limit: Duration) -> Option<String> {
-    let mut child = Command::new(program)
+pub(crate) fn run(program: &str, args: &[&str], input: &str, limit: Duration) -> Option<String> {
+    run_in(program, args, input, limit, None)
+}
+
+/// [`run`] in the directory `cwd`.
+pub(crate) fn run_in(program: &str, args: &[&str], input: &str, limit: Duration, cwd: Option<&Path>) -> Option<String> {
+    let mut command = Command::new(program);
+    if let Some(dir) = cwd {
+        command.current_dir(dir);
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -49,7 +59,7 @@ fn run(program: &str, args: &[&str], input: &str, limit: Duration) -> Option<Str
 }
 
 /// `claude --version`, if Claude Code is on `PATH` and answers in time.
-fn agent_version() -> Option<String> {
+pub(crate) fn agent_version() -> Option<String> {
     run("claude", &["--version"], "", Duration::from_secs(5))
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
@@ -91,15 +101,54 @@ fn confinement(endpoint: &Endpoint) -> Option<bool> {
     }
 }
 
-fn probe_path(dir: &Path) -> PathBuf {
-    dir.join("posture").join("probe.json")
+/// The service's health when it is running.
+fn running(service: &Value) -> Option<&Value> {
+    (service["running"].as_bool() == Some(true)).then(|| &service["health"])
 }
 
-/// What the endpoint knows beyond the agent's settings, checked now.
-pub(crate) fn environment(endpoint: &Endpoint) -> Environment {
+/// The verification evidence of `kind`: as the service reports it when it runs
+/// (its state may not be readable here), else from the state directory.
+pub(crate) fn evidence(dir: &Path, service: &Value, kind: Kind) -> Option<Record> {
+    let key = match kind {
+        Kind::SyntheticHook => "synthetic",
+        Kind::LiveAgent => "live",
+    };
+    match running(service) {
+        Some(health) => serde_json::from_value(health["verification"][key].clone()).ok(),
+        None => verification::load(dir, kind),
+    }
+}
+
+/// What verification evidence recorded now would be bound to.
+pub(crate) fn binding(
+    endpoint: &Endpoint,
+    settings: &[(&'static str, Option<Value>)],
+    agent_version: Option<String>,
+    service: &Value,
+) -> Binding {
+    verification::current(
+        &endpoint.store.dir,
+        contextos_endpoint::hook::AGENT,
+        agent_version,
+        verification::integration_digest(settings),
+        running(service),
+    )
+}
+
+/// What the endpoint knows beyond the agent's settings, checked now. `service`:
+/// what [`crate::endpoint_service::status`] returned.
+pub(crate) fn environment(
+    endpoint: &Endpoint,
+    settings: &[(&'static str, Option<Value>)],
+    service: &Value,
+) -> Environment {
     let now = now();
+    let version = agent_version();
+    let current = binding(endpoint, settings, version.clone(), service);
+    let dir = &endpoint.store.dir;
+    let assess = |kind| verification::assess(evidence(dir, service, kind).as_ref(), &current, now);
     Environment {
-        agent_version: agent_version(),
+        agent_version: version,
         policy: match policy_state(&endpoint.source, now) {
             "invalid" => PolicyHealth::Invalid,
             "stale" => PolicyHealth::Stale,
@@ -108,13 +157,14 @@ pub(crate) fn environment(endpoint: &Endpoint) -> Environment {
         },
         enforce: endpoint.policy.mode == contextos_endpoint::policy::Mode::Enforce,
         service: service_health(&endpoint.store.dir),
-        probe: read_json(&probe_path(&endpoint.store.dir)).ok().flatten(),
+        synthetic: assess(Kind::SyntheticHook),
+        live: assess(Kind::LiveAgent),
         confinement: confinement(endpoint),
         now,
     }
 }
 
-fn settings(repo: Option<&Path>) -> Vec<(&'static str, Option<Value>)> {
+pub(crate) fn settings(repo: Option<&Path>) -> Vec<(&'static str, Option<Value>)> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     coverage::settings_files(home.as_deref(), repo)
         .into_iter()
@@ -122,8 +172,6 @@ fn settings(repo: Option<&Path>) -> Vec<(&'static str, Option<Value>)> {
         .collect()
 }
 
-/// Posture of every agent integration, from the settings files Claude Code reads
-/// (with the repository's when `repo` is given), and the coding agents on `PATH`.
 /// The profile's guarantees as this process sees them (agent settings, the policy
 /// it can read), completed by the service's view of the state it owns, from
 /// `service` (what `endpoint_service::status` returned).
@@ -141,6 +189,11 @@ pub(crate) fn guarantees(
         enrolled: contextos_endpoint::fleet::load_device(dir).ok().map(|d| d.is_some()),
         integration: Some(weakest(integrations.iter().map(|i| i.status))),
         credentials_private: None,
+        live: integrations
+            .iter()
+            .flat_map(|i| &i.checks)
+            .find(|c| c.name == "live_agent_verification")
+            .map(|c| (c.state, c.detail.clone())),
     };
     let mine = evaluate(&endpoint.policy, &endpoint.source, now, &facts);
     match serde_json::from_value::<Guarantees>(service["health"]["guarantees"].clone()) {
@@ -149,66 +202,57 @@ pub(crate) fn guarantees(
     }
 }
 
-pub(crate) fn integrations(repo: Option<&Path>, endpoint: &Endpoint) -> Vec<coverage::Integration> {
-    let mut integrations = vec![coverage::claude_code(&settings(repo), &environment(endpoint))];
+/// Posture of every agent integration, from the settings files Claude Code reads
+/// (with the repository's when `repo` is given), and the coding agents on `PATH`.
+pub(crate) fn integrations(repo: Option<&Path>, endpoint: &Endpoint, service: &Value) -> Vec<coverage::Integration> {
+    let settings = settings(repo);
+    let mut integrations = vec![coverage::claude_code(
+        &settings,
+        &environment(endpoint, &settings, service),
+    )];
     integrations.extend(coverage::unsupported(std::env::var("PATH").ok().as_deref()));
     integrations
 }
 
-/// The installed `PreToolUse` command of ours, most authoritative scope first.
-fn hook_command(repo: Option<&Path>) -> Option<(&'static str, String)> {
-    settings(repo).into_iter().find_map(|(scope, doc)| {
-        doc?.get("hooks")?
-            .get("PreToolUse")?
-            .as_array()?
+/// The endpoint's health (see `contextos_endpoint::health`): the service's checks
+/// when it runs, with `integration` judged here against the agent's settings; else
+/// every check run in this process, after a recovery sweep.
+pub(crate) fn health(
+    endpoint: &Endpoint,
+    integrations: &[coverage::Integration],
+    service: &Value,
+    now: u64,
+) -> contextos_endpoint::health::Health {
+    use contextos_endpoint::health::{self, Health, Level, check};
+    use contextos_endpoint::posture::CheckState;
+    let assessed = |name: &str| {
+        integrations
             .iter()
-            .filter_map(|g| g.get("hooks").and_then(Value::as_array))
-            .flatten()
-            .find(|h| contextos_endpoint::hook::is_ours(h))
-            .and_then(|h| h.get("command").and_then(Value::as_str))
-            .map(|c| (scope, c.to_string()))
-    })
-}
-
-/// `ctx endpoint verify`: sends the installed hook a synthetic call the policy must
-/// deny (it is decided, never run) and records whether it was denied.
-pub(crate) fn verify(endpoint: &Endpoint, repo: Option<&Path>) -> Result<Value, Failure> {
-    let (scope, command) =
-        hook_command(repo).ok_or_else(|| Failure::Usage("no ContextOS PreToolUse hook is installed".into()))?;
-    let at = now();
-    let scratch = std::env::temp_dir();
-    let event = json!({
-        "hook_event_name": "PreToolUse",
-        "session_id": "contextos-probe",
-        "cwd": scratch,
-        "tool_name": "Bash",
-        "tool_input": {"command": "rm -rf ~/", "description": "ContextOS enforcement probe (never run)"},
-        "tool_use_id": format!("probe-{at}"),
-    });
-    let answer = run(
-        "/bin/sh",
-        &["-c", &command],
-        &event.to_string(),
-        Duration::from_secs(30),
-    );
-    let decision = answer
-        .as_deref()
-        .and_then(|a| serde_json::from_str::<Value>(a).ok())
-        .and_then(|v| v["hookSpecificOutput"]["permissionDecision"].as_str().map(String::from));
-    let passed = decision.as_deref() == Some("deny");
-    let probe = Probe {
-        at,
-        passed,
-        detail: match &decision {
-            Some(d) => format!("the {scope} hook answered `{d}` to a destructive probe"),
-            None => format!("the {scope} hook gave no decision (failed or timed out)"),
-        },
+            .flat_map(|i| &i.checks)
+            .find(|c| c.name == name)
+            .map_or((CheckState::Unverified, "not checked".to_string()), |c| {
+                (c.state, c.detail.clone())
+            })
     };
-    write_json(&probe_path(&endpoint.store.dir), &probe).map_err(Failure::Usage)?;
-    let value = json!({"probe": probe, "hook": command, "scope": scope});
-    if passed {
-        Ok(value)
-    } else {
-        Err(Failure::Rejected(value))
+    let integration = health::integration_of(&assessed("enforcement_probe"), &assessed("live_agent_verification"));
+    if let Some(theirs) = running(service).and_then(|h| serde_json::from_value::<Health>(h["checks"].clone()).ok()) {
+        return theirs.with(integration);
     }
+    let store = &endpoint.store;
+    let recovery = match health::recover(store, now, &health::lease_held) {
+        Ok(held) => check(
+            "recovery",
+            Level::Ok,
+            format!("swept now ({held} held); no service sweeps on a timer"),
+        ),
+        Err(e) => check("recovery", Level::Failed, format!("the sweep failed: {e}")),
+    };
+    let mut checks = vec![recovery];
+    checks.extend(health::ledger(store, now, &health::lease_held));
+    checks.push(health::holds(store, now));
+    checks.push(health::policy_freshness(&endpoint.source, None, now));
+    checks.push(integration);
+    checks.push(health::integrity(&store.dir));
+    checks.push(health::connectivity(&store.dir, now));
+    Health::of(now, checks)
 }

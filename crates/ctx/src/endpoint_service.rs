@@ -67,7 +67,7 @@ fn without(event: &Value, error: &CallError) -> contextos_endpoint::hook::HookAn
     if *error != CallError::Absent {
         eprintln!("ContextOS: {error}; deciding in the hook instead");
     }
-    contextos_endpoint::hook::claude_code(&endpoint, event, now())
+    contextos_endpoint::hook::answer(&endpoint, event, now(), "hook")
 }
 
 /// An event that cannot be read cannot be decided: refuse it in enforce mode.

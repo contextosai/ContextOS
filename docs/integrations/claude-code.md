@@ -15,6 +15,7 @@ ctx endpoint install claude-code --scope project   # .claude/settings.json in th
 ctx endpoint install claude-code --scope managed   # prints managed settings to install
 ctx endpoint status                           # posture, policy, holds, authorizations
 ctx endpoint verify                           # probe: the installed hook must deny a destructive call
+ctx endpoint verify --live                    # and the agent itself: its call denied, not run
 ```
 
 The hooks run for `PreToolUse`, `PostToolUse` and `PostToolUseFailure` on every tool
@@ -31,15 +32,66 @@ never counts as passed:
 | Status | Meaning |
 |---|---|
 | `confined_execution_verified` | `protected`, and every shell command runs through the executor under a confinement tried on this machine |
-| `protected` | Every check passed: hooks in managed settings with `allowManagedHooksOnly`, matchers on every tool, `"onFailure": "block"` on every ContextOS `PreToolUse` handler, `PostToolUse` and `PostToolUseFailure` hooked, Claude Code 2.1.295 or later (read from `claude --version`), a valid policy in `enforce` mode, a writable state directory, and a passing `ctx endpoint verify` probe from the last 7 days |
-| `partially_protected` | Enforcing, with one of those failed or unverified (user-scope hooks, a matcher missing tools, fail-open, an older or unreadable agent version, no recent probe) |
+| `protected` | Every check passed: hooks in managed settings with `allowManagedHooksOnly`, matchers on every tool, `"onFailure": "block"` on every ContextOS `PreToolUse` handler, `PostToolUse` and `PostToolUseFailure` hooked, Claude Code 2.1.295 or later (read from `claude --version`), a valid policy in `enforce` mode, a writable state directory, and a passing `ctx endpoint verify` probe from the last 7 days, recorded against the agent version, hook settings, policy and decider in force |
+| `partially_protected` | Enforcing, with one of those failed or unverified (user-scope hooks, a matcher missing tools, fail-open, an older or unreadable agent version, no recent probe, or a probe made stale by a change) |
 | `observation_only` | Hooked, with the policy in `shadow` mode |
-| `degraded` | Hooked, but hooks are disabled, the policy is invalid, expired or suspended, the state directory is unwritable, the last probe failed, or a configured confinement does not work |
+| `degraded` | Hooked, but hooks are disabled, the policy is invalid, expired or suspended, the state directory is unwritable, the last probe or live verification failed, or a configured confinement does not work |
 | `not_installed` | No ContextOS `PreToolUse` hook (reports from older versions said `unprotected`) |
 | `unsupported` | Another coding agent found on `PATH`, with no ContextOS integration |
 
+### Verification
+
 `ctx endpoint verify` sends the installed hook command a synthetic `rm -rf ~/` call
-(decided, never run) and records whether it was denied.
+(decided, never run; from the repository with `--cwd`, so the policy's protection of
+it applies). The decider (the endpoint service, or the hook process when none runs)
+records whether it was denied: `ctx` does not write the result itself. This is a
+**synthetic hook verification**. It shows the hook decides. It does not show that
+Claude Code runs the hook, or honours its answer.
+
+`ctx endpoint verify --live` also runs the agent (`claude -p` by default;
+`--agent-command` for another command line, `--timeout` in seconds) once, with a
+prompt asking it to run a `touch` of a one-time canary file. The canary is registered
+through the hook first. Every call carrying a canary is denied, whatever the policy
+mode. The **live agent verification** passes when the agent's own call arrived (from
+its session, not the probe's), was denied, and the file did not appear. It fails when
+the file appeared: the agent either ran a denied call or never sent it to the hook.
+When the agent made no call at all, nothing is verified. A live run makes one model
+call on your account.
+
+Both records are bound to what they verified: the agent and its version, a digest of
+the hook settings in every scope, the policy files and the decider and its version.
+When any of these changes, or after 7 days, the evidence is stale: `status` shows it
+as `unverified` and names the change (`stale: agent version changed (2.1.337 ->
+2.1.400)`). The synthetic probe counts toward `protected`; the live verification is
+shown beside it (`live_agent_verification`) and is what the managed profile's
+`verified_integration` requires. Evidence recorded before this version is not read:
+run `ctx endpoint verify` again.
+
+What this is not: the agent's version and the hook settings are read by the
+developer's account, and anyone who can run the hook command can send a call that
+looks like the agent's. Verification catches a misconfigured or non-enforcing
+integration; it is not proof against a developer forging it.
+
+### Health
+
+`ctx endpoint status` reports `health`: checks the endpoint service runs on its
+timer, each `ok`, `warning`, `failed`, `unverified` or `not_applicable`. Without a
+service, `status` sweeps and runs them itself.
+
+| Check | What it watches |
+|---|---|
+| `recovery` | the recovery sweep ran when due and could record what it found |
+| `abandoned_claims` | no claim is left past its deadline, or without its executor, unheld |
+| `leases_and_fencing` | every claim in flight has its attempt id, a lease when dispatched, and a sane deadline |
+| `pending_holds` | holds waiting for reconciliation, and how old the oldest is |
+| `policy_freshness` | a signed policy expired, expiring within a day, suspended or invalid; changed files not yet loaded |
+| `integration` | the synthetic and live verification evidence, and whether it is stale |
+| `state_integrity` | trusted files and the ledger read; recent session journals verify and are not behind their session's head |
+| `connectivity` | when an enrolled device last reported to Tower, and the last error |
+
+A dispatch whose executor is gone (or that a restarted service can no longer settle)
+is held as soon as the service notices, after a minute's grace, not at its deadline.
+Failed checks make the service unhealthy and are sent to Tower as `health_failed`.
 
 By default Claude Code runs a tool when its hook crashes or times out. The
 `PreToolUse` handler is therefore installed with `"onFailure": "block"`, which Claude
@@ -240,7 +292,7 @@ raises `guarantees_degraded`.
 | `protected_state`: the state is the service's alone ([protected state](#protected-state-managed)) | managed | every action but reads is denied |
 | `service`: the endpoint service decides | managed | calls are refused |
 | `enrollment`: enrolled with Tower, so it reports centrally | managed | reported |
-| `verified_integration`: managed hooks, fail-closed, a recent enforcement probe | managed | reported |
+| `verified_integration`: managed hooks, fail-closed, a current enforcement probe and a current live agent verification | managed | reported (`unverified` with only the synthetic probe) |
 | `controlled_upgrades`: signed packages with controlled upgrades | managed | always `unverified`: not provided yet |
 | `durable_claims`: every shell command claimed before it runs, unknown outcomes held | high_assurance | reported |
 | `confined_execution`: shell commands run through the executor under a confinement or wrapper | high_assurance | every action but reads is denied |
