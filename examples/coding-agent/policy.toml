@@ -80,6 +80,11 @@ unresolved_consequential = "ask"
 untrusted_effects = "ask"
 tainted_egress = "ask"
 unknown_outcome = "ask"
+# A script, build tool or program file whose code the hook does not read
+# (./build.sh, make, python app.py, awk -f prog.awk). Unset, it follows the profile:
+# allowed under individual and managed; under high_assurance, allowed only where the
+# executor confines such code, denied otherwise.
+# opaque_script = "allow"
 
 [mcp]
 # Server names (globs) agents may call; empty allows any configured server.

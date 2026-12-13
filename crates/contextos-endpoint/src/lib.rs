@@ -6,6 +6,8 @@
 //! ([`secrets`]) and decides it against the organization's policy.
 
 pub mod analyze;
+#[cfg(test)]
+mod analyzer_gaps_tests;
 pub mod approval;
 pub mod approver;
 pub mod authority;

@@ -308,7 +308,17 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
   script file only for references to `ctx endpoint`'s administrative subcommands and
   its state directory. The executor's sandbox (or a container `wrapper`) with
   `route = "shell"` bounds what opaque code can write and reach; the hook alone does
-  not, and `ctx endpoint status` reports which (`policy.opaque_code`).
+  not, and `ctx endpoint status` reports which (`policy.opaque_code`). Under the
+  `high_assurance` profile opaque code that the executor does not confine is denied
+  (`opaque_script`; `[rules] opaque_script` overrides, for any profile).
+- Programs that start commands from their arguments, program files, environment or
+  configuration are read for the command they start: wrappers (`nohup`, `timeout`,
+  `watch`, `strace` …, including a whole command given as one word), `awk`/`sed -f`
+  and `make -f` on standard input, `at`, `batch`, `parallel`, `gdb`, `xargs -I`,
+  variables such as `GIT_PAGER`, `EDITOR`, `GIT_SSH_COMMAND` and `LESSOPEN`, `git -c`
+  settings that name commands, Git's `--upload-pack`/`--receive-pack`, and database
+  clients' shell escapes (`psql \!`, `mysql system`, `sqlite3 .shell`). A program not
+  in these lists that runs its arguments as a command is not seen.
 - **Confinement on Linux needs bubblewrap.** It is the default where it works
   (`confinement = "auto"`); `confinement = "linux-bubblewrap"` requires it. Either runs
   each command under `bwrap` (from `/usr/bin` or `/usr/local/bin`, never `PATH`) with

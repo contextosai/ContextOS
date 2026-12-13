@@ -202,6 +202,10 @@ pub fn decide(obs: &ActionObservation, policy: &Policy, view: &SessionView, now:
                     format!("runs code built at run time ({target})"),
                 );
             }
+            OpKind::OpaqueScript if policy.opaque_script() != Verdict::Allow => {
+                let detail = format!("runs {target}, whose code the hook does not read");
+                d.add("opaque_script", policy.opaque_script(), detail);
+            }
             OpKind::PrivilegeEscalation => {
                 d.add("privilege_escalation", rules.privilege_escalation, "raises privileges");
             }

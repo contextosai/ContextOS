@@ -10,10 +10,13 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use super::interp::run_script;
+use super::stdin::code_file;
 use super::{Analysis, Context, Facts, sensitive_read, simple_into, write_target};
 use crate::observation::{Evidence, OpKind};
-use crate::shell::{Simple, Word, option_joined, option_value};
+use crate::shell::{Simple, Word, option_clustered, option_joined, option_value};
 
+mod db;
+mod launch;
 mod sed;
 
 /// Records what `program` runs from its arguments; its other effects are left to the
@@ -27,18 +30,37 @@ pub(super) fn analyze(
     depth: usize,
     facts: &mut Facts,
 ) {
-    let mut run = |word: &Word, out: &mut Analysis| command(program, word, ctx, cwd, out, depth, facts);
     match program {
         "awk" | "gawk" | "mawk" | "nawk" | "busybox-awk" => {
-            for code in awk_programs(simple) {
+            let (mut codes, files) = awk_programs(simple);
+            codes.extend(program_files(simple, &files, ctx, cwd, out, facts));
+            let mut run = |word: &Word, out: &mut Analysis| command(program, word, ctx, cwd, out, depth, facts);
+            for code in codes {
                 awk(&code, ctx, cwd, out, &mut run);
             }
+            return;
         }
         "sed" | "gsed" => {
-            for code in sed_scripts(simple) {
+            let files = sed_files(simple);
+            let mut codes = sed_scripts(simple, !files.is_empty());
+            codes.extend(program_files(simple, &files, ctx, cwd, out, facts));
+            let mut run = |word: &Word, out: &mut Analysis| command(program, word, ctx, cwd, out, depth, facts);
+            for code in codes {
                 sed::script(&code, ctx, cwd, out, &mut run);
             }
+            return;
         }
+        "at" | "batch" => return launch::at(simple, ctx, cwd, out, depth, facts),
+        "parallel" => return launch::parallel(simple, ctx, cwd, out, depth, facts),
+        "gdb" => return launch::gdb(simple, ctx, cwd, out, depth, facts),
+        "make" | "gmake" => return launch::make(simple, ctx, cwd, out, depth, facts),
+        "psql" | "mysql" | "mariadb" | "sqlite3" | "redis-cli" => {
+            return db::client(program, simple, ctx, cwd, out, depth, facts);
+        }
+        _ => {}
+    }
+    let mut run = |word: &Word, out: &mut Analysis| command(program, word, ctx, cwd, out, depth, facts);
+    match program {
         "vim" | "vi" | "nvim" | "ex" | "view" | "gvim" | "vimdiff" => vim(simple, ctx, cwd, out, &mut run),
         "tar" | "gtar" | "bsdtar" => {
             for long in [
@@ -57,9 +79,20 @@ pub(super) fn analyze(
                     run(&w, out);
                 }
             }
-            for word in simple.argv.iter().skip(1) {
-                if let Some(cmd) = word.text.strip_prefix("--checkpoint-action=exec=") {
-                    run(&with_text(word, cmd), out);
+            // `--checkpoint-action=exec=cmd` and `--checkpoint-action exec=cmd`.
+            let args = &simple.argv;
+            let actions = args.iter().enumerate().skip(1).filter_map(|(i, w)| {
+                if w.text == "--checkpoint-action" {
+                    args.get(i + 1).cloned()
+                } else {
+                    w.text.strip_prefix("--checkpoint-action=").map(|v| with_text(w, v))
+                }
+            });
+            for action in actions {
+                if let Some(cmd) = action.text.strip_prefix("exec=") {
+                    run(&with_text(&action, cmd), out);
+                } else if action.dynamic {
+                    run(&action, out);
                 }
             }
         }
@@ -109,7 +142,7 @@ pub(super) fn analyze(
 
 /// Reads a command the program runs: literal text as a script, anything else as
 /// code known only at run time.
-fn command(
+pub(super) fn command(
     program: &str,
     word: &Word,
     ctx: &Context<'_>,
@@ -149,13 +182,19 @@ fn with_text(word: &Word, text: &str) -> Word {
     }
 }
 
-/// Every value given to `--long VALUE`, `--long=VALUE`, `-S VALUE` or `-SVALUE`.
-fn valued(simple: &Simple, short: Option<&str>, long: &str) -> Vec<Word> {
-    option_value(simple, short, long)
+/// Every value given to `--long VALUE`, `--long=VALUE`, `-S VALUE`, `-SVALUE`, or
+/// a one-letter `-S` behind other flags (`-qec VALUE`).
+pub(super) fn valued(simple: &Simple, short: Option<&str>, long: &str) -> Vec<Word> {
+    let clustered = short
+        .filter(|s| s.chars().count() == 1)
+        .and_then(|s| option_clustered(simple, s.chars().next()?));
+    let mut values: Vec<Word> = option_value(simple, short, long)
         .cloned()
         .into_iter()
         .chain(option_joined(simple, short, long))
-        .collect()
+        .collect();
+    values.extend(clustered.filter(|w| !values.contains(w)));
+    values
 }
 
 /// The words after the one whose text is `value`, shell-quoted, for `env -S`.
@@ -194,13 +233,13 @@ fn positional_command(
     facts.sinks.extend(inner_facts.sinks);
 }
 
-/// The `awk` program texts: `-e`/`--source` values, else the first operand; a
-/// program in a file (`-f`) is opaque.
-fn awk_programs(simple: &Simple) -> Vec<Word> {
+/// The `awk` program texts (`-e`/`--source` values, else the first operand) and
+/// the program files (`-f`, `--file`).
+fn awk_programs(simple: &Simple) -> (Vec<Word>, Vec<Word>) {
     let mut sources = valued(simple, Some("e"), "source");
+    let mut files = Vec::new();
     let args = &simple.argv;
     let mut i = 1;
-    let mut from_file = false;
     while i < args.len() {
         let t = args[i].text.as_str();
         if matches!(
@@ -210,9 +249,17 @@ fn awk_programs(simple: &Simple) -> Vec<Word> {
             i += 2;
             continue;
         }
-        if matches!(t, "-f" | "--file") || t.starts_with("--file=") {
-            from_file = true;
-            i += 1 + usize::from(!t.contains('='));
+        if matches!(t, "-f" | "--file") {
+            files.extend(args.get(i + 1).cloned());
+            i += 2;
+            continue;
+        }
+        if let Some(file) = t
+            .strip_prefix("--file=")
+            .or_else(|| t.strip_prefix("-f").filter(|f| !f.is_empty()))
+        {
+            files.push(with_text(&args[i], file));
+            i += 1;
             continue;
         }
         if t == "--" {
@@ -225,10 +272,26 @@ fn awk_programs(simple: &Simple) -> Vec<Word> {
         }
         break;
     }
-    if sources.is_empty() && !from_file {
+    if sources.is_empty() && files.is_empty() {
         sources.extend(args.get(i).cloned());
     }
-    sources
+    (sources, files)
+}
+
+/// The code in each program file: what standard input holds is returned to be
+/// read; other files are recorded as opaque.
+fn program_files(
+    simple: &Simple,
+    files: &[Word],
+    ctx: &Context<'_>,
+    cwd: &Path,
+    out: &mut Analysis,
+    facts: &mut Facts,
+) -> Vec<Word> {
+    files
+        .iter()
+        .filter_map(|file| code_file(simple, file, ctx, cwd, out, facts))
+        .collect()
 }
 
 struct AwkPatterns {
@@ -300,14 +363,11 @@ fn awk(code: &Word, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, run: &mut
     }
 }
 
-/// `sed` scripts: `-e`/`--expression` values, else the first operand; a script in
-/// a file (`-f`) is opaque.
-fn sed_scripts(simple: &Simple) -> Vec<Word> {
+/// `sed` scripts: `-e`/`--expression` values, else the first operand unless a
+/// script file is given.
+fn sed_scripts(simple: &Simple, from_file: bool) -> Vec<Word> {
     let mut scripts = valued(simple, Some("e"), "expression");
-    if scripts.is_empty()
-        && option_value(simple, Some("f"), "file").is_none()
-        && option_joined(simple, Some("f"), "file").is_none()
-    {
+    if scripts.is_empty() && !from_file {
         let first = simple
             .argv
             .iter()
@@ -316,6 +376,13 @@ fn sed_scripts(simple: &Simple) -> Vec<Word> {
         scripts.extend(first.cloned());
     }
     scripts
+}
+
+/// `sed -f FILE`, `--file FILE`, `--file=FILE`, `-fFILE`, `-nf FILE`.
+fn sed_files(simple: &Simple) -> Vec<Word> {
+    let mut files = valued(simple, Some("f"), "file");
+    files.dedup();
+    files
 }
 
 /// `vim -c CMD`, `vim +CMD`, `vim --cmd CMD`: `!cmd` runs a shell command and
