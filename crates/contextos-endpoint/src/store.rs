@@ -299,6 +299,39 @@ impl Store {
         Ok(out)
     }
 
+    /// Leaves the marker that approvers were listed, once. Owner-only like every
+    /// record: it is one of the trusted files.
+    fn mark_approvers_required(&self) -> Result<(), String> {
+        let seen = self.dir.join(APPROVERS_SEEN);
+        if seen.try_exists().unwrap_or(false) {
+            return Ok(());
+        }
+        let created = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&seen)
+            .and_then(|mut f| {
+                f.write_all(b"Approvers were listed in trust.json: approvals need their signature until an administrator removes this file.\n")
+                    .and_then(|()| f.sync_all())
+            });
+        match created {
+            Ok(()) => sync_dir(&self.dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+            Err(e) => Err(format!("{}: {e}", seen.display())),
+        }
+    }
+
+    /// Writes the trust file. When it lists approvers the marker is made durable
+    /// first, so deleting the trust file never reads as "no approvers were ever
+    /// listed", even before anything has read it.
+    pub fn write_trust(&self, trust: &crate::engine::Trust) -> Result<(), String> {
+        if !trust.approvers.is_empty() {
+            self.mark_approvers_required()?;
+        }
+        write_json(&self.dir.join("trust.json"), trust)
+    }
+
     /// The approvers the trust file lists. When it lists none, but the policy
     /// requires signatures or approvers were listed before, or when it cannot be
     /// read, the answer is one approver nobody can satisfy, so nothing is accepted
@@ -314,21 +347,8 @@ impl Store {
         let seen = self.dir.join(APPROVERS_SEEN);
         match read_json::<crate::engine::Trust>(&self.dir.join("trust.json")) {
             Ok(Some(trust)) if !trust.approvers.is_empty() => {
-                if !seen.try_exists().unwrap_or(true) {
-                    // Owner-only like every record: it is one of the trusted files.
-                    let created = OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .mode(0o600)
-                        .open(&seen)
-                        .and_then(|mut f| {
-                            f.write_all(b"Approvers were listed in trust.json: approvals need their signature until an administrator removes this file.\n")
-                                .and_then(|()| f.sync_all())
-                        });
-                    if created.is_ok() {
-                        let _ = sync_dir(&self.dir);
-                    }
-                }
+                // A trust file written by hand, not through `write_trust`.
+                let _ = self.mark_approvers_required();
                 trust.approvers
             }
             Ok(_) if self.require_signed => {

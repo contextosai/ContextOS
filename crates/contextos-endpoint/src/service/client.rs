@@ -39,9 +39,13 @@ impl std::fmt::Display for CallError {
     }
 }
 
+/// The pinned socket ([`crate::system`]); without a pin
 /// `$CONTEXTOS_ENDPOINT_SOCKET`, else `endpointd.sock` in the state directory.
 #[must_use]
 pub fn socket_path(state_dir: &Path) -> PathBuf {
+    if let Some(system) = crate::system::current().system() {
+        return system.socket.clone();
+    }
     std::env::var_os("CONTEXTOS_ENDPOINT_SOCKET").map_or_else(|| state_dir.join("endpointd.sock"), PathBuf::from)
 }
 
@@ -51,9 +55,17 @@ pub fn euid() -> u32 {
     rustix::process::geteuid().as_raw()
 }
 
-/// The users a service socket may belong to: this user, root, and the service
-/// identity in `$CONTEXTOS_ENDPOINT_SERVICE_UID`.
+/// The users a service socket may belong to. Pinned: root and the pinned service
+/// user only, so a socket the caller's own user made (an agent's) is never trusted.
+/// Without a pin: this user, root, and `$CONTEXTOS_ENDPOINT_SERVICE_UID`.
 fn trusted_owners() -> Vec<u32> {
+    owners_for(crate::system::current())
+}
+
+fn owners_for(pin: &crate::system::Pin) -> Vec<u32> {
+    if let Some(system) = pin.system() {
+        return vec![0, system.service_uid];
+    }
     let mut owners = vec![rustix::process::geteuid().as_raw(), 0];
     if let Some(uid) = std::env::var("CONTEXTOS_ENDPOINT_SERVICE_UID")
         .ok()
@@ -65,13 +77,12 @@ fn trusted_owners() -> Vec<u32> {
 }
 
 /// Refuses a socket that a user other than a trusted owner created or could replace.
-fn check_socket(socket: &Path) -> Result<(), CallError> {
+fn check_socket(socket: &Path, owners: &[u32]) -> Result<(), CallError> {
     let meta = match std::fs::symlink_metadata(socket) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(CallError::Absent),
         Err(e) => return Err(CallError::Unreachable(e.to_string())),
     };
-    let owners = trusted_owners();
     if !meta.file_type().is_socket() {
         return Err(CallError::Untrusted(format!("{} is not a socket", socket.display())));
     }
@@ -95,7 +106,20 @@ fn check_socket(socket: &Path) -> Result<(), CallError> {
 
 /// Sends one request and waits at most `timeout` for its response.
 pub fn call(socket: &Path, request: &Request, timeout: Duration) -> Result<Value, CallError> {
-    check_socket(socket)?;
+    if let crate::system::Pin::Broken(why) = crate::system::current() {
+        return Err(CallError::Untrusted(why.clone()));
+    }
+    call_owned_by(socket, &trusted_owners(), request, timeout)
+}
+
+/// [`call`] to a socket that root or `service_uid` must own, whatever this process's
+/// pin: for the installer, which writes the pin after it started.
+pub fn call_service(socket: &Path, service_uid: u32, request: &Request, timeout: Duration) -> Result<Value, CallError> {
+    call_owned_by(socket, &[0, service_uid], request, timeout)
+}
+
+fn call_owned_by(socket: &Path, owners: &[u32], request: &Request, timeout: Duration) -> Result<Value, CallError> {
+    check_socket(socket, owners)?;
     let unreachable = |e: std::io::Error| CallError::Unreachable(e.to_string());
     let mut stream = UnixStream::connect(socket).map_err(unreachable)?;
     stream.set_read_timeout(Some(timeout)).map_err(unreachable)?;
@@ -176,7 +200,9 @@ pub fn without_service(
     // A policy this process cannot read (the service's own, under a managed
     // profile) says nothing about whether deciding here is allowed: it is not.
     let unreadable = matches!(endpoint.source, crate::engine::PolicySource::Invalid { .. });
-    if !decided && !unreadable && !policy.service.required_under(policy.profile) {
+    // A pinned (managed) deployment never decides without its service.
+    let pinned = !crate::system::current().unpinned();
+    if !decided && !unreadable && !pinned && !policy.service.required_under(policy.profile) {
         return None;
     }
     let name = event.get("hook_event_name").and_then(Value::as_str);
@@ -192,4 +218,27 @@ pub fn without_service(
         String::new()
     };
     Some(crate::hook::HookAnswer { stdout, exit_code: 0 })
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    #[test]
+    fn a_pinned_endpoint_trusts_only_root_and_the_service_user() {
+        let system = crate::system::System {
+            schema: crate::system::SYSTEM_SCHEMA.into(),
+            state_dir: "/var/lib/contextos/endpoint".into(),
+            socket: "/run/contextos/endpointd.sock".into(),
+            service_uid: 990,
+            service_user: String::new(),
+            executable: "/usr/local/libexec/contextos/current/ctx".into(),
+            package_keys: Vec::new(),
+        };
+        // Not this process's user: a socket an agent made is never trusted.
+        assert_eq!(owners_for(&crate::system::Pin::Pinned(system)), vec![0, 990]);
+        // Without a pin, as before: this user and root.
+        let unpinned = owners_for(&crate::system::Pin::Unpinned);
+        assert!(unpinned.contains(&euid()) && unpinned.contains(&0));
+    }
 }

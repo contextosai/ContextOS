@@ -22,10 +22,17 @@ use crate::endpoint_args::{EndpointCommand, McpCommand, PolicyCommand, Scope};
 /// The operator commands, through the service when it runs.
 #[path = "endpoint_operator.rs"]
 mod endpoint_operator;
+#[path = "endpoint_system.rs"]
+mod endpoint_system;
 #[path = "endpoint_verify.rs"]
 mod endpoint_verify;
 
+/// The pinned state directory ([`contextos_endpoint::system`]); without a pin
+/// `$CONTEXTOS_ENDPOINT_HOME`, else `~/.contextos/endpoint`.
 pub(crate) fn state_dir() -> PathBuf {
+    if let Some(system) = contextos_endpoint::system::current().system() {
+        return system.state_dir.clone();
+    }
     if let Some(dir) = std::env::var_os("CONTEXTOS_ENDPOINT_HOME") {
         return PathBuf::from(dir);
     }
@@ -229,23 +236,31 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
         } => {
             // The hook gives up on the service before the agent gives up on the hook,
             // so its own answer (a refusal under `managed`) is the one that counts.
-            let hook_command = format!(
-                "{} endpoint hook claude-code --wait {}",
-                shell_quote(
-                    &std::env::current_exe().map_or_else(|_| "ctx".into(), |p| p.to_string_lossy().into_owned())
-                ),
-                timeout.saturating_sub(timeout / 4 + 2).max(1)
-            );
-            let mut settings = json!({});
+            let wait = contextos_endpoint::system_files::hook_wait(timeout);
             if scope == Scope::Managed {
-                contextos_endpoint::hook::install_into(&mut settings, &hook_command, timeout)
+                // Managed hooks name the pinned state, socket and service user, so the
+                // agent's environment cannot point them at a service of its own.
+                let system = contextos_endpoint::system::current().system().ok_or_else(|| {
+                    Failure::Usage(
+                        "managed hooks are pinned to a managed endpoint: install it first with \
+                         `ctx endpoint system install` (which also writes these hooks)"
+                            .into(),
+                    )
+                })?;
+                let settings = contextos_endpoint::system_files::managed_settings(None, system, timeout)
                     .map_err(Failure::Usage)?;
-                settings["allowManagedHooksOnly"] = json!(true);
                 return Ok(
                     json!({"install_as": coverage::settings_files(None, None)[0].1, "settings": settings,
                     "note": "merge into managed settings (or the MDM profile); a user cannot remove these hooks"}),
                 );
             }
+            let hook_command = format!(
+                "{} endpoint hook claude-code --wait {wait}",
+                shell_quote(
+                    &std::env::current_exe().map_or_else(|_| "ctx".into(), |p| p.to_string_lossy().into_owned())
+                ),
+            );
+            let mut settings;
             let path = settings_path(scope, &cwd(dir_arg.as_ref())?)?;
             settings = read_json(&path).map_err(Failure::Usage)?.unwrap_or_else(|| json!({}));
             contextos_endpoint::hook::install_into(&mut settings, &hook_command, timeout).map_err(Failure::Usage)?;
@@ -271,6 +286,7 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
             write_json(&path, &settings).map_err(Failure::Usage)?;
             Ok(json!({"uninstalled": path}))
         }
+        EndpointCommand::System { action } => endpoint_system::command(action),
         EndpointCommand::Enroll { tower, token_env } => crate::endpoint_fleet::enroll(&dir, &tower, &token_env),
         EndpointCommand::Report => crate::endpoint_fleet::report(&store, &endpoint()),
         EndpointCommand::Mcp { command } => mcp(&dir, command),
@@ -320,8 +336,18 @@ fn status(store: &Store, cwd: &Path) -> Value {
     let integrations = crate::endpoint_posture::integrations(repo.as_deref(), &endpoint, &service);
     let guarantees = crate::endpoint_posture::guarantees(&endpoint, &integrations, &service, now);
     let health = crate::endpoint_posture::health(&endpoint, &integrations, &service, now);
+    let system = match contextos_endpoint::system::current() {
+        contextos_endpoint::system::Pin::Unpinned => json!({"pinned": false}),
+        contextos_endpoint::system::Pin::Pinned(s) => {
+            json!({"pinned": true, "pin": contextos_endpoint::system::system_path(),
+            "socket": s.socket, "service_uid": s.service_uid, "executable": s.executable})
+        }
+        contextos_endpoint::system::Pin::Broken(why) => json!({"pinned": true, "broken": why}),
+    };
     json!({
         "state_dir": store.dir,
+        // A managed installation's pin: state, socket and service user are fixed.
+        "system": system,
         // Recovery, leases, holds, policy freshness, integration evidence, state
         // integrity and connectivity, checked continuously by the service.
         "health": health,
@@ -415,7 +441,9 @@ fn policy(dir: &Path, command: PolicyCommand) -> Result<Value, Failure> {
             let mut trust: Trust = read_json(&path).map_err(Failure::Usage)?.unwrap_or_default();
             trust.keys.retain(|k| k.kid != kid);
             trust.keys.push(TrustedKey { kid, public_key: key });
-            write_json(&path, &trust).map_err(Failure::Usage)?;
+            Store::new(dir.to_path_buf())
+                .write_trust(&trust)
+                .map_err(Failure::Usage)?;
             Ok(json!({"trusted": trust.keys}))
         }
         PolicyCommand::Install { bundle } => {
