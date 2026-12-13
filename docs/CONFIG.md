@@ -237,7 +237,7 @@ Guards on agent behaviour.
 | `quarantine_drifted_tools` | boolean | `true` | Keep a capability whose pinned upstream tool drifted refused until it is re-pinned or an operator releases it, even if the tool changes back (see `contextos_gateway::upstream_quarantine`). `false` serves it again as soon as it matches its pin. |
 | `quarantine_releasers` | array of tables | unset | Principals, each named with its tenant and also needing `control`, that may release a quarantine through `POST /v1/upstream/quarantine/release`. A quarantine protects every tenant of the runtime, so a deployment serving more than one tenant should name its own operators here. Empty: any `control` principal (a single-tenant deployment). |
 | `refuse_repeated_effects` | boolean | `true` | Refuse a new operation whose effect is identical (same capability and arguments) to one the run already applied, unless the capability is `repeatable`: `effect_repeated`. On by default. |
-| `release_evaluations` | table | unset | Evaluation suites an agent release must have passed before its runs are admitted (see `contextos_gateway::release_evaluations`). Unset: off. |
+| `release_evaluations` | table | unset | Evaluation suites required at admission, delegation, usage reservation and claim, and tool dispatch (see `contextos_gateway::release_evaluations`). Unset: off. |
 | `require_completion_contracts` | boolean | unset | Refuse to start with an effectful MCP capability that declares no `recovery.completion`, so a finished result is confirmed by the state the tool reports, not by the absence of `isError`. Unset: on in production, off in development. (Effectful HTTP capabilities always need one.) |
 | `require_task_authorization` | boolean | `false` | Refuse runs that can apply effects unless they state what their principal authorized (`task_authorization`), so no effect relies on the agent's own reading of the request. |
 | `require_tool_schemas` | boolean | `false` | Refuse to start with a capability that lacks an `input_schema` or `output_schema`, so every call's arguments and results are checked against a reviewed shape (read-only tools too: their results carry most injected content). |
@@ -434,6 +434,8 @@ A principal in one tenant. Principal ids come from each tenant's own credentials
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `rules` | array of tables | required |  |
+| `signers` | array of tables | unset | Naming a suite here requires signed results for it across all tenants. |
+| `workload` | table | unset | Require independent proof of each running release over mutual TLS. |
 
 #### `[[guards.release_evaluations.rules]]`
 
@@ -442,9 +444,40 @@ One `[[guards.release_evaluations.rules]]` entry.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `agents` | array of string | required | Agent ids the rule covers, or `"*"` for every agent. |
-| `min_cases` | integer | unset | A pass counts only with at least this many cases. 0: any. |
+| `evaluators` | array of string | unset | Evaluator principal ids trusted for these suites. Omit for any independent evaluator. |
+| `max_age_seconds` | integer | unset | Maximum age from signed completion or, for unsigned reports, receipt. Omit for no expiry. |
+| `min_cases` | integer | unset | Minimum cases in a passing suite. A pass always needs at least one case. |
+| `require_agent_id_match` | boolean | `false` | Require the agent_release artifact id to equal the agent id. |
 | `suite_versions` | table of any | unset | Suite versions that count, by suite id; a suite not listed counts at any version. |
 | `suites` | array of string | required | Suite ids that must have passed on the release. |
+
+#### `[[guards.release_evaluations.signers]]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `evaluator` | string | required | The authenticated evaluator principal. |
+| `kid` | string | required | The key id in the signed statement. Add a second key id during rotation. |
+| `public_key` | string | required | Ed25519 public key, base64url without padding. |
+| `suite_id` | string | required | The required, version-pinned suite this key may sign. |
+| `tenant_id` | string | required | The exact tenant allowed to submit with this key. |
+
+#### `[guards.release_evaluations.workload]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `audience` | string | required | Deployment audience included in each signature. |
+| `max_age_seconds` | integer | required | Upper bound on time since measurement, even when the verifier allows longer. |
+| `quarantine_reviewers` | table of any | unset | Opt in per tenant to run quarantine on loss of trust. Names independent control principals allowed to recover. |
+| `tower_recovery` | table of any | unset | Require a signed Tower approval before releasing a tenant's quarantine. Each protected tenant names one control principal in quarantine_reviewers. |
+| `verifiers` | array of tables | required | Tenant-specific keys. A tenant without a key cannot run. |
+
+##### `[[guards.release_evaluations.workload.verifiers]]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `kid` | string | required | Key id scoped to the tenant. Configure overlapping ids to rotate. |
+| `public_key` | string | required | Independent Ed25519 verifier public key, base64url without padding. |
+| `tenant_id` | string | required | Exact tenant served by this verifier. |
 
 ### `[guards.risk_tiers]`
 

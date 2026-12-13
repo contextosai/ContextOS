@@ -315,3 +315,34 @@ pub async fn run<S, L>(
         }
     }
 }
+
+/// The leader inspects one page per enabled tenant per tick. Keep this
+/// independent of the hold census so a slow verifier cannot delay settlements.
+pub async fn watch_workloads<S: DocumentStore + 'static, L: AppendLog + 'static>(
+    gateway: Arc<Gateway<S, L>>,
+    leader: Arc<AtomicBool>,
+    tenants: Vec<String>,
+) {
+    let mut cursors: BTreeMap<String, Option<String>> = tenants
+        .into_iter()
+        .filter(|t| gateway.quarantine_enabled(t))
+        .map(|t| (t, None))
+        .collect();
+    if cursors.is_empty() {
+        return;
+    }
+    let mut ticker = tokio::time::interval(Duration::from_secs(5));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        for (tenant, cursor) in &mut cursors {
+            if !leader.load(Ordering::Relaxed) {
+                break;
+            }
+            match gateway.inspect_workloads(tenant, cursor.as_deref()).await {
+                Ok(next) => *cursor = next,
+                Err(error) => tracing::warn!(%error,"workload quarantine sweep unavailable"),
+            }
+        }
+    }
+}

@@ -3,5 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source examples/binaries.sh
+if [[ "${1:-}" == "--workload" ]]; then
+  contextos_binaries debug contextosd ctx towerd
+  exec python3 examples/evaluation-loop/workload.py
+fi
 contextos_binaries debug contextosd ctx
 exec python3 examples/evaluation-loop/pilot.py

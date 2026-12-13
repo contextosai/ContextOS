@@ -121,7 +121,8 @@ export async function download(path: string, filename: string, body?: unknown): 
   });
   if (!response.ok) {
     if (response.status === 401) session.set(null);
-    throw new Error(`${filename} export failed (${response.status})`);
+    const failure = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
+    throw new Error(failure?.error?.message ?? `${filename} export failed (${response.status})`);
   }
   const url = URL.createObjectURL(await response.blob());
   const a = document.createElement("a");

@@ -207,6 +207,7 @@ mod tests {
 
     fn caller(user: Option<(&str, Option<Vec<&str>>)>) -> Caller {
         Caller {
+            peer_certificate_sha256: None,
             tenant_id: "t".into(),
             principal_id: "sa-support".into(),
             scopes: vec!["admit".into()],

@@ -414,6 +414,7 @@ impl OidcIssuer {
                 None => Vec::new(),
             });
         Ok(Caller {
+            peer_certificate_sha256: None,
             tenant_id,
             principal_id,
             scopes,

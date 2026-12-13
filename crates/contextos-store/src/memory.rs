@@ -39,6 +39,44 @@ impl MemoryStore {
         Self::default()
     }
 
+    fn swap(
+        &self,
+        key: &DocKey,
+        expected_revision: u64,
+        body: Value,
+        encoded: Encoded,
+        guard: Option<(&DocKey, u64)>,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        deferred(move || {
+            let body = Arc::new(body);
+            let mut docs = self.docs.write().map_err(|_| Self::poisoned())?;
+            if let Some((other, expected)) = guard {
+                let actual = docs.get(other).map(|doc| doc.0);
+                if actual != Some(expected) {
+                    return Err(StoreError::Conflict {
+                        expected: Some(expected),
+                        actual,
+                    });
+                }
+            }
+            let Some(entry) = docs.get_mut(key) else {
+                return Err(StoreError::NotFound);
+            };
+            if entry.0 != expected_revision {
+                return Err(StoreError::Conflict {
+                    expected: Some(expected_revision),
+                    actual: Some(entry.0),
+                });
+            }
+            let revision = entry.0.checked_add(1).ok_or(StoreError::Integrity)?;
+            let replaced = std::mem::replace(entry, (revision, body, encoded.digest, entry.3));
+            drop(docs);
+            // The replaced body is freed outside the lock.
+            drop(replaced);
+            Ok(revision)
+        })
+    }
+
     fn poisoned() -> StoreError {
         StoreError::Backend("memory store lock poisoned".into())
     }
@@ -109,25 +147,25 @@ impl DocumentStore for MemoryStore {
         body: Value,
         encoded: Encoded,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send {
-        deferred(move || {
-            let body = Arc::new(body);
-            let mut docs = self.docs.write().map_err(|_| Self::poisoned())?;
-            let Some(entry) = docs.get_mut(key) else {
-                return Err(StoreError::NotFound);
-            };
-            if entry.0 != expected_revision {
-                return Err(StoreError::Conflict {
-                    expected: Some(expected_revision),
-                    actual: Some(entry.0),
-                });
-            }
-            let revision = entry.0.checked_add(1).ok_or(StoreError::Integrity)?;
-            let replaced = std::mem::replace(entry, (revision, body, encoded.digest, entry.3));
-            drop(docs);
-            // The replaced body is freed outside the lock.
-            drop(replaced);
-            Ok(revision)
-        })
+        self.swap(key, expected_revision, body, encoded, None)
+    }
+
+    async fn compare_and_swap_guarded(
+        &self,
+        key: &DocKey,
+        expected_revision: u64,
+        body: &Value,
+        guard: &DocKey,
+        guard_revision: u64,
+    ) -> Result<u64, StoreError> {
+        self.swap(
+            key,
+            expected_revision,
+            body.clone(),
+            Encoded::of(body)?,
+            Some((guard, guard_revision)),
+        )
+        .await
     }
 
     fn expiring(

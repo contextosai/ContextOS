@@ -40,6 +40,39 @@ Try it against a local server: `./examples/dev-server.sh` prints `CONTEXTOS_URL`
 admit. `examples/frameworks/` shows the Python client inside eight agent frameworks
 (plus three Node/TypeScript examples using `bindings/node`).
 
+For mutual TLS, pass a dedicated SSL context to either `Client` or
+`AsyncClient`. Server certificate and hostname verification must stay on.
+With [workload attestation](../../docs/WORKLOAD_ATTESTATION.md), attach the
+verifier's proof before admission and keep using that certificate until renewal.
+
+```python
+import ssl
+from contextos.client import Client
+
+tls = ssl.create_default_context(cafile="gateway-ca.pem")
+tls.load_cert_chain("workload.pem", "workload.key")
+client = Client(url, token=token, tls_context=tls)
+body["workload_attestation"] = verifier_proof
+run = client.admit(body)
+```
+
+To [schedule same-certificate renewals](../../docs/WORKLOAD_ATTESTATION.md#schedule-renewals),
+supervise `run.maintain_workload(verify, stop=stop, on_event=observe)` in
+a worker with a `threading.Event`. For `AsyncRun`, await the method with
+an async verifier and an `asyncio.Event`. The verifier receives current
+workload status and returns a fresh signed renewal. Check the plan with
+`run.workload_schedule()` and stop the worker before certificate rotation.
+If a `renewed` event carries an `escalation_id`, the run is still
+[quarantined](../../docs/WORKLOAD_ATTESTATION.md#quarantine-a-run-on-loss-of-trust).
+Check `run.workload_status()` for the active hold.
+
+Use `run.workload_status()` to obtain the current reference for the verifier.
+Refresh the proof with `run.renew_workload(renewal)`. To rotate the certificate,
+use a client configured with the new certificate and call
+`successor.renew_workload(run.run_id, renewal, run.executor_generation)`,
+then `successor.attach(run.run_id, run.trace_id, run.principal_chain)`.
+The async client provides the same methods as coroutines.
+
 `run.check_tool_call(capability_id, args, ...)` answers what `run.call_tool` would do
 with the same call (`allowed`, `approval_required`, `escalation_required`, `blocked` or
 `rejected`, with reason codes and obligations) without effect: nothing is requested,

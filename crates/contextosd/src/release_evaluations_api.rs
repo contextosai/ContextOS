@@ -48,12 +48,36 @@ where
         ));
     }
     let gateway = dispatch_gateway(&state)?;
-    let result: EvaluationResult = serde_json::from_value(parse_body(&state, &bytes)?).map_err(invalid)?;
+    let mut body: Value = parse_body(&state, &bytes)?;
+    let proof = body
+        .as_object_mut()
+        .and_then(|o| o.remove("attestation"))
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(invalid)?;
+    let result: EvaluationResult = serde_json::from_value(body).map_err(invalid)?;
     match gateway
-        .record_release_evaluation(&caller.tenant_id, &result, &caller.principal_id)
+        .submit_release_evaluation(&caller.tenant_id, &result, &caller.principal_id, proof.as_ref())
         .await
     {
-        Ok(record) => Ok((StatusCode::CREATED, axum::Json(record)).into_response()),
+        Ok(receipt) => {
+            let status = if receipt.duplicate {
+                StatusCode::OK
+            } else {
+                StatusCode::CREATED
+            };
+            Ok((status, axum::Json(receipt.record)).into_response())
+        }
+        Err(ReleaseEvaluationError::Signature(code)) => Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            code,
+            "A trusted evaluation signature is required for this suite.",
+        )),
+        Err(ReleaseEvaluationError::Stale) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "evaluation_stale",
+            "A newer or conflicting signed evaluation already exists.",
+        )),
         Err(ReleaseEvaluationError::Invalid(m)) => Err(invalid(m)),
         Err(ReleaseEvaluationError::Gateway(_)) => Err(unavailable()),
     }
@@ -71,9 +95,30 @@ where
         .get("release")
         .cloned()
         .ok_or_else(|| invalid("a release ref is required"))?;
+    if !contextos_gateway::release_evaluations::valid_release(&release) {
+        return Err(invalid("expected an agent_release artifact ref"));
+    }
+    let identity = |field: &str| match body.get(field) {
+        None => Ok(None),
+        Some(value) => value
+            .as_str()
+            .filter(|id| !id.trim().is_empty() && id.len() <= 256)
+            .map(Some)
+            .ok_or_else(|| invalid(format!("invalid {field}"))),
+    };
+    let agent = identity("agent_id")?;
+    let by = identity("admitted_by")?;
+    if agent.is_none() && by.is_some() {
+        return Err(invalid("admitted_by requires agent_id"));
+    }
     let results = gateway
         .release_evaluations(&caller.tenant_id, &release)
         .await
         .map_err(|_| unavailable())?;
-    Ok(axum::Json(json!({"release": release, "results": results})).into_response())
+    let mut response = json!({"release":release,"results":results});
+    if let Some(agent) = agent {
+        response["gate"] =
+            json!(gateway.assess_release(&caller.tenant_id, agent, by.unwrap_or_default(), &release, &results));
+    }
+    Ok(axum::Json(response).into_response())
 }

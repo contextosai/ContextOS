@@ -79,6 +79,13 @@ try {
   process.off("warning", onWarning);
   assert.equal(warned.length, 2, `only the two mismatches warn (the server is this release): ${warned}`);
   assert.equal(run.executorGeneration, 2);
+  // A run admitted without the workload policy cannot silently opt in.
+  await assert.rejects(run.workloadStatus(), (error) =>
+    error instanceof ContextOSHTTPError && error.status === 409 && error.code === "workload_not_attested");
+  await assert.rejects(run.workloadSchedule(), (error) =>
+    error.status === 409 && error.code === "workload_not_attested");
+  await assert.rejects(run.renewWorkload({}), (error) =>
+    error instanceof ContextOSHTTPError && error.status === 422 && error.code === "workload_renewal_invalid");
 
   // A plan says what the pack lets this principal do, before any request.
   const admission = JSON.parse(readFileSync(join(example, "requests/run.json"), "utf8"));

@@ -165,6 +165,43 @@ token_env = "CONTEXTOS_PAYMENTS_TOKEN"
 # completion_requires_scores = { policy_floor = 1.0, safety_floor = 0.9 }   # the production default; false opts out
 # trust_supplied_memory = false  # without [providers.memory], admit caller-supplied memory?
 
+# Optional continuous release gate. See docs/RELEASE_EVALUATIONS.md.
+# [[guards.release_evaluations.rules]]
+# agents = ["agt_support"]
+# suites = ["refund_regression"]
+# suite_versions = { refund_regression = "3" }
+# min_cases = 40
+# max_age_seconds = 86400
+# evaluators = ["svc_quality_judge"]
+# require_agent_id_match = true
+
+# Optional signed reports for the pinned suite. Configure each participating tenant.
+# [[guards.release_evaluations.signers]]
+# tenant_id = "tenant_acme_prod"
+# suite_id = "refund_regression"
+# evaluator = "svc_quality_judge"
+# kid = "quality-1"
+# public_key = "REPLACE_WITH_EVALUATOR_PUBLIC_KEY"
+
+# Optional workload proof for every run. Requires [server.tls] client_ca_path
+# and a rule with agents = ["*"]. See docs/WORKLOAD_ATTESTATION.md.
+# [guards.release_evaluations.workload]
+# audience = "support-prod"
+# max_age_seconds = 300
+# Optional per-tenant quarantine. Name independent control principals for recovery.
+# quarantine_reviewers = { tenant_acme_prod = ["svc_oncall"] }
+# [[guards.release_evaluations.workload.verifiers]]
+# tenant_id = "tenant_acme_prod"
+# kid = "workload-1"
+# public_key = "REPLACE_WITH_VERIFIER_PUBLIC_KEY"
+
+# Require signed Tower approval before the sole named controller can release a hold.
+# New holds also pin their opening requirements. Plan key overlap before rotation.
+# [guards.release_evaluations.workload.tower_recovery.tenant_acme_prod]
+# source = "acme-support-eu"
+# max_age_seconds = 60
+# keys = { "tower-journal-1" = "REPLACE_WITH_TOWER_JOURNAL_PUBLIC_KEY" }
+
 # [retention]
 # run_content_days = 30        # erase finished runs' personal content after 30 days
 # [[limits.tenants]]

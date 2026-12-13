@@ -143,6 +143,7 @@ mod tests {
 
     fn caller(agents: Option<Vec<&str>>) -> Caller {
         Caller {
+            peer_certificate_sha256: None,
             tenant_id: "t".into(),
             principal_id: "p".into(),
             scopes: vec!["admit".into()],

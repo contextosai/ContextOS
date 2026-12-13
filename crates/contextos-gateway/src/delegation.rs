@@ -169,6 +169,14 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             rank(text_in(scope, "data_classification_ceiling")).ok_or_else(|| reject("delegation_invalid"))?;
         let effect_policy = text("effect_policy").to_owned();
 
+        if let Some(reason) = self
+            .run_release_refusal(parent, "delegation")
+            .await
+            .map_err(|e| AdmissionError::Unavailable(e.to_string()))?
+        {
+            return Err(reject(reason));
+        }
+
         // Sub-budget, reserved from the parent before the child exists.
         let budget = &envelope["sub_budget"];
         let limits = BudgetLimits {

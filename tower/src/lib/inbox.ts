@@ -47,3 +47,13 @@ export function resolvable(item: InboxItem, principal: string | undefined): bool
   if (!item.can_resolve || !item.agent || !principal) return false;
   return principal !== item.owner;
 }
+
+export function recoverable(item: InboxItem, principal: string | undefined, operator: boolean): boolean {
+  const proof = item.workload_review;
+  return operator && resolvable(item, principal) && item.kind === "workload_quarantine" &&
+    proof?.state === "review_required" && Number.isSafeInteger(proof.revision) &&
+    (!proof.tower_policy || (proof.tower_policy.source === item.source &&
+      proof.tower_policy.control_principal !== principal && principal !== item.agent_id)) &&
+    Number.isSafeInteger(proof.executor_generation) && !!proof.verified_kid && !!proof.statement_sha256 &&
+    !!proof.measured_at && !!proof.expires_at;
+}

@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, session, useMe } from "../lib/api";
 import type { AgentRow, Posture } from "../lib/types";
 import { ActionHost, Toasts } from "./actions";
+import { useWorkloadAlerts } from "./WorkloadAlerts";
 import { useInbox } from "../pages/Inbox";
 import { Badge, type Plane } from "./ui";
 
@@ -21,6 +22,7 @@ export function usePosture() {
 export function Shell() {
   const me = useMe().data;
   const posture = usePosture().data;
+  const alerts = useWorkloadAlerts();
   const waivers = useQuery({ queryKey: ["waivers"], queryFn: () => api<{ waivers: { status: string }[] }>("/api/waivers"), refetchInterval: 30_000 }).data;
   const inbox = useInbox().data;
   const [palette, setPalette] = useState(false);
@@ -92,6 +94,11 @@ export function Shell() {
           <kbd>⌘K</kbd>
         </button>
         <div className="right row">
+          {!alerts.error && !!alerts.data?.total && (
+            <NavLink to="/fleet" aria-live="polite" aria-label={`${alerts.data.total} workload alerts`}>
+              <Badge tone={alerts.data.counts.expired ? "bad" : "warn"}>{alerts.data.total} <span className="hide-sm">workload</span> {alerts.data.total === 1 ? "alert" : "alerts"}</Badge>
+            </NavLink>
+          )}
           {broken > 0 && <Badge tone="bad">{broken} chain{broken > 1 ? "s" : ""} broken</Badge>}
           {posture && (
             <Badge tone={posture.intelligence ? "primary" : ""} title={posture.intelligence ? `Intelligence: ${posture.intelligence}` : "Intelligence is off"}>

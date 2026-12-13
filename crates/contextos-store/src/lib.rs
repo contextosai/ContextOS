@@ -270,6 +270,20 @@ pub trait DocumentStore: Send + Sync {
         body: &Value,
     ) -> impl Future<Output = Result<Versioned, StoreError>> + Send;
 
+    /// Replace one document only while a second document still has the
+    /// observed revision. Both conditions must hold at the same instant.
+    /// Backends without an atomic implementation must refuse the operation.
+    fn compare_and_swap_guarded(
+        &self,
+        _key: &DocKey,
+        _expected_revision: u64,
+        _body: &Value,
+        _guard: &DocKey,
+        _guard_revision: u64,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        std::future::ready(Err(StoreError::Backend("guarded writes unsupported".into())))
+    }
+
     /// Whether a read costs less than copying a document the caller already holds.
     /// Callers use it to decide whether to seed transactions from state they have
     /// (saving a round trip on a remote store) or simply re-read.

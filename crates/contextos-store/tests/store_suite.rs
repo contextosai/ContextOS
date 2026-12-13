@@ -56,6 +56,35 @@ async fn basic_semantics<S: DocumentStore>(store: &S, tenant: &str) {
         store.compare_and_swap(&missing, 1, &json!({})).await.unwrap_err(),
         StoreError::NotFound
     );
+    let admission = DocKey::new(tenant, DocKind::RunAdmission, "run_basic");
+    let before = store.create(&admission, &json!({"leaf":"a"})).await.unwrap();
+    let after = json!({"leaf":"b"});
+    for (guard, revision) in [(&missing, 1), (&key, 1)] {
+        assert!(
+            store
+                .compare_and_swap_guarded(&admission, 1, &after, guard, revision)
+                .await
+                .unwrap_err()
+                .is_conflict()
+        );
+        assert_eq!(store.get(&admission).await.unwrap().unwrap(), before);
+    }
+    assert_eq!(
+        store
+            .compare_and_swap_guarded(&admission, 1, &after, &key, 2)
+            .await
+            .unwrap(),
+        2
+    );
+    assert!(
+        store
+            .compare_and_swap_guarded(&admission, 1, &before.body, &key, 2)
+            .await
+            .unwrap_err()
+            .is_conflict()
+    );
+    assert_eq!(store.get(&admission).await.unwrap().unwrap().body, after);
+    assert_eq!(store.get(&key).await.unwrap().unwrap(), next);
     // Tenants are isolated even for identical ids.
     let other = DocKey::new(format!("{tenant}_other"), DocKind::RunState, "run_basic");
     assert_eq!(store.get(&other).await.unwrap(), None);

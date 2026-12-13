@@ -29,6 +29,8 @@ pub enum EscalationError {
     Invalid,
     #[error("no such escalation")]
     NotFound,
+    #[error("the run is still quarantined")]
+    Quarantined,
     #[error("the escalation is already resolved")]
     Resolved,
     #[error(transparent)]
@@ -39,7 +41,7 @@ fn index_key(tenant_id: &str) -> DocKey {
     DocKey::new(tenant_id, DocKind::Escalation, "open")
 }
 
-fn record_key(tenant_id: &str, id: &str) -> DocKey {
+pub(crate) fn record_key(tenant_id: &str, id: &str) -> DocKey {
     DocKey::new(tenant_id, DocKind::Escalation, format!("record:{id}"))
 }
 
@@ -62,6 +64,15 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             "esc_{}",
             &sha256_text(&format!("{}\u{0}{basis}", admission.run_id))[7..31]
         );
+        self.open_record(admission, id, facts).await
+    }
+
+    pub(crate) async fn open_record(
+        &self,
+        admission: &RunAdmission,
+        id: String,
+        facts: Value,
+    ) -> Result<String, GatewayError> {
         let key = record_key(&admission.tenant_id, &id);
         let now = self.now();
         let mut record = facts;
@@ -79,7 +90,15 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 Err(e) if e.is_conflict() => return Ok(id),
                 Err(e) => return Err(e.into()),
             },
-            Some(current) if current.body["status"] == "open" => return Ok(id),
+            Some(current) if current.body["status"] == "open" => {
+                if id.starts_with("wq_") {
+                    self.index_escalation(admission, &id).await?;
+                }
+                return Ok(id);
+            }
+            // Each workload incident has a unique id. A delayed repair must
+            // never reopen the escalation after a successful recovery.
+            Some(current) if current.body["status"] == "resolved" && id.starts_with("wq_") => return Ok(id),
             // A resolved escalation that recurs is a new hand-off (history kept); one
             // left `opening` by a failed audit is completed now.
             Some(current) => {
@@ -108,17 +127,22 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             Err(e) if e.is_conflict() => return Ok(id),
             Err(e) => return Err(e.into()),
         }
+        self.index_escalation(admission, &id).await?;
+        Ok(id)
+    }
+
+    async fn index_escalation(&self, admission: &RunAdmission, id: &str) -> Result<(), GatewayError> {
         // Listed once open; one run may hold at most MAX_PER_RUN of the tenant's listing.
         let per_run = DocKey::new(
             &admission.tenant_id,
             DocKind::Escalation,
             format!("run:{}", admission.run_id),
         );
-        if self.note_in_index(per_run, &id, MAX_PER_RUN).await? {
-            self.note_in_index(index_key(&admission.tenant_id), &id, MAX_OPEN)
+        if self.note_in_index(per_run, id, MAX_PER_RUN).await? {
+            self.note_in_index(index_key(&admission.tenant_id), id, MAX_OPEN)
                 .await?;
         }
-        Ok(id)
+        Ok(())
     }
 
     /// The tenant's open escalations, oldest first.
@@ -135,7 +159,12 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         let mut open = Vec::new();
         for id in ids.iter().take(limit) {
             match self.store.get(&record_key(tenant_id, id)).await? {
-                Some(r) if r.body["status"] == "open" => open.push(r.body),
+                Some(mut r) if r.body["status"] == "open" => {
+                    if id.starts_with("wq_") {
+                        r.body["workload_review"] = json!(self.quarantine_review(tenant_id, &r.body).await?);
+                    }
+                    open.push(r.body);
+                }
                 Some(r) if r.body["status"] == "resolved" => self.drop_from_index(tenant_id, id).await?,
                 _ => {}
             }
@@ -165,6 +194,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         if current.body["status"] != "open" {
             self.drop_from_index(tenant_id, id).await?;
             return Err(EscalationError::Resolved);
+        }
+        if id.starts_with("wq_") && self.quarantine_review(tenant_id, &current.body).await?.is_some() {
+            return Err(EscalationError::Quarantined);
         }
         let now = self.now();
         let mut resolved = current.body.clone();

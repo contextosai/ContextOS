@@ -303,3 +303,16 @@ textarea.prose { font-family: var(--font); font-size: 14px; min-height: 90px; }
 .ask-q { align-self: flex-end; max-width: 80%; background: var(--primary-soft); color: var(--fg); padding: 10px 14px; border-radius: 12px 12px 2px 12px; }
 .tight-list { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 details > summary { cursor: pointer; }
+
+.proof-alert {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 0.6fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+@media (max-width: 760px) {
+  .proof-alert { grid-template-columns: 1fr; gap: 6px; }
+}

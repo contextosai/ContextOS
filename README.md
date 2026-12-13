@@ -210,6 +210,26 @@ for vulnerabilities.
 - **Runs end to end**: admission against a negotiated execution contract, delegated
   child runs with sub-budgets, executor failover with generation fencing, input
   continuation, reconciliation of unknown outcomes, and governed memory.
+- [**Continuous release evaluations**](docs/RELEASE_EVALUATIONS.md) can block
+  new tool calls, delegation and model spending on active runs when independent
+  evidence fails or expires. Signed reports prevent a delayed pass from
+  overriding a newer failure. Tower shows the affected run and suite.
+- [**Workload attestation**](docs/WORKLOAD_ATTESTATION.md) binds an evaluated
+  release to a verifier's signed measurement and the executor's mTLS
+  certificate. A second client sharing the same API key cannot take over.
+  A signed renewal can rotate the certificate without restarting the run.
+  [Python and Node workers](docs/WORKLOAD_ATTESTATION.md#schedule-renewals)
+  can request fresh measurements automatically. Tower flags expiring proofs.
+  [Optional quarantine](docs/WORKLOAD_ATTESTATION.md#quarantine-a-run-on-loss-of-trust)
+  holds a run after loss of trust until an independent operator reviews
+  fresh evidence and releases it. Tenants can
+  [require a signed Tower approval](docs/WORKLOAD_ATTESTATION.md#require-signed-tower-approval)
+  before the runtime lifts a hold. New holds [retain their original recovery
+  requirements](docs/INCIDENT_EVIDENCE.md#verify-the-opening-requirements)
+  across restarts, renewals and policy changes. Reviewers can
+  [verify the incident offline](docs/INCIDENT_EVIDENCE.md), including the
+  Tower account and role that approved the exact runtime release, without
+  sharing unrelated payloads.
 - **Peer work coordination**: an optional root-owned task board with dependency
   discovery, atomic leased claims and recovery across admitted peers. Task reports
   remain advisory; [limits and trust boundaries](docs/PEER_COORDINATION.md) apply.

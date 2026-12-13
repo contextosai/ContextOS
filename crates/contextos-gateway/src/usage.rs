@@ -45,6 +45,8 @@ pub enum UsageRefusal {
     Budget(Vec<String>),
     #[error("revoked: {}", .0.reason_code)]
     Revoked(crate::Revoked),
+    #[error("release evaluation failed: {0}")]
+    Release(&'static str),
     #[error("the usage values are out of range")]
     Invalid,
     #[error("no such usage reservation in this run")]
@@ -135,6 +137,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         cost_cents: u64,
     ) -> Result<String, UsageRefusal> {
         self.usage_revocation(admission).await?;
+        if let Some(reason) = self.run_release_refusal(admission, "usage_reserve").await? {
+            return Err(UsageRefusal::Release(reason));
+        }
         let allocation = match kind {
             UsageKind::ModelCall => {
                 let cost_units = cost_cents.checked_mul(100).ok_or(UsageRefusal::Invalid)?;

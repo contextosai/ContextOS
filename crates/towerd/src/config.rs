@@ -79,6 +79,10 @@ pub struct JournalConfig {
 pub struct SourceConfig {
     pub id: String,
     pub url: String,
+    /// Optional mounted PEM with the Tower client certificate chain and key.
+    /// Configured sources only. Never accept an identity path from the console.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_identity_file: Option<String>,
     /// Environment variable holding the `audit:read` key for this tenant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_env: Option<String>,
@@ -138,6 +142,16 @@ impl SourceConfig {
         if !url.username().is_empty() || url.password().is_some() || url.query().is_some() || url.fragment().is_some() {
             return Err(format!(
                 "source {}: url must not carry credentials, a query or a fragment",
+                self.id
+            ));
+        }
+        if self
+            .client_identity_file
+            .as_ref()
+            .is_some_and(|v| url.scheme() != "https" || !file_path(v))
+        {
+            return Err(format!(
+                "source {}: client_identity_file requires https and an absolute path",
                 self.id
             ));
         }

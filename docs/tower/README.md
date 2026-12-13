@@ -68,6 +68,6 @@ resolving them as each person.
 |---|---|
 | `crates/towerd/` | The service: collector, fleet model, governance engine, intelligence, API |
 | `tower/` | The web UI (React, TypeScript, Vite), served by `towerd` |
-| `crates/contextosd/src/app.rs` (`run_admitted`, `/v1/deployment`, `/v1/packs`) | What the runtime provides for Tower |
+| `crates/contextosd/src/app/admission.rs` and `app/inspection.rs` | The runtime's `run_admitted` events, `/v1/deployment` and `/v1/packs` |
 | `crates/contextosd/src/configs.rs` | Configuration review (`/v1/config`, `/v1/config/validate`) |
 | `examples/tower/` | A runnable runtime-plus-Tower setup, also run by `scripts/check.sh` |

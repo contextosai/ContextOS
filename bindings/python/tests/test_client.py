@@ -106,6 +106,18 @@ def transport() -> None:
             pass
     Client("http://contextos.internal", token="secret", allow_http=True)
     Client("https://contextos.internal", token="secret")
+    import ssl
+    tls = ssl.create_default_context()
+    insecure = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    insecure.check_hostname = False
+    for sdk in (Client, AsyncClient):
+        for url, ctx in (("http://localhost", tls), ("https://contextos.internal", insecure)):
+            try:
+                sdk(url, token="secret", tls_context=ctx, allow_http=True)
+                raise AssertionError("TLS configuration silently lost server authentication")
+            except ValueError:
+                pass
+        sdk("https://contextos.internal", token="secret", tls_context=tls)
     print("ok: client transport")
 
 

@@ -414,10 +414,19 @@ impl<S: DocumentStore, L: AppendLog> Records<S, L> {
 
     /// Journals an event that changes no record (e.g. use of intelligence).
     pub async fn note(&self, kind: &str, payload: Value, at: &str) -> Result<(), RecordError> {
+        self.note_entry(kind, payload, at).await.map(|_| ())
+    }
+
+    /// Only a successful append supplies a signed request for an external decision.
+    pub(crate) async fn note_entry(
+        &self,
+        kind: &str,
+        payload: Value,
+        at: &str,
+    ) -> Result<contextos_audit::AuditEntry, RecordError> {
         self.journal
             .append(NAMESPACE, kind, payload, at)
             .await
-            .map(|_| ())
             .map_err(|_| RecordError::Journal)
     }
 }

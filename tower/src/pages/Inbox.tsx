@@ -3,9 +3,11 @@ import { Link } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, can, enc, useMe } from "../lib/api";
 import { time } from "../lib/format";
-import { facets, resolvable, urgency, waited } from "../lib/inbox";
+import { facets, recoverable, resolvable, urgency, waited } from "../lib/inbox";
 import type { Inbox as InboxData, InboxItem } from "../lib/types";
 import { openAction } from "../components/actions";
+import { RecoveryHistory } from "../components/RecoveryHistory";
+import { releaseReason } from "../components/ReleaseRefusals";
 import { Badge, Card, Empty, ErrorNote, Id, JsonView, Kpi, PageHead } from "../components/ui";
 
 export function useInbox() {
@@ -14,8 +16,65 @@ export function useInbox() {
 
 const KIND: Record<InboxItem["kind"], string> = {
   policy: "Policy escalation",
+  workload_quarantine: "Workload quarantine",
   outcome_missed: "Outcome never confirmed",
 };
+
+const reviewState = {
+  not_running: "Run paused",
+  awaiting_measurement: "Waiting for a fresh measurement",
+  review_required: "Ready for independent review",
+  unverified: "Check verifier trust",
+  policy_mismatch: "Recovery policy mismatch",
+};
+
+function trigger(i: InboxItem) {
+  const cause = i.reason_codes?.find((c) => c !== "workload_quarantined");
+  return cause === "release_unevaluated" ? "Required release evaluation did not pass" : releaseReason(cause ?? null);
+}
+
+function recover(i: InboxItem) {
+  const w = i.workload_review;
+  if (!w) return;
+  openAction({
+    title: "Release workload quarantine",
+    role: "operator",
+    confirm: i.run_id,
+    danger: true,
+    submit: "Release quarantine",
+    description: (
+      <div className="stack">
+        <div>Review the new proof for <b>{i.agent}</b> on <b>{i.source}</b>, run <code>{i.run_id}</code>.</div>
+        <div>
+          <strong>{trigger(i)}</strong>
+          <div className="mono small">{i.escalation_id}</div>
+          <div>Opened {time(i.opened_at)}</div>
+        </div>
+        <div>
+          Verifier <code>{w.verified_kid}</code> · Revision {w.revision} · Executor generation {w.executor_generation}
+          <div>Measured {time(w.measured_at ?? undefined)} · Expires {time(w.expires_at ?? undefined)}</div>
+          <div className="mono small" style={{ overflowWrap: "anywhere" }}>{w.statement_sha256}</div>
+        </div>
+        {w.tower_policy && <div>
+          <strong>Signed Tower approval required</strong>
+          <div>The runtime will verify your signed review for <code>{w.tower_policy.audience}</code> through{" "}
+            <code>{w.tower_policy.control_principal}</code>. Approval expires {w.tower_policy.max_age_seconds} seconds after signing.</div>
+        </div>}
+        <div>Confirm the cause has been addressed. The runtime rechecks the release and its ancestors.
+          New work remains subject to policy, approvals and budgets.</div>
+      </div>
+    ),
+    fields: [{ name: "reason", label: "Review findings and reason for release", kind: "textarea", required: true, help: "Up to 900 bytes." }],
+    run: (v) => api(`/api/inbox/${enc(i.source)}/${enc(i.escalation_id)}/recover-workload`, {
+      body: {
+        expected_revision: w.revision, executor_generation: w.executor_generation, reason: v.reason,
+        ...(w.tower_policy && { expected_tower_policy: w.tower_policy, expected_statement_sha256: w.statement_sha256 }),
+      },
+    }),
+    done: "Workload quarantine lifted",
+    invalidate: [["inbox"], ["workload-alerts"], ["dashboard"]],
+  });
+}
 
 export function Inbox() {
   const me = useMe().data;
@@ -57,7 +116,7 @@ export function Inbox() {
     <div className="stack">
       <PageHead
         title="Inbox"
-        sub="Every runtime's hand-offs to a person, oldest first: policy escalations and effects whose outcome never arrived. Resolved by a risk reviewer or operator who neither declared nor owns the agent."
+        sub="Review escalations and missing outcomes, oldest first. Only an independent operator can release a quarantined workload after a fresh measurement."
       />
       <ErrorNote error={error} />
       {failing.map((s) => (
@@ -153,9 +212,23 @@ export function Inbox() {
                     </td>
                     <td className="small">
                       {KIND[i.kind] ?? i.kind}
+                      {i.workload_review && (
+                        <>
+                          <div>{trigger(i)}</div>
+                          <Badge tone="warn">{reviewState[i.workload_review.state] ?? "Check current proof"}</Badge>
+                          {i.workload_review.state === "policy_mismatch" && (
+                            <div>Check the original reviewers, Tower source and journal key before retrying.</div>
+                          )}
+                          {i.workload_review.state !== "policy_mismatch" && i.workload_review.tower_policy && (
+                            <div>{i.workload_review.tower_policy.source === i.source
+                              ? (i.workload_review.tower_required_at_open ? "Tower approval required since quarantine" : "Signed Tower approval required")
+                              : "Check Tower source configuration"}</div>
+                          )}
+                        </>
+                      )}
                       {i.reopened > 0 && <Badge tone="warn">recurred {i.reopened}×</Badge>}
                       <div className="mono">{i.capability_id ?? "—"}</div>
-                      <div className="faint">{(i.reason_codes ?? []).join(", ")}</div>
+                      {!i.workload_review && <div className="faint">{(i.reason_codes ?? []).join(", ")}</div>}
                       {i.due_at && <div className="faint">outcome was due {time(i.due_at)}</div>}
                     </td>
                     <td className="small">
@@ -166,12 +239,22 @@ export function Inbox() {
                       <button className="small" disabled={evidence.isPending} onClick={() => evidence.mutate(i)} title="Fetched from the runtime; the access is journalled">
                         Evidence
                       </button>{" "}
-                      <button className="small primary" disabled={!allowed} title={why} onClick={() => resolve(i, "handled")}>
-                        Handled
-                      </button>{" "}
-                      <button className="small" disabled={!allowed} title={why} onClick={() => resolve(i, "dismissed")}>
-                        Dismiss
-                      </button>
+                      {i.workload_review ? (
+                        <button className="small primary" onClick={() => recover(i)}
+                          disabled={!recoverable(i, me?.principal_id, can(me, "operator"))}
+                          title={!can(me, "operator") ? "Requires the operator role" : why || reviewState[i.workload_review.state]}>
+                          Review recovery
+                        </button>
+                      ) : (
+                        <>
+                          <button className="small primary" disabled={!allowed} title={why} onClick={() => resolve(i, "handled")}>
+                            Handled
+                          </button>{" "}
+                          <button className="small" disabled={!allowed} title={why} onClick={() => resolve(i, "dismissed")}>
+                            Dismiss
+                          </button>
+                        </>
+                      )}
                     </td>
                   </tr>
                 );
@@ -180,6 +263,8 @@ export function Inbox() {
           </table>
         </Card>
       )}
+      {mayResolve && <RecoveryHistory rows={(data?.recoveries ?? []).filter((r) =>
+        (!source || r.source === source) && (!team || (r.team ?? "undeclared") === team))} />}
       <ErrorNote error={evidence.error} />
       {shown && (
         <Card

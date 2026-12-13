@@ -2514,42 +2514,49 @@ same independence rule):
 
 ### Gate an agent release on evaluations
 
-Name each agent release in the run contract's `release_refs` as an `agent_release`
-artifact (`artifact_id`, `version`, `sha256`), and require the suites it must pass:
+A release can regress during a run. To block new work as soon as the next
+check sees that regression, configure a rule and pin exactly one
+`agent_release` in the run contract's `release_refs`.
 
 ```toml
-[guards]
-required_release_refs = ["model_profile", "evaluator_suite", "agent_release"]
-[guards.release_evaluations]
-[[guards.release_evaluations.rules]]
-agents = ["*"]
-suites = ["safety_redteam"]
 [[guards.release_evaluations.rules]]
 agents = ["agt_support"]
 suites = ["refund_regression"]
-min_cases = 40                               # a pass over fewer cases does not count
-suite_versions = { refund_regression = "3" } # only results of this suite version count
+suite_versions = { refund_regression = "3" }
+min_cases = 40
+max_age_seconds = 86400
+evaluators = ["svc_quality_judge"]
+require_agent_id_match = true
 ```
 
-An independent evaluator (the `evaluate` scope) records each suite's result on the
-release with `POST /v1/agent-releases/evaluations` (`outcome` `passed` only when every
-case passed, and a `report_ref` to the full report), signed into the audit chain as
-`release_evaluation_recorded`. A run of a covered agent is admitted only when the
-latest result of every required suite on exactly that release (same digest) passed;
-otherwise it is refused (`release_unevaluated` with the missing suites, or
-`agent_release_missing`) and the refusal audited (`release_evaluation_refusal`). A
-failure recorded after a pass stops the release again. Without `min_cases` and
-`suite_versions`, any recorded pass of the suite id counts, even of one case or an
-older version; set both for suites that gate production. Where rules overlap, the
-highest `min_cases` applies. Promotion is therefore a release that passed, not a
-person's say-so; `ctx reliability-gate` and the scorecard gates decide in CI whether
-to record a pass.
+Have an independent service with `evaluate` submit every result to
+`POST /v1/agent-releases/evaluations`. A failure or an expired pass blocks
+admission, delegation, new model reservations and claims, and tool calls on
+existing runs. Descendants also depend on their parents' evidence. A fresh
+pass allows the next attempt to go through the usual controls.
 
-What this trusts: a result is the evaluator's signed statement (the runtime does not
-rerun suites), and the `agent_release` ref is asserted by whoever admits the run, so
-the runtime checks the evaluations of the release named, not that the code running is
-that release. Have the pipeline that deploys the artifact set the ref, and keep `admit`
-credentials with it.
+Use `POST /v1/agent-releases/evaluations/query` with `release`, `agent_id`
+and `admitted_by` to explain which suites are missing and why. For replay
+protection, configure suite signers and use `ctx evaluation-sign`.
+An old signed pass cannot supersede a later failure. See
+[Continuous release evaluations](RELEASE_EVALUATIONS.md) for reporting,
+recovery and rollout guidance. The runtime trusts the reporting service and
+the deployment pipeline that names the artifact. Keep the two identities
+separate and bind the admitting credential to its agents.
+For independent evidence of which build is running, configure
+[workload attestation](WORKLOAD_ATTESTATION.md). The gateway checks the
+signed measurement against the exact executor certificate and rechecks
+the proof before new work.
+[Renewal](WORKLOAD_ATTESTATION.md#renew-a-proof-or-rotate-a-certificate)
+keeps the same run and ledgers when the verifier confirms a fresh measurement
+or a new client certificate. Use the current proof reference with
+`ctx workload-sign --renew-from` inside the verifier.
+For long-running agents, [schedule renewals](WORKLOAD_ATTESTATION.md#schedule-renewals)
+and monitor the [Tower expiry feed](tower/06-api.md#get-apiworkload-alerts).
+To require human review after loss of trust, enable
+[workload quarantine](WORKLOAD_ATTESTATION.md#quarantine-a-run-on-loss-of-trust)
+for selected tenants. The run stays blocked until a new measurement and
+an independent recovery decision pass the live checks.
 
 ### Require calibrated evaluators
 
@@ -2617,6 +2624,11 @@ operator records the outcome, `handled` or `dismissed`, with a reason:
 `POST /v1/escalations/{escalation_id}/resolve` (`control`, audited once). Resolving
 grants nothing: if the human decides the action should go ahead, it is retried and
 goes through policy and approvals like any other call.
+
+For a [quarantined workload](WORKLOAD_ATTESTATION.md#quarantine-a-run-on-loss-of-trust),
+the incident stays open while the hold is active. A named independent reviewer
+can release a run with fresh evidence through the Tower inbox or
+`POST /v1/escalations/{escalation_id}/recover-workload`.
 
 To reach approvers where they are, configure webhooks. The leader replica posts each
 `escalation_opened` and `escalation_resolved` from the audit chain:
@@ -2981,6 +2993,21 @@ ctx audit-verify --entries new.json --keys keys.json --continues last-verified-e
 
 The new entries must continue that head exactly (next sequence, linked hash, same
 tenant), so a rewritten or truncated history cannot pass as a continuation.
+
+### Verify one workload incident
+
+For a completed workload recovery, [export the signed incident](INCIDENT_EVIDENCE.md)
+from Tower or with `ctx incident-export`. Verify it offline with
+`ctx incident-verify`, a separately trusted audit key set, the expected
+tenant and the escalation ID. To verify the Tower reviewer and role, select
+**With Tower review** and supply `--tower-keys` and `--source` to the verifier.
+This requires two Tower journal records alongside the six runtime records.
+For tenants that [require signed approval before release](WORKLOAD_ATTESTATION.md#require-signed-tower-approval),
+add `--require-tower-approval` to check the signed enforcement record and window.
+Use `--require-pinned-approval` to also require that the original hold
+mandated Tower and permitted the journal key used for recovery.
+The signed hash links for intervening records remain verifiable while their
+payloads stay private.
 
 ### Hand an auditor one signed folder
 

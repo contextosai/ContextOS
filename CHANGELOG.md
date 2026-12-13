@@ -17,6 +17,34 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   `verified_integration` now needs a live agent verification (`ctx endpoint verify
   --live`) and reads `unverified` with only the synthetic probe
   ([ADR 0011](docs/adr/0011-continuous-health-and-verification-evidence.md)).
+- Configured release gates now apply to active runs and descendants at tool
+  dispatch, delegation, usage reservation and model claim. Each covered run
+  needs one unambiguous release. A result from the agent or its admitting
+  principal cannot qualify it. The evaluation endpoint rejects zero-case
+  passes. Existing rules enforce these checks on upgrade. Rust callers
+  constructing `EvaluationRule` or `SuiteRequirement` can use
+  `..Default::default()` for new fields. Exhaustive matches on
+  `UsageRefusal` need to handle the new `Release` variant.
+  `ReleaseEvaluationPolicy` now includes `signers` and optional `workload`.
+  `WorkloadPolicy` adds `quarantine_reviewers` and `tower_recovery`
+  (both empty by default). Rust literals for `quarantine::Recovery` need
+  `tower_review` and `tower_approval` (both `None` for direct recovery).
+  Tower's `Source::recover_workload` takes a signed journal `AuditEntry`.
+  Upgrade runtimes before Tower, then enable enforcement on every replica.
+  `WorkloadBinding` and `WorkloadStatus` add optional `quarantine`.
+  `workload::Quarantine` adds `recovery_requirements` (absent for older
+  holds). Upgrade all replicas before opening new holds. Older readers
+  reject the additional field on the persisted admission.
+  Exhaustive matches on `EscalationError` need to handle `Quarantined`.
+  Rust literals for `RunAdmission` and `contextosd::auth::Caller` need
+  `workload` and `peer_certificate_sha256` respectively. Both default to
+  `None` for unattested runs and callers without client certificates.
+  Node clients copied directly from source also need `errors.mjs`,
+  `envelope.mjs` and `renewal.mjs` beside `client.mjs`. The package includes them.
+  Rust literals for Tower's `SourceConfig` need `client_identity_file` (default
+  `None`). Tower rebuilds its collector checkpoint on upgrade.
+  `ReleaseEvaluationError` gains `Signature` and `Stale` variants.
+
 - A `high_assurance` policy whose shell commands cannot run confined (no
   `[executor] route = "shell"`, or no working confinement or wrapper) denies every
   action but reads. Before, the profile changed only how unanswered prompts were
@@ -128,6 +156,60 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   command, which must reach the hook, be denied and not run. Recorded apart from the
   synthetic hook probe; `status` shows both (`enforcement_probe`,
   `live_agent_verification`) and why either is stale.
+- [Recovery requirements at quarantine](docs/INCIDENT_EVIDENCE.md#verify-the-opening-requirements)
+  bind new holds to their original reviewers and, when required, Tower
+  identity, keys and maximum approval age. Current policy can further
+  restrict recovery. The inbox flags incompatible replicas or signing keys.
+  `ctx incident-verify --require-pinned-approval` checks both chains against
+  the original requirements.
+- [Signed recovery approvals](docs/WORKLOAD_ATTESTATION.md#require-signed-tower-approval)
+  let tenants require a fresh Tower signature before the runtime lifts
+  quarantine. Tower binds the policy and exact measurement to the review.
+  `ctx incident-verify --require-tower-approval` checks the enforcement
+  record and timing offline with both trusted key sets.
+- [Combined incident verification](docs/INCIDENT_EVIDENCE.md) connects
+  Tower's signed reviewer account, role and reviewed measurement to the
+  committed runtime release. Choose **With Tower review** in the inbox or
+  supply the journal to `ctx incident-export`. Require the combined proof
+  with `ctx incident-verify --tower-keys … --source …`.
+- [Verifiable incident bundles](docs/INCIDENT_EVIDENCE.md) for confirmed
+  workload recoveries. Tower and `ctx incident-export` disclose the six
+  signed incident records and preserve the intervening chain. Verify offline
+  with `ctx incident-verify` and independently trusted audit keys. Tower
+  records the canonical bundle digest in its journal.
+- [Workload quarantine](docs/WORKLOAD_ATTESTATION.md#quarantine-a-run-on-loss-of-trust)
+  can hold a run on loss of trust, open an incident and require a fresh
+  measurement and independent operator review. Recovery is available through
+  Tower's inbox or `POST /v1/escalations/{escalation_id}/recover-workload`.
+  Tenants opt in through `quarantine_reviewers`.
+- [Scheduled workload renewal](docs/WORKLOAD_ATTESTATION.md#schedule-renewals)
+  gives Python and Node workers a runtime-clock schedule and a callback for
+  independent measurement. Tower can use its own mTLS certificate and shows
+  upcoming expiry, expired proofs and unconfirmed renewals in the recent run
+  window. Viewers can poll `GET /api/workload-alerts`.
+
+- [Workload renewal](docs/WORKLOAD_ATTESTATION.md#renew-a-proof-or-rotate-a-certificate)
+  supports certificate rotation on an active run. The new GET and PUT
+  workload routes, `ctx workload-sign --renew-from`, Python and Node clients,
+  and Tower confirmation history share the same binding revision. Update
+  all replicas before issuing renewals. Custom Rust document stores must
+  implement guarded writes to support renewal.
+
+- [Workload attestation](docs/WORKLOAD_ATTESTATION.md) can require a
+  verifier's signature over the running release and mTLS client certificate.
+  `ctx workload-sign` issues detached proofs. Both Python clients accept
+  `tls_context`. Tower reports verification policy and expired proofs.
+
+- `ctx evaluation-sign` signs release reports. Configuring
+  `[[guards.release_evaluations.signers]]` for a suite requires signatures
+  across tenants. The gateway checks signed completion times, retains replay
+  protection across history eviction and returns unchanged receipts for
+  current retries. Tower shows signing coverage and verified key ids.
+
+- [Continuous release evaluations](docs/RELEASE_EVALUATIONS.md) support
+  `max_age_seconds`, `evaluators` and `require_agent_id_match`. Query a
+  release with `agent_id` and `admitted_by` for a per-suite explanation.
+  Tower surfaces recent blocks and each runtime's rule coverage.
 
 - Deployment profiles as guarantees: `ctx endpoint status`, the endpoint service's
   health and fleet reports list each guarantee of the profile (signed policy,

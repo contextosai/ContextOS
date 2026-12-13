@@ -90,6 +90,9 @@ where
         ));
     }
     if own {
+        if !caller.owns(&admission) {
+            return Err(ApiError::new(StatusCode::NOT_FOUND, "run_not_found", "No such run."));
+        }
         // Reconciliation creates no new effect. Terminal runs still need to resolve
         // retained exposure; fence against their current generation without requiring
         // a running lifecycle status.

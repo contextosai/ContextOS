@@ -99,6 +99,11 @@ fn internal_host(host: &str) -> bool {
 /// Refuses source references to Tower's own or the system's secrets, and (outside
 /// development mode) URLs on loopback, link-local or metadata hosts.
 pub(crate) fn guard(t: &Config, config: &SourceConfig) -> Result<(), ApiError> {
+    if config.client_identity_file.is_some() {
+        return Err(ApiError::bad(
+            "client_identity_file is only available in Tower's configuration file",
+        ));
+    }
     let reserved = reserved_envs(t);
     for (field, env) in [
         ("token_env", config.token_env.as_deref()),
@@ -247,6 +252,16 @@ mod tests {
             assert!(message(guard(&t, &s)).contains("control_token_file"), "{path}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn client_identity_requires_a_configured_https_source() {
+        let mut s = config_source();
+        s.client_identity_file = Some("/run/secrets/tower-client.pem".into());
+        assert!(s.check(false).is_ok());
+        assert!(message(guard(&config(true), &s)).contains("client_identity_file"));
+        s.url = "http://localhost:8010".into();
+        assert!(s.check(true).is_err());
     }
 
     #[test]

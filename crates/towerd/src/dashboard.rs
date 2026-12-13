@@ -86,6 +86,8 @@ pub fn dashboard(fleet: &Fleet, findings: &[Finding], waivers: &Value, now: &str
     backlog.truncate(TOP);
     json!({
         "generated_at": now,
+        "release_refusals": history(fleet, "release_evaluation_refusal", fleet.sources.values().flat_map(|s| &s.release_refusals)),
+        "workload_renewals": history(fleet, "workload_renewed", fleet.sources.values().flat_map(|s| &s.workload_renewals)),
         "held_effects": {"total": held.iter().map(|(_, n)| *n).fold(0u64, u64::saturating_add),
             "agents": held.iter().take(TOP).map(|(k, n)| json!({"agent": k, "held": n})).collect::<Vec<_>>()},
         "denials": {"total": denials.iter().map(|(_, n)| *n).fold(0u64, u64::saturating_add),
@@ -99,6 +101,21 @@ pub fn dashboard(fleet: &Fleet, findings: &[Finding], waivers: &Value, now: &str
         "evidence": {"sources": chains.len(), "broken": chains.iter().filter(|c| c["broken"] == true).count(),
             "chains": chains},
     })
+}
+
+fn history<'a>(fleet: &Fleet, kind: &str, events: impl Iterator<Item = &'a Value>) -> Value {
+    let total: u64 = fleet.sources.values().filter_map(|s| s.event_counts.get(kind)).sum();
+    let mut recent: Vec<_> = events.collect();
+    recent.sort_by_key(|event| {
+        std::cmp::Reverse((
+            event["at"]
+                .as_str()
+                .and_then(contextos_contract::validation::ContractTime::parse),
+            event["sequence"].as_u64(),
+        ))
+    });
+    recent.truncate(TOP);
+    json!({"total":total,"recent":recent})
 }
 
 /// One guarantee's utilisation from its holds listing: resources with held capacity
@@ -129,6 +146,48 @@ pub fn utilisation(source: &str, guarantee: &Value, holds: &Value) -> Value {
 mod tests {
     use super::*;
     use crate::fleet::tests::entry;
+
+    #[test]
+    fn release_refusals_include_admission_but_only_live_calls_count_against_an_agent() {
+        let mut fleet = Fleet::new(10, 48);
+        fleet.apply("eu", &entry(1, "run_admitted", json!({"run_id":"r","agent_id":"a"})));
+        for i in 2..=15 {
+            let phase = if i == 15 { "dispatch" } else { "admission" };
+            fleet.apply("eu",&entry(i,"release_evaluation_refusal",json!({
+                "agent_id":"a","run_id":(i==15).then_some("r"),"phase":phase,"reason_codes":["release_unevaluated"],
+                "gate":{"workload":{"verified_kid":"platform-1","client_cert_sha256":"private","signature":"private"},
+                    "suites":[{"suite_id":"safety","status":"expired","audit_sequence":1,"report_ref":"private",
+                    "verified_kid":"judge-1","completed_at":"2026-10-19T10:00:00Z","signature":"private"}]},
+                "missing_suites":["safety"]
+            })));
+        }
+        let view = dashboard(&fleet, &[], &Value::Null, "2026-10-21T11:00:00Z");
+        let rows = &view["release_refusals"];
+        assert_eq!(rows["total"], 14);
+        assert_eq!(rows["recent"].as_array().unwrap().len(), TOP);
+        assert_eq!(rows["recent"][0]["sequence"], 15);
+        assert_eq!(rows["recent"][0]["workload"]["verified_kid"], "platform-1");
+        assert_eq!(rows["recent"][0]["suites"][0]["status"], "expired");
+        assert_eq!(rows["recent"][0]["suites"][0]["verified_kid"], "judge-1");
+        assert_eq!(rows["recent"][0]["suites"][0]["completed_at"], "2026-10-19T10:00:00Z");
+        assert!(!rows.to_string().contains("private"));
+        assert_eq!(view["denials"]["total"], 1);
+    }
+
+    #[test]
+    fn only_confirmed_renewals_reach_the_dashboard() {
+        let mut fleet = Fleet::new(10, 48);
+        let payload = json!({"run_id":"r","agent_id":"a","verified_kid":"platform-2","current":{"revision":4},
+            "authorization_sequence":1,"certificate_rotated":true,"client_cert_sha256":"private","signature":"private"});
+        fleet.apply("eu", &entry(1, "workload_renewal_authorized", payload.clone()));
+        fleet.apply("eu", &entry(2, "workload_renewed", payload));
+        let view = dashboard(&fleet, &[], &Value::Null, "2026-10-21T11:00:00Z");
+        let history = &view["workload_renewals"];
+        assert_eq!(history["total"], 1);
+        assert_eq!(history["recent"][0]["revision"], 4);
+        assert_eq!(history["recent"][0]["certificate_rotated"], true);
+        assert!(!history.to_string().contains("private"));
+    }
 
     #[test]
     fn held_denied_and_waiting_are_counted() {

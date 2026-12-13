@@ -300,8 +300,19 @@ export interface RestoreRequest {
 export interface InboxItem {
   source: string;
   escalation_id: string;
-  /** `policy` (policy answered escalate) or `outcome_missed` (an effect's outcome never arrived). */
-  kind: "policy" | "outcome_missed";
+  kind: "policy" | "outcome_missed" | "workload_quarantine";
+  /** Present only while this incident holds a live run. */
+  workload_review?: {
+    state: "not_running" | "awaiting_measurement" | "review_required" | "unverified" | "policy_mismatch";
+    tower_required_at_open?: boolean;
+    tower_policy?: { source: string; audience: string; control_principal: string; max_age_seconds: number } | null;
+    revision: number;
+    executor_generation: number;
+    verified_kid: string | null;
+    measured_at: string | null;
+    expires_at: string | null;
+    statement_sha256: string | null;
+  } | null;
   run_id: string;
   trace_id?: string;
   operation_id?: string;
@@ -331,7 +342,22 @@ export interface InboxSource {
   error?: string;
 }
 
+export interface WorkloadRecovery {
+  source: string;
+  tenant_id: string;
+  run_id: string;
+  escalation_id: string;
+  agent: string | null;
+  team: string | null;
+  released_at: string;
+  closed: boolean;
+  /** A signed request reference is present. Export verifies both histories. */
+  tower_linked?: boolean;
+  chain_broken: boolean;
+}
+
 export interface Inbox {
+  recoveries?: WorkloadRecovery[];
   open: number;
   items: InboxItem[];
   sources: InboxSource[];

@@ -49,6 +49,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         if get("replans") > 0 || get("tool_calls") > 0 {
             return Err(UsageRefusal::UnknownReservation);
         }
+        if let Some(reason) = self.run_release_refusal(admission, "usage_claim").await? {
+            return Err(UsageRefusal::Release(reason));
+        }
         let now = self.now();
         let claim = json!({"run_id": admission.run_id, "reservation_id": reservation_id,
             "reporter": reporter, "model": model, "claimed_at": now});

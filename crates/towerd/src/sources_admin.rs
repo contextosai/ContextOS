@@ -75,7 +75,7 @@ impl Stored {
         let mut stored = Self::default();
         for (id, v) in items["console"].as_object().into_iter().flatten() {
             match serde_json::from_value::<ConsoleSource>(v.clone()) {
-                Ok(s) if s.config.id == *id => {
+                Ok(s) if s.config.id == *id && s.config.client_identity_file.is_none() => {
                     stored.console.insert(id.clone(), s);
                 }
                 _ => stored.malformed.push(id.clone()),

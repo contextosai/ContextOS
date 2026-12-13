@@ -10,6 +10,9 @@ Two parts, published differently:
 
 ## The HTTP client
 
+If copying the client from source, keep `client.mjs`, `errors.mjs`,
+`envelope.mjs` and `renewal.mjs` together. The npm package includes all four.
+
 ```sh
 npm install contextos-client
 ```
@@ -26,6 +29,23 @@ const output = await run.callTool("adp_payments.issue_refund", args,
 Results that are not plain success throw: `ToolPaused` (approval, input, or an unknown
 outcome to reconcile: never retry blindly), `ToolBlocked`, `ToolRejected`,
 `ToolFailed`. Only requests the server did not process (429, 503) are retried.
+
+For [workload renewal](../../docs/WORKLOAD_ATTESTATION.md#renew-a-proof-or-rotate-a-certificate),
+configure the client's `fetch` with the workload's mTLS certificate.
+Pass `await run.workloadStatus()` to your verifier for a fresh measurement.
+Use `await run.renewWorkload(renewal)` for a same-certificate refresh.
+For a new leaf, create a second client with that certificate and call
+`await successor.renewWorkload(run.runId, renewal, run.executorGeneration)`.
+Resume with `await successor.attach(run.runId, run.traceId, run.principalChain)` after success.
+
+To [schedule same-certificate renewals](../../docs/WORKLOAD_ATTESTATION.md#schedule-renewals),
+supervise `run.maintainWorkload(verify, { signal, onEvent })` alongside your
+agent. The async verifier callback receives the current verified status and
+abort signal and returns a signed renewal. Inspect the plan with
+`await run.workloadSchedule()`. Abort the worker before rotating certificates.
+If a `renewed` event carries an `escalation_id`, the run is still
+[quarantined](../../docs/WORKLOAD_ATTESTATION.md#quarantine-a-run-on-loss-of-trust).
+Check `await run.workloadStatus()` for the active hold.
 
 `run.checkToolCall(capabilityId, args, options)` answers what `callTool` would do with
 the same call (`allowed`, `approval_required`, `escalation_required`, `blocked` or

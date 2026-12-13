@@ -182,6 +182,41 @@ export interface PackReload {
   other: { added: number; refused: number };
 }
 
+export interface WorkloadBindingRef {
+  statement_sha256: string;
+  revision: number;
+  executor_generation: number;
+}
+export interface WorkloadStatus {
+  run_id: string;
+  current: WorkloadBindingRef;
+  verified_kid: string;
+  measured_at: string;
+  expires_at: string;
+  expired: boolean;
+  authorization_sequence: number | null;
+  quarantine?: { escalation_id: string; revision: number; since: string; reason: string };
+}
+export interface WorkloadSchedule {
+  action: "wait" | "renew" | "stop";
+  reason: "scheduled" | "covers_deadline" | "due" | "expiring" | "expired" | "quarantined" | "run_deadline_elapsed" | "run_not_running";
+  retry_after_ms: number;
+  deadline: string;
+  workload: WorkloadStatus;
+}
+export interface WorkloadEvent {
+  event: "due" | "expiring" | "expired" | "quarantined" | "renewed" | "retry" | "run_not_running" | "run_deadline_elapsed";
+  run_id: string;
+  revision?: number;
+  expires_at?: string;
+  /** The run remains quarantined even if the measurement was renewed. */
+  escalation_id?: string;
+}
+export interface WorkloadRenewal {
+  previous: WorkloadBindingRef;
+  proof: { kid: string; measured_at: string; expires_at: string; signature: string };
+}
+
 export declare class Client {
   constructor(baseUrl: string, options: { token: string; timeoutMs?: number; maxRetries?: number; fetch?: typeof fetch; checkServer?: boolean; allowHttp?: boolean });
   /** Reads GET /v1/deployment: throws IncompatibleServer on another API generation, warns on another release. Runs once before the first admit. */
@@ -189,6 +224,8 @@ export declare class Client {
   readonly baseUrl: string;
   request<T = any>(method: string, path: string, options?: { body?: unknown; generation?: number; query?: Record<string, string | number> }): Promise<T>;
   admit(body: Record<string, any>, options?: { principalChain?: { kind: string; id: string }[] }): Promise<Run>;
+  workloadStatus(runId: string): Promise<WorkloadStatus>;
+  renewWorkload(runId: string, renewal: WorkloadRenewal, generation: number): Promise<WorkloadStatus>;
   attach(runId: string, traceId: string, principalChain: { kind: string; id: string }[]): Promise<Run>;
   /** Corrects what a run's principal authorized (narrowing or authorized widening). */
   amendTaskAuthorization(runId: string, expectedRevision: number, task: Json, options?: { generation?: number }): Promise<{ run_id: string; revision: number; change: "narrowed" | "widened"; task_authorization_ref: Json; policy_refs: Json[] }>;
@@ -308,6 +345,11 @@ export declare class Run {
     options: { tokens: number; costCents?: number; metered?: boolean },
   ): Promise<T>;
   status(): Promise<{ run_id: string; status: string; executor_generation: number; deadline: string; parent_run_id: string | null }>;
+  workloadStatus(): Promise<WorkloadStatus>;
+  workloadSchedule(): Promise<WorkloadSchedule>;
+  maintainWorkload(verify: (status: WorkloadStatus, signal: AbortSignal) => Promise<WorkloadRenewal>,
+    options: { signal: AbortSignal; onEvent?: (event: WorkloadEvent) => void }): Promise<void>;
+  renewWorkload(renewal: WorkloadRenewal): Promise<WorkloadStatus>;
   takeOver(): Promise<Run>;
   complete(): Promise<any>;
   fail(): Promise<any>;

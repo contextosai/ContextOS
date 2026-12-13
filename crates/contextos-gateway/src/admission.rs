@@ -18,6 +18,9 @@ use serde_json::{Value, json};
 /// Everything the gateway needs to govern effects for one admitted run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunAdmission {
+    /// Verified certificate and detached proof, private to the gateway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload: Option<crate::release_evaluations::workload::WorkloadBinding>,
     pub tenant_id: String,
     pub run_id: String,
     pub trace_id: String,
@@ -297,6 +300,7 @@ pub async fn admit_run<S: DocumentStore>(
         .collect();
     let refs = |key: &str| contract[key].as_array().cloned().unwrap_or_default();
     Ok(RunAdmission {
+        workload: None,
         trace_id: s("trace_id"),
         required_controls: negotiation
             .effective_required_controls

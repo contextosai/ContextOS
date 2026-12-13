@@ -473,10 +473,15 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 decisions.push(entry);
             }
         }
+        // Verifier proof and certificate digest stay in the private store.
+        let mut public_admission = serde_json::to_value(admission).map_err(|_| StoreError::Integrity)?;
+        if let Some(object) = public_admission.as_object_mut() {
+            object.remove("workload");
+        }
         Ok(json!({
             "evidence_version": "contextos-rs.run_evidence.v1",
             "run_id": admission.run_id,
-            "admission": admission,
+            "admission": public_admission,
             "run_state": self.run_state(admission).await?,
             "budget_ledger": budget,
             "budget_archives": archives,

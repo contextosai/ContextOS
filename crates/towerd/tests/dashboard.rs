@@ -26,6 +26,11 @@ async fn the_dashboard_counts_what_is_held_refused_and_verified() {
     let (base, _) = tower(&rt, "").await;
     let (status, _) = call(&base, "GET", "/api/dashboard", "nobody", None).await;
     assert_eq!(status, 401);
+    let (status, _) = call(&base, "GET", "/api/workload-alerts", "nobody", None).await;
+    assert_eq!(status, 401);
+    let (status, alerts) = call(&base, "GET", "/api/workload-alerts", "viewer", None).await;
+    assert_eq!(status, 200);
+    assert_eq!(alerts["total"], 0);
     let (status, d) = call(&base, "GET", "/api/dashboard", "viewer", None).await;
     assert_eq!(status, 200, "{d}");
     assert_eq!(d["held_effects"]["total"], 1, "{d}");

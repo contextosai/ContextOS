@@ -18,10 +18,12 @@ mod endpoint_args;
 mod endpoint_fleet;
 mod endpoint_posture;
 mod endpoint_service;
+mod evaluation_sign;
 mod evidence_pack;
 mod flow_presets;
 mod import_cerbos;
 mod import_policy;
+mod incident;
 mod init_tool;
 mod inspect;
 mod inventory;
@@ -38,6 +40,7 @@ mod scan_sarif;
 mod scan_sign;
 mod simulate;
 mod trajectory;
+mod workload_sign;
 
 use args::{Cli, Command};
 
@@ -221,6 +224,8 @@ fn run(command: Command) -> Result<Value, Failure> {
             keys,
             continues,
         } => audit_verify::verify(&entries, &keys, continues.as_ref()).map(|(report, _)| report),
+        Command::IncidentExport(options) => incident::export(&options),
+        Command::IncidentVerify(options) => incident::verify(&options),
         Command::EvidencePack {
             entries,
             keys,
@@ -505,19 +510,9 @@ fn run(command: Command) -> Result<Value, Failure> {
             evaluator_ref,
             labels,
             floors,
-        } => {
-            use contextos_kernel::evaluator_calibration::{CalibrationFloors, Label, calibrate};
-            let labels: Vec<Label> = typed(read(&labels)?, "labels")?;
-            let floors: CalibrationFloors = typed(read(&floors)?, "floors")?;
-            let record =
-                calibrate(&evaluator_ref, &labels, &floors).map_err(|e| Failure::Rejected(json!({"error": e})))?;
-            let value = serde_json::to_value(&record).unwrap_or(Value::Null);
-            if record.shortfalls.is_empty() {
-                Ok(value)
-            } else {
-                Err(Failure::Rejected(value))
-            }
-        }
+        } => reliability::calibrate(&evaluator_ref, &labels, &floors),
+        Command::EvaluationSign(options) => evaluation_sign::run(options),
+        Command::WorkloadSign(options) => workload_sign::run(options),
         Command::InitTool {
             mcp,
             tool,

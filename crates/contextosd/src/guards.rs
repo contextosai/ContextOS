@@ -96,8 +96,7 @@ pub struct GuardsConfig {
     /// [`contextos_gateway::break_glass`]). Unset: off.
     #[serde(default)]
     pub break_glass: Option<contextos_gateway::break_glass::BreakGlassPolicy>,
-    /// Evaluation suites an agent release must have passed before its runs are
-    /// admitted (see [`contextos_gateway::release_evaluations`]). Unset: off.
+    /// Evaluation suites required at admission, delegation, usage reservation and claim, and tool dispatch (see [`contextos_gateway::release_evaluations`]). Unset: off.
     #[serde(default)]
     pub release_evaluations: Option<contextos_gateway::release_evaluations::ReleaseEvaluationPolicy>,
     /// Which models runs may use, for every agent and per agent: checked against a run's

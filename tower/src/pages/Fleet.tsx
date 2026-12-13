@@ -3,7 +3,9 @@ import { api, can, useMe } from "../lib/api";
 import { ago, n } from "../lib/format";
 import { openAction } from "../components/actions";
 import { Badge, Card, ErrorNote, Kv, PageHead } from "../components/ui";
+import { WorkloadAlerts } from "../components/WorkloadAlerts";
 import { SourceHealthCard } from "../components/SourceAdmin";
+import { releaseCoverage, type ReleasePolicy } from "../components/ReleaseRefusals";
 
 interface SourceRow {
   id: string;
@@ -17,7 +19,7 @@ interface SourceRow {
   mode: string | null;
   tenant: string | null;
   packs: string[] | null;
-  guards: Record<string, unknown> | null;
+  guards: { release_evaluations?: ReleasePolicy | null } | null;
   controls: { control_id: string }[] | null;
   state: { verified_to: number; head: number; broken: { sequence: number; reason: string } | null; last_error: string | null; last_sync: string | null; revoked: Record<string, string>; unattributed: number } | null;
 }
@@ -66,6 +68,7 @@ export function Fleet() {
         }
       />
       <ErrorNote error={error} />
+      <WorkloadAlerts />
       <SourceHealthCard />
       <div className="grid two">
         {(data?.sources ?? []).map((s) => (
@@ -94,6 +97,7 @@ export function Fleet() {
                   ["Verified", s.state ? `#${n(s.state.verified_to)} of ${n(s.state.head)}${s.state.last_sync ? `, ${ago(s.state.last_sync)}` : ""}` : "—"],
                   ["Packs", s.packs?.join(", ")],
                   ["Controls declared", s.controls ? `${s.controls.length}` : "—"],
+                  ["Release evaluations", releaseCoverage(s.guards?.release_evaluations)],
                   ["Kill switch", s.can_revoke ? "Tower holds a control key" : "read-only"],
                 ]}
               />

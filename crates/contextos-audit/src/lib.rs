@@ -3,7 +3,11 @@
 
 pub mod chain;
 pub mod decision;
+pub mod evaluation_signature;
+pub mod incident;
 pub mod pack_signature;
+pub mod workload_signature;
+pub mod workload_window;
 
 pub use chain::{
     AuditEntry, AuditSigner, ChainError, ChainHead, KeyRing, Link, RemoteSigner, UnsignedLink, assemble_entry, link,
@@ -128,6 +132,11 @@ impl<L: AppendLog> AuditWriter<L> {
     fn slot(&self, tenant_id: &str) -> Arc<TenantChain> {
         let mut tenants = self.tenants.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         tenants.entry(tenant_id.to_owned()).or_default().clone()
+    }
+
+    /// Allows embedded gateways to reject a shared governance and runtime signer.
+    pub fn verifying_key(&self) -> ed25519_dalek::VerifyingKey {
+        self.signer.verifying_key()
     }
 
     pub fn log(&self) -> &L {
