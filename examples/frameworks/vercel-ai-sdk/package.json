@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@ai-sdk/openai": "4.0.130",
-    "ai": "7.1.1",
+    "@ai-sdk/openai": "4.0.133",
+    "ai": "7.1.4",
     "zod": "4.6.7"
   }
 }
