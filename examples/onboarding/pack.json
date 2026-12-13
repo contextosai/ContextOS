@@ -1,0 +1,79 @@
+{
+  "contract_meta": {
+    "contract_name": "ctxpack.onboarding", "contract_version": "2.0.0",
+    "issuer": "tenant_acme", "created_at": "2026-01-01T00:00:00Z",
+    "compatibility": {"requires": {"runtime": ">=2.0.0", "ontology": ">=1.0.0"}}
+  },
+  "pack_meta": {
+    "pack_id": "ctxpack.onboarding", "pack_version": "1.0.0",
+    "tenant": {"tenant_id": "tenant_acme", "name": "Acme"},
+    "environment_defaults": {"language": "en", "timezone": "UTC", "currency": "USD", "region": "global"},
+    "ttl_seconds": 86400, "data_classification": "CONFIDENTIAL"
+  },
+  "intelligence_refs": {
+    "ontology": {"namespace": "ont.onboarding", "version": "1.0.0", "entity_types": ["Employee", "Group"], "relationship_types": ["member_of"]},
+    "knowledge_graph": {"snapshot_pin_rule": "alias:demo"},
+    "identity_layer": {"ceid_namespaces": ["employee", "group"]}
+  },
+  "business_context": {
+    "summary": {"what_we_do": "Set up new hires.", "who_we_serve": ["employees"], "differentiators": ["task-specific access"]},
+    "non_negotiables": ["Stay within the access requested by HR.", "Obtain approval before ordering equipment."]
+  },
+  "policy_layer": {
+    "policy_bundles": [{
+      "bundle_id": "ONBOARDING", "priority": 10,
+      "policy_dsl": {
+        "language": "jsonlogic",
+        "rules": [{
+          "rule_id": "HR_REQUEST",
+          "applies_to": {"intent": "employee.onboard"},
+          "if": {"==": [{"var": "user.role"}, "hr_coordinator"]},
+          "then": {"allow": true},
+          "else": {"allow": false, "reason": "Only HR coordinators may request onboarding."},
+          "rationale": "HR initiates the task for a specific employee."
+        }]
+      }
+    }],
+    "guardrails": {"must_refuse": [], "must_escalate": [], "redaction_rules": []},
+    "approval_gates": [],
+    "action_risk_policy": {
+      "allowed_effects": ["external_state"], "allowed_authorities": ["service"],
+      "allowed_reversibility": ["reversible", "compensatable"], "allowed_interactions": ["api"],
+      "data_scope_ceiling": "CONFIDENTIAL"
+    }
+  },
+  "tooling_layer": {
+    "adapter_registry": [
+      {
+        "adapter_id": "adp_directory", "type": "MCP", "endpoint_ref": "internal://directory",
+        "capabilities": ["add_member"], "approval_mode": "destructive",
+        "capability_risks": {
+          "add_member": {"effect": "external_state", "authority": "service", "reversibility": "reversible", "interaction": "api", "data_scope": "CONFIDENTIAL"}
+        }
+      },
+      {
+        "adapter_id": "adp_procurement", "type": "MCP", "endpoint_ref": "internal://procurement",
+        "capabilities": ["order_laptop"], "approval_mode": "destructive",
+        "capability_risks": {
+          "order_laptop": {"effect": "external_state", "authority": "service", "reversibility": "compensatable", "interaction": "api", "data_scope": "CONFIDENTIAL"}
+        }
+      }
+    ],
+    "permissions": [
+      {"permission_id": "access", "adapter_id": "adp_directory", "capability": "add_member", "allow": true},
+      {"permission_id": "equipment", "adapter_id": "adp_procurement", "capability": "order_laptop", "allow": true}
+    ]
+  },
+  "decision_layer": {"decision_specs": []},
+  "memory_layer": {
+    "memory_policy": {
+      "tier_ttls": {"working": "1h", "episodic": "24h", "semantic": "365d", "durable": "1825d"},
+      "write_classes_allowed": ["decision_outcome"], "consent_gating": {"pii_write_back_allowed": false}
+    },
+    "promotion_thresholds": {"auto_promote_confidence": 0.95}
+  },
+  "evaluation_layer": {
+    "eval_targets": [{"intent": "employee.onboard", "policy": 1, "utility": 0.9, "latency_p99_ms": 3000, "safety": 1, "economics_cents_per_decision": 1.0}]
+  },
+  "tone_and_comms": {"voice_attributes": ["clear"], "do": ["cite policy"], "dont": ["promise access"]}
+}

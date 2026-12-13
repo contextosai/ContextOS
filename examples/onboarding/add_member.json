@@ -1,0 +1,24 @@
+{
+  "capability_id": "adp_directory.add_member",
+  "capability_version": "1",
+  "adapter_id": "adp_directory",
+  "protocol_tool": "add_member",
+  "purpose_id": "employee.onboard",
+  "desired_effect": "group_membership_created",
+  "description": "Add an employee to a directory group.",
+  "input_schema": {
+    "type": "object", "additionalProperties": false,
+    "required": ["employee_id", "group_id"],
+    "properties": {"employee_id": {"type": "string"}, "group_id": {"type": "string"}}
+  },
+  "action_risk": {"effect": "external_state", "authority": "service", "reversibility": "reversible", "interaction": "api", "data_scope": "CONFIDENTIAL"},
+  "approval_mode": "destructive",
+  "resource_pointers": ["/employee_id"],
+  "destination_pointers": ["/group_id"],
+  "intent": {"key_pointers": ["/employee_id", "/group_id"], "window_seconds": 86400},
+  "recovery": {"strategy": "manual_reconcile", "max_attempts": 1, "retry_delays_seconds": []},
+  "timeout_ms": 2000,
+  "reservation": {"tokens": 0, "tool_calls": 1, "replans": 0, "cost_units": 0},
+  "adapter_ref": {"artifact_type": "adapter", "artifact_id": "directory", "version": "1", "sha256": "sha256:1111111111111111111111111111111111111111111111111111111111111111"},
+  "capability_ref": {"artifact_type": "capability", "artifact_id": "add_member", "version": "1", "sha256": "sha256:2222222222222222222222222222222222222222222222222222222222222222"}
+}

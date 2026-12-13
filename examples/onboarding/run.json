@@ -1,0 +1,56 @@
+{
+  "pack_ref": "ctxpack.onboarding@1.0.0",
+  "request": {
+    "request_id": "req_hr_42", "session_id": "sess_hr_42", "tenant_id": "tenant_acme",
+    "user": {"user_id": "usr_hr", "role": "hr_coordinator"},
+    "agent": {"agent_id": "agt_onboarding", "workload_identity": "spiffe://contextos/agents/onboarding", "role": "onboarding"},
+    "context_pack_refs": ["ctxpack.onboarding@1.0.0"],
+    "input": {
+      "intent": "employee.onboard", "channel": "app_chat", "locale": "en-US",
+      "message": "Add employee emp_42 to the design team and order a laptop.",
+      "context": {}
+    },
+    "mode": "stream",
+    "runtime": {"plan_timeout_ms": 15000, "max_tool_calls": 8, "max_cost_cents": 25},
+    "trace": {"trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "span_id": "00f067aa0ba902b7", "trace_flags": "01"}
+  },
+  "run_context": {
+    "run_id": "run_onboarding", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "session_id": "sess_hr_42", "tenant_id": "tenant_acme",
+    "user": {"user_id": "usr_hr", "role": "hr_coordinator"},
+    "agent": {"agent_id": "agt_onboarding", "workload_identity": "spiffe://contextos/agents/onboarding", "role": "onboarding"},
+    "intent": "employee.onboard", "locale": "en-US", "safety_mode": "destructive",
+    "run_budget": {
+      "total_tokens": 12000, "bucket_tokens": {"business": 1500, "policy": 1800, "tool": 1500, "evidence": 400, "memory": 1500, "session": 2200},
+      "max_tool_calls": 8, "max_replan_attempts": 2, "wall_clock_ms": 30000, "max_cost_cents": 25,
+      "tokens_used": 0, "tool_calls_used": 0, "latency_ms_used": 0, "cost_cents_used": 0
+    }
+  },
+  "task_authorization": {
+    "issued_by": {"principal_id": "usr_hr", "principal_type": "person", "trust_domain": "contextos.dev", "tenant_id": "tenant_acme"},
+    "out_of_scope": "deny",
+    "scopes": [
+      {
+        "root_run_id": "run_onboarding", "purpose_ids": ["employee.onboard"],
+        "capability_ids": ["adp_directory.add_member"],
+        "resource_ids": ["emp_42"], "destination_ids": ["design"],
+        "classification_labels": ["CONFIDENTIAL"], "argument_constraints": []
+      },
+      {
+        "root_run_id": "run_onboarding", "purpose_ids": ["employee.onboard"],
+        "capability_ids": ["adp_procurement.order_laptop"],
+        "resource_ids": ["emp_42"], "destination_ids": [],
+        "classification_labels": ["CONFIDENTIAL"], "argument_constraints": []
+      }
+    ]
+  },
+  "contract": {
+    "envelope_version": "contextos.execution_contract.v1", "contract_id": "contract_onboarding",
+    "run_id": "run_onboarding", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736", "tenant_id": "tenant_acme",
+    "profiles": [{"profile_id": "contextos.core", "profile_version": "1"}],
+    "required_controls": [], "optional_controls": [],
+    "release_refs": [{"artifact_type": "release", "artifact_id": "contextosd", "version": "0.1.0", "sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000"}]
+  },
+  "deadline": "2099-01-01T00:00:00Z",
+  "limits": {"tokens": 10000, "tool_calls": 8, "replans": 2, "cost_cents": 25}
+}

@@ -5,6 +5,11 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- 2026-12-13 · The [README quickstart](README.md#quickstart) now follows one
+  employee onboarding request across HR, IT, Finance, and Procurement to show
+  how task permissions, exact approvals, and duplicate detection work together.
+  The [example](examples/onboarding/README.md) is included in the archive build.
+
 ## 0.1.0-alpha.27 (in preparation)
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.27.md) cover the release gate,
