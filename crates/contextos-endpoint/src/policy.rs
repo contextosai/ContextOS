@@ -285,6 +285,12 @@ pub struct Rules {
     /// A repeat of a consequential operation whose earlier outcome is unknown.
     #[serde(default = "ask")]
     pub unknown_outcome: Verdict,
+    /// A script, build tool or program file whose code the hook does not read
+    /// (`./build.sh`, `make`, `awk -f prog.awk`). Unset, it follows the profile:
+    /// allowed under `individual` and `managed`; under `high_assurance`, allowed
+    /// only where the executor confines such code, denied otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opaque_script: Option<Verdict>,
 }
 
 impl Default for Rules {
@@ -451,6 +457,19 @@ impl Policy {
     #[must_use]
     pub fn environment(&self, name: &str) -> Option<&Environment> {
         self.environments.iter().find(|e| e.name == name)
+    }
+
+    /// The verdict on code the hook cannot read: `[rules] opaque_script`, else the
+    /// profile's default.
+    #[must_use]
+    pub fn opaque_script(&self) -> Verdict {
+        self.rules.opaque_script.unwrap_or(
+            if self.profile != Profile::HighAssurance || self.executor.confines_opaque_code() {
+                Verdict::Allow
+            } else {
+                Verdict::Deny
+            },
+        )
     }
 
     #[must_use]

@@ -116,6 +116,22 @@ fn options_and_operands() {
 }
 
 #[test]
+fn a_short_option_behind_other_flags_is_found() {
+    let value = |text: &str, short| {
+        let s = parse(text);
+        option_clustered(&s.pipelines[0].commands[0], short).map(|w| w.text)
+    };
+    assert_eq!(value("script -qec 'run it' /dev/null", 'c').as_deref(), Some("run it"));
+    assert_eq!(value("script -qc'run it' /dev/null", 'c').as_deref(), Some("run it"));
+    assert_eq!(value("rsync -avze ssh a b", 'e').as_deref(), Some("ssh"));
+    // First in its word, or after a character that is not a flag, it is not this one's.
+    assert_eq!(value("script -c 'run it'", 'c'), None);
+    assert_eq!(value("awk -F,c '{print}'", 'c'), None);
+    assert_eq!(value("cmd -- -qc x", 'c'), None);
+    assert_eq!(value("cmd --qc x", 'c'), None);
+}
+
+#[test]
 fn never_panics_on_odd_input() {
     for text in [
         "", "|", ";;", "&&&", "))((", "$(", "`", "$((1+", "<<", "2>", "a\\", "${", "'\"", "<(", "\n\n",

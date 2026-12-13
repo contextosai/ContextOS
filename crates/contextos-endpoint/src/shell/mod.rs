@@ -306,6 +306,44 @@ pub fn option_value<'a>(simple: &'a Simple, short: Option<&str>, long: &str) -> 
     None
 }
 
+/// The value of short option `short` behind other flags in one cluster, as getopt
+/// reads it: `-qec VALUE` (last in the cluster, the value is the next word) or
+/// `-qcVALUE` (the rest of the word). The flags before it must be letters or
+/// digits; the option first in its word is [`option_value`]'s and
+/// [`option_joined`]'s.
+#[must_use]
+pub fn option_clustered(simple: &Simple, short: char) -> Option<Word> {
+    let args = &simple.argv;
+    for (i, word) in args.iter().enumerate().skip(1) {
+        if word.text == "--" {
+            break;
+        }
+        let Some(cluster) = word.text.strip_prefix('-').filter(|c| !c.starts_with('-')) else {
+            continue;
+        };
+        let Some(at) = cluster
+            .char_indices()
+            .skip(1)
+            .find(|&(_, c)| c == short)
+            .map(|(at, _)| at)
+        else {
+            continue;
+        };
+        if !cluster[..at].chars().all(|c| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let rest = &cluster[at + short.len_utf8()..];
+        if rest.is_empty() {
+            return args.get(i + 1).cloned();
+        }
+        return Some(Word {
+            text: rest.to_string(),
+            ..word.clone()
+        });
+    }
+    None
+}
+
 /// The text of `--name=value` options, which [`option_value`] does not split.
 #[must_use]
 pub fn option_inline(simple: &Simple, long: &str) -> Option<String> {

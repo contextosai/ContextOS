@@ -11,12 +11,15 @@ mod admin;
 mod cloud;
 mod fs;
 mod git;
+mod inject;
 mod interp;
 mod net;
 mod publish;
 pub mod resource_id;
 mod runs;
+mod stdin;
 mod words;
+mod wrap;
 
 pub use net::host_of;
 
@@ -264,123 +267,9 @@ pub(crate) fn is_shell(program: &str) -> bool {
     matches!(program, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "ash")
 }
 
-/// Programs that only run the command they are given.
-const WRAPPERS: &[&str] = &[
-    "env",
-    "nohup",
-    "nice",
-    "ionice",
-    "time",
-    "timeout",
-    "command",
-    "builtin",
-    "exec",
-    "stdbuf",
-    "caffeinate",
-    "unbuffer",
-    "chronic",
-    "setsid",
-    "sudo",
-    "doas",
-    "xargs",
-    "watch",
-    "gtimeout",
-    "busybox",
-];
-
-/// Options of wrappers that take a value.
-fn wrapper_option_takes_value(program: &str, option: &str) -> bool {
-    match program {
-        "sudo" => matches!(option, "-u" | "-g" | "-C" | "-h" | "-p" | "-U" | "-r" | "-t" | "-D"),
-        "env" => matches!(option, "-u" | "-C" | "-S"),
-        "nice" => option == "-n",
-        "ionice" => matches!(option, "-c" | "-n" | "-p"),
-        "timeout" | "gtimeout" => matches!(option, "-s" | "-k"),
-        "xargs" => matches!(option, "-I" | "-n" | "-P" | "-L" | "-d" | "-E" | "-s" | "-a"),
-        "stdbuf" => matches!(option, "-i" | "-o" | "-e"),
-        "watch" => matches!(option, "-n" | "-d"),
-        _ => false,
-    }
-}
-
-/// The command a wrapper runs, with what wrapping it means.
-fn unwrap(simple: &Simple, out: &mut Analysis) -> Option<Simple> {
-    let program = simple.program()?;
-    if !WRAPPERS.contains(&program) {
-        return None;
-    }
-    if matches!(program, "sudo" | "doas") {
-        out.op(OpKind::PrivilegeEscalation, None, Evidence::Declared);
-    }
-    let mut inner = Simple {
-        env: simple.env.clone(),
-        redirects: simple.redirects.clone(),
-        heredoc: simple.heredoc.clone(),
-        ..Simple::default()
-    };
-    let mut rest = simple.argv.iter().skip(1).peekable();
-    let mut skip_positional = usize::from(matches!(program, "timeout" | "gtimeout"));
-    while let Some(word) = rest.peek() {
-        let t = word.text.as_str();
-        if t == "--" {
-            rest.next();
-            break;
-        }
-        if program == "env" && (t.starts_with("-S") || t.starts_with("--split-string")) {
-            // Its string is the command; see `runs`.
-            return None;
-        }
-        if t.starts_with('-') && t.len() > 1 {
-            rest.next();
-            if wrapper_option_takes_value(program, t) {
-                rest.next();
-            }
-            continue;
-        }
-        if program == "env" && t.contains('=') {
-            if let Some((k, v)) = t.split_once('=') {
-                inner.env.push((
-                    k.to_string(),
-                    Word {
-                        text: v.into(),
-                        ..(*word).clone()
-                    },
-                ));
-            }
-            rest.next();
-            continue;
-        }
-        if skip_positional > 0 {
-            skip_positional -= 1;
-            rest.next();
-            continue;
-        }
-        break;
-    }
-    inner.argv = rest.cloned().collect();
-    if program == "xargs" {
-        if inner.argv.is_empty() {
-            inner.argv.push(Word {
-                text: "echo".into(),
-                ..Word::default()
-            });
-        }
-        // Its arguments arrive on standard input.
-        inner.argv.push(Word {
-            text: "<stdin>".into(),
-            dynamic: true,
-            ..Word::default()
-        });
-    }
-    if program == "env" && inner.argv.is_empty() {
-        return None;
-    }
-    Some(inner)
-}
-
 /// Analyses one simple command (after unwrapping) into `out`.
 pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, depth: usize) -> Facts {
-    if let Some(inner) = unwrap(simple, out) {
+    if let Some(inner) = wrap::unwrap(simple, out) {
         if inner.argv.is_empty() {
             // `exec > file`, `exec 3<> file`: the redirections stay open for the rest
             // of the shell, so each is judged as the write or read it enables.
@@ -390,11 +279,15 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
         }
         return simple_into(&inner, ctx, cwd, out, depth + 1);
     }
+    inject::environment(simple, ctx, cwd, out, depth);
     let mut facts = Facts::default();
     let Some(program_word) = simple.argv.first() else {
         fs::redirects(simple, ctx, cwd, out, &mut facts);
         return facts;
     };
+    if wrap::holds_command(program_word, ctx, cwd) {
+        return wrap::command_word(simple, ctx, cwd, out, depth);
+    }
     if program_word.dynamic {
         out.op(
             OpKind::DynamicCode,
@@ -414,7 +307,7 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
         return facts;
     }
     match program.as_str() {
-        "git" => git::analyze(simple, ctx, cwd, out, &mut facts),
+        "git" => git::analyze(simple, ctx, cwd, out, &mut facts, depth),
         "curl" | "wget" | "http" | "https" | "xh" | "nc" | "ncat" | "netcat" | "socat" | "telnet" | "scp" | "sftp"
         | "rsync" | "ssh" | "ftp" | "mosh" => net::analyze(&program, simple, ctx, cwd, out, &mut facts),
         "kubectl" | "helm" | "terraform" | "tofu" | "terragrunt" | "aws" | "gcloud" | "gsutil" | "az" | "pulumi"
@@ -443,8 +336,8 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
                     return facts;
                 };
                 let path = resolve(&word.text, cwd, ctx.home.as_deref());
-                if interp::descriptor(&path) {
-                    interp::stdin_script(simple, &path, ctx, cwd, out, depth, &mut facts);
+                if stdin::descriptor(&path) {
+                    stdin::stdin_script(simple, &path, ctx, cwd, out, depth, &mut facts);
                 } else if ctx.catalog.sensitive(&path.canonical) || ctx.catalog.sensitive(&path.lexical) {
                     out.op(OpKind::ReadSensitive, Some(display(&path)), Evidence::Declared);
                 } else {
@@ -453,7 +346,7 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
                 }
             }
         }
-        "make" | "just" | "task" | "rake" | "ant" | "bazel" | "go" | "npx" | "bunx" | "pnpx" => {
+        "make" | "gmake" | "just" | "task" | "rake" | "ant" | "bazel" | "go" | "npx" | "bunx" | "pnpx" => {
             out.op(OpKind::OpaqueScript, Some(program.clone()), Evidence::Declared);
         }
         _ if program_word.text.contains('/') => {
