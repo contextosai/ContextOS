@@ -66,3 +66,65 @@ fn sign_and_export_are_interoperable_and_reject_ambiguous_input() {
     std::fs::remove_file(&file).unwrap();
     std::fs::remove_dir(&dir).unwrap();
 }
+
+#[test]
+fn archive_is_private_and_verifies_each_case_and_its_contents() {
+    let dir = std::env::temp_dir().join(format!("ctx-eval-archive-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let (result, report, bundle) = (dir.join("result"), dir.join("report"), dir.join("private"));
+    let body = json!({"release":{"artifact_type":"agent_release","artifact_id":"agt_support","version":"1","sha256":format!("sha256:{}","ab".repeat(32))},
+        "suite_id":"test","suite_version":"1","outcome":"passed","cases_total":2,"cases_passed":2,"report_ref":"evals://suite"});
+    std::fs::write(&result, body.to_string()).unwrap();
+    let mut private = json!({"release":body["release"],"suite_id":"test","suite_version":"1","outcome":"passed",
+        "cases":[{"case_id":"first","outcome":"passed","trace":"private details"},{"case_id":"first","outcome":"passed"}]});
+    let args = [
+        "--result",
+        result.to_str().unwrap(),
+        "--tenant-id",
+        "tenant",
+        "--evaluator",
+        "judge",
+        "--completed-at",
+        "2026-10-01T00:00:00Z",
+        "--report",
+        report.to_str().unwrap(),
+        "--archive",
+        bundle.to_str().unwrap(),
+    ];
+    std::fs::write(&report, private.to_string()).unwrap();
+    assert!(!ctx(&args).0);
+    private["cases"][1]["case_id"] = json!("second");
+    std::fs::write(&report, private.to_string()).unwrap();
+    let (ok, signed) = ctx(&args);
+    assert!(ok && !signed.to_string().contains("private details"));
+    assert!(!ctx(&args).0);
+    let verify = |tenant: &str| {
+        Command::new(env!("CARGO_BIN_EXE_ctx"))
+            .args([
+                "evaluation-verify",
+                "--bundle",
+                bundle.to_str().unwrap(),
+                "--tenant-id",
+                tenant,
+                "--evaluator",
+                "judge",
+                "--kid",
+                "quality-1",
+                "--public-key",
+                "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(verify("tenant"));
+    assert!(!verify("other"));
+    private["cases"][0]["trace"] = json!("changed");
+    std::fs::write(&bundle, json!({"signed":signed,"report":private}).to_string()).unwrap();
+    assert!(!verify("tenant"));
+    for path in [report, result, bundle] {
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::remove_dir(dir).unwrap();
+}

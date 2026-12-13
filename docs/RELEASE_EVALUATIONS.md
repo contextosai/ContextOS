@@ -186,6 +186,45 @@ pass cannot qualify a signed suite. To rotate, add the new public key
 under a new id, submit new results for each active release and then remove
 the old key. The gateway rechecks the current key at each decision.
 
+### Archive the private report and verify it offline
+
+Set `require_report = true` on an evaluation rule after configuring signers
+and pinning suite versions. All passes submitted for its suites need signed
+report commitments. A covered gate rejects earlier passes without them.
+A signed failure still blocks work if the evaluator crashed without a report.
+
+Give the evaluator a private JSON object with the same `release`, `suite_id`,
+`suite_version` and `outcome` as the unsigned result, plus a `cases` array.
+Each case needs a unique `case_id` and an `outcome` of `passed` or `failed`.
+Include any private supporting observations in the report. The CLI checks
+the counts and identities. For example, a single case could look like this.
+
+```json
+{"case_id":"refund-17","outcome":"passed","observations":{"provider_calls":1}}
+```
+
+```sh
+ctx evaluation-sign --result result.json --tenant-id tenant_acme_prod \
+  --evaluator svc_quality_judge --kid quality-1 --completed-at "$COMPLETED_AT" \
+  --report private.json --archive review.json > signed-result.json
+ctx evaluation-verify --bundle review.json --tenant-id tenant_acme_prod \
+  --evaluator svc_quality_judge --kid quality-1 --public-key "$TRUSTED_KEY" \
+  --statement-sha256 "$RECEIPT_DIGEST"
+```
+
+Only submit `signed-result.json`. The signature covers canonical SHA-256
+digests of the full report and the ordered case manifest. Store the new
+`review.json` file under the organization's evidence retention, encryption
+and access policies. The signer refuses to overwrite an archive. Preserve
+the original for retries. Keep the bundle under 64 MiB.
+
+Take the public key from approved evaluator configuration and the optional
+statement digest from an independently verified receipt. Require exit 0 and
+`verified: true`, then check the outcome, release and suite. Authentic failures
+also verify. The gateway validates signed commitments and never fetches a
+report URL. Offline verification proves the supplied report matches those
+commitments. Neither step proves the evaluator actually ran the tests.
+
 ### Query readiness
 
 With `audit:read`, send the same release object to

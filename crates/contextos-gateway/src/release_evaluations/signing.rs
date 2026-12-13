@@ -109,13 +109,24 @@ pub(super) fn authenticate(
 ) -> Result<Option<String>, ReleaseEvaluationError> {
     use ReleaseEvaluationError::{Invalid, Signature};
     let Some(policy) = policy.filter(|p| p.signed_suite(&result.suite_id)) else {
-        return if proof.is_some() {
+        return if proof.is_some() || result.report_evidence.is_some() {
             Err(Signature("signer_untrusted"))
         } else {
             Ok(None)
         };
     };
     let proof = proof.ok_or(Signature("signature_required"))?;
+    // Always allow authenticated failures to close a gate, even if a test
+    // runner crashed without producing a report.
+    if result.outcome == "passed"
+        && result.report_evidence.is_none()
+        && policy
+            .rules
+            .iter()
+            .any(|r| r.require_report && r.suites.contains(&result.suite_id))
+    {
+        return Err(Invalid("this suite requires signed report evidence for a pass".into()));
+    }
     let digest = verify(&policy.signers, tenant, evaluator, result, proof).map_err(Signature)?;
     if !policy
         .rules
@@ -155,6 +166,7 @@ pub(super) fn check_stored(
         obj.remove(key);
     }
     let result: EvaluationResult = serde_json::from_value(fields).map_err(|_| "signature_invalid")?;
+    result.validate().map_err(|_| "signature_invalid")?;
     let digest = verify(signers, tenant, evaluator, &result, &proof)?;
     if row["statement_sha256"] != digest {
         return Err("signature_invalid");

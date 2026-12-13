@@ -756,6 +756,10 @@
           "description": "Require the agent_release artifact id to equal the agent id.",
           "type": "boolean"
         },
+        "require_report": {
+          "description": "Count a pass only with signed report and case manifest digests. Every covered suite must have a signer.",
+          "type": "boolean"
+        },
         "suite_versions": {
           "additionalProperties": {
             "type": "string"

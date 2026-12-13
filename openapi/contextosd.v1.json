@@ -7205,6 +7205,15 @@
                     "minimum": 0,
                     "maximum": 9007199254740991
                   },
+                  "report_evidence": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["report_sha256", "manifest_sha256"],
+                    "properties": {
+                      "report_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+                      "manifest_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+                    }
+                  },
                   "report_ref": {
                     "type": "string",
                     "minLength": 1,
@@ -10457,6 +10466,7 @@
                     "evaluator_not_independent",
                     "failed",
                     "insufficient_cases",
+                    "report_missing",
                     "invalid_time",
                     "expired",
                     "passed",
@@ -10477,6 +10487,7 @@
                     "null"
                   ]
                 },
+                "report_required": {"type": "boolean"},
                 "signature_required": {
                   "type": "boolean"
                 },

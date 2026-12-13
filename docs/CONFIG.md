@@ -448,6 +448,7 @@ One `[[guards.release_evaluations.rules]]` entry.
 | `max_age_seconds` | integer | unset | Maximum age from signed completion or, for unsigned reports, receipt. Omit for no expiry. |
 | `min_cases` | integer | unset | Minimum cases in a passing suite. A pass always needs at least one case. |
 | `require_agent_id_match` | boolean | `false` | Require the agent_release artifact id to equal the agent id. |
+| `require_report` | boolean | unset | Count a pass only with signed report and case manifest digests. Every covered suite must have a signer. |
 | `suite_versions` | table of any | unset | Suite versions that count, by suite id; a suite not listed counts at any version. |
 | `suites` | array of string | required | Suite ids that must have passed on the release. |
 
