@@ -345,7 +345,7 @@ async fn health<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, h
     )
 }
 
-fn stale_after<S, L>(t: &Tower<S, L>) -> u64 {
+pub(super) fn stale_after<S, L>(t: &Tower<S, L>) -> u64 {
     (t.config.collector.poll_ms.saturating_mul(5) / 1000).max(60)
 }
 

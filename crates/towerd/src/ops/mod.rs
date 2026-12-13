@@ -15,6 +15,7 @@ pub mod dashboard;
 pub mod endpoints;
 mod endpoints_view;
 pub mod inbox;
+mod incidents;
 pub mod inventory;
 pub mod lifecycle;
 pub mod revocations;
@@ -38,6 +39,7 @@ where
         .merge(dashboard::routes())
         .merge(endpoints::routes())
         .merge(inbox::routes())
+        .merge(incidents::routes())
         .merge(inventory::routes())
         .merge(lifecycle::routes())
         .merge(revocations::routes())

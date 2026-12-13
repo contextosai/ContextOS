@@ -33,7 +33,7 @@ use crate::records::NAMESPACE;
 use crate::spend::AgentSpend;
 
 /// Snapshot schema version. Incompatible versions are ignored and rebuilt from genesis.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 /// Hard ceiling on a persisted checkpoint document (4 MiB). Larger fleets skip saving
 /// and fall back gracefully to pin-verified rebuild on restart.
 pub const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
@@ -57,6 +57,12 @@ struct PersistedSource {
     conformance: Vec<Value>,
     break_glass: Vec<Value>,
     event_counts: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    release_refusals: VecDeque<Value>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    workload_renewals: VecDeque<Value>,
+    #[serde(default, skip_serializing_if = "VecDeque::is_empty")]
+    recoveries: VecDeque<crate::fleet::recoveries::Recovery>,
     anchor: Option<AuditEntry>,
 }
 
@@ -136,6 +142,9 @@ impl From<&SourceState> for PersistedSource {
             conformance: s.conformance.clone(),
             break_glass: s.break_glass.clone(),
             event_counts: s.event_counts.clone(),
+            release_refusals: s.release_refusals.clone(),
+            workload_renewals: s.workload_renewals.clone(),
+            recoveries: s.recoveries.clone(),
             anchor: s.anchor.clone(),
         }
     }
@@ -157,6 +166,9 @@ impl From<PersistedSource> for SourceState {
             conformance: s.conformance,
             break_glass: s.break_glass,
             event_counts: s.event_counts,
+            release_refusals: s.release_refusals,
+            workload_renewals: s.workload_renewals,
+            recoveries: s.recoveries,
             deployment: Value::Null,
             packs: Value::Null,
             anchor: s.anchor,

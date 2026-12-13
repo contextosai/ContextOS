@@ -17,6 +17,8 @@ pub enum SourceError {
     MissingToken(String),
     #[error("the key file {0} cannot be read or is empty")]
     UnreadableKey(String),
+    #[error("cannot load the configured client certificate and key")]
+    InvalidIdentity,
     #[error("request failed: {0}")]
     Http(String),
     #[error("{status} {code}: {message}")]
@@ -36,6 +38,7 @@ pub struct Page {
 
 /// The keys a source holds, as last read from their references.
 struct Keys {
+    http: reqwest::Client,
     token: String,
     control: Option<String>,
 }
@@ -43,7 +46,6 @@ struct Keys {
 pub struct Source {
     pub config: SourceConfig,
     keys: std::sync::RwLock<Keys>,
-    http: reqwest::Client,
 }
 
 impl std::fmt::Debug for Source {
@@ -82,8 +84,19 @@ fn read_key(env: Option<&String>, file: Option<&String>) -> Result<Option<String
     Ok(Some(key.to_owned()))
 }
 
-fn client() -> Result<reqwest::Client, SourceError> {
-    contextos_adapters::tls::builder()
+fn client(config: &SourceConfig) -> Result<reqwest::Client, SourceError> {
+    let mut builder = contextos_adapters::tls::builder();
+    if let Some(path) = &config.client_identity_file {
+        let invalid = |_| SourceError::InvalidIdentity;
+        let meta = std::fs::metadata(path).map_err(invalid)?;
+        if !meta.is_file() || meta.len() > 256 * 1024 || !config.url.starts_with("https://") {
+            return Err(SourceError::InvalidIdentity);
+        }
+        let pem = std::fs::read(path).map_err(invalid)?;
+        let identity = reqwest::Identity::from_pem(&pem).map_err(|_| SourceError::InvalidIdentity)?;
+        builder = builder.identity(identity);
+    }
+    builder
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -98,7 +111,6 @@ impl Source {
         Ok(Self {
             config,
             keys: std::sync::RwLock::new(keys),
-            http: client()?,
         })
     }
 
@@ -108,18 +120,23 @@ impl Source {
         let control = read_key(config.control_token_env.as_ref(), config.control_token_file.as_ref())
             .ok()
             .flatten();
-        Ok(Keys { token, control })
+        Ok(Keys {
+            token,
+            control,
+            http: client(config)?,
+        })
     }
 
     /// A source with its keys given directly (tests and embedding).
     pub fn with_tokens(config: SourceConfig, token: String, control_token: Option<String>) -> Self {
+        let http = client(&config).expect("valid source TLS configuration");
         Self {
             config,
             keys: std::sync::RwLock::new(Keys {
+                http,
                 token,
                 control: control_token,
             }),
-            http: client().expect("a default TLS client builds"),
         }
     }
 
@@ -129,6 +146,14 @@ impl Source {
         let keys = Self::read_keys(&self.config)?;
         *self.keys.write().unwrap_or_else(std::sync::PoisonError::into_inner) = keys;
         Ok(())
+    }
+
+    fn http(&self) -> reqwest::Client {
+        self.keys
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .http
+            .clone()
     }
 
     fn token(&self) -> String {
@@ -196,7 +221,8 @@ impl Source {
     }
 
     pub async fn get(&self, path: &str) -> Result<Value, SourceError> {
-        self.send(self.http.get(self.url(path)).bearer_auth(self.token())).await
+        self.send(self.http().get(self.url(path)).bearer_auth(self.token()))
+            .await
     }
 
     pub async fn deployment(&self) -> Result<Value, SourceError> {
@@ -209,7 +235,7 @@ impl Source {
         let Some(token) = self.control_token() else {
             return Ok(None);
         };
-        self.send(self.http.get(self.url("/v1/deployment")).bearer_auth(token))
+        self.send(self.http().get(self.url("/v1/deployment")).bearer_auth(token))
             .await
             .map(Some)
     }
@@ -236,7 +262,7 @@ impl Source {
 
     /// The tenant chain's published signing keys, as a verifier's key ring.
     pub async fn keys(&self) -> Result<KeyRing, SourceError> {
-        let body = self.send(self.http.get(self.url("/v1/audit/keys"))).await?;
+        let body = self.send(self.http().get(self.url("/v1/audit/keys"))).await?;
         key_ring(&body).map_err(SourceError::Shape)
     }
 
@@ -245,7 +271,7 @@ impl Source {
     pub async fn live_revocations(&self) -> Option<Result<Value, SourceError>> {
         let token = self.control_token()?;
         Some(
-            self.send(self.http.get(self.url("/v1/revocations")).bearer_auth(token))
+            self.send(self.http().get(self.url("/v1/revocations")).bearer_auth(token))
                 .await,
         )
     }
@@ -273,10 +299,35 @@ impl Source {
     pub async fn resolve_escalation(&self, id: &str, resolution: &str, reason: &str) -> Result<Value, SourceError> {
         let token = self.require_control()?;
         self.send(
-            self.http
+            self.http()
                 .post(self.url(&format!("/v1/escalations/{}/resolve", encode(id))))
                 .bearer_auth(token)
                 .json(&json!({"resolution": resolution, "reason": reason})),
+        )
+        .await
+    }
+
+    /// Request independent recovery of the incident and exact proof reviewed.
+    pub async fn recover_workload(
+        &self,
+        id: &str,
+        revision: u64,
+        generation: u64,
+        reason: &str,
+        request: &AuditEntry,
+    ) -> Result<Value, SourceError> {
+        let token = self.require_control()?;
+        let link = contextos_audit::incident::provenance::RecordRef::from(request);
+        let mut body =
+            json!({"expected_revision":revision,"executor_generation":generation,"reason":reason,"tower_review":link});
+        if request.payload["workload_review"]["tower_policy"].is_object() {
+            body["tower_approval"] = json!(request);
+        }
+        self.send(
+            self.http()
+                .post(self.url(&format!("/v1/escalations/{}/recover-workload", encode(id))))
+                .bearer_auth(token)
+                .json(&body),
         )
         .await
     }
@@ -290,7 +341,7 @@ impl Source {
             "/v1/revocations/restore"
         };
         self.send(
-            self.http
+            self.http()
                 .post(self.url(path))
                 .bearer_auth(token)
                 .json(&json!({"kind": kind, "target": target, "reason": reason})),

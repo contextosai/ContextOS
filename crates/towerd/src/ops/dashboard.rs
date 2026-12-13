@@ -2,6 +2,7 @@
 //!
 //! | Route | Role | Purpose |
 //! |---|---|---|
+//! | `GET /api/workload-alerts` | viewer | approaching and expired workload measurements |
 //! | `GET /api/dashboard` | viewer | held effects, denials, approvals waiting, waivers, policy drift, unreviewed break-glass, ceilings in use, evidence-chain health |
 
 use std::time::Duration;
@@ -27,7 +28,27 @@ where
     S: DocumentStore + 'static,
     L: AppendLog + 'static,
 {
-    Router::new().route("/api/dashboard", get(view::<S, L>))
+    Router::new()
+        .route("/api/dashboard", get(view::<S, L>))
+        .route("/api/workload-alerts", get(workloads::<S, L>))
+}
+
+async fn workloads<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
+    caller(&t, &headers, "viewer")?;
+    let mut sources = std::collections::BTreeMap::new();
+    for item in t.sources.listed() {
+        sources.insert(item.source.id().to_owned(), item.collecting && !item.paused);
+    }
+    for id in t.source_admin.unavailable().into_keys() {
+        sources.insert(id, false);
+    }
+    let fleet = t.fleet.read().await;
+    ok(crate::fleet::workloads::alerts(
+        &fleet,
+        &sources,
+        &crate::collector::wall_clock(),
+        super::sources::stale_after(&t),
+    ))
 }
 
 /// Each source's shared ceilings and how full they are, read live.

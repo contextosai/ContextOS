@@ -16,6 +16,9 @@ use crate::fleet::{Fleet, hour_index};
 
 /// What an escalation hands to a human, from its reason codes.
 fn kind(raw: &Value) -> &'static str {
+    if raw["quarantine"].is_object() {
+        return "workload_quarantine";
+    }
     let reasons = raw["reason_codes"].as_array();
     if reasons.is_some_and(|r| r.iter().any(|c| c == "outcome_missed")) {
         "outcome_missed"
@@ -63,6 +66,17 @@ pub fn item(source: &str, raw: &Value, fleet: &Fleet, declarations: &Value, now:
         "source": source,
         "escalation_id": raw["escalation_id"],
         "kind": kind(raw),
+        "workload_review": raw["workload_review"].as_object().map(|_| json!({
+            "state":raw["workload_review"]["state"].as_str(),
+            "verified_kid":raw["workload_review"]["verified_kid"].as_str(),
+            "measured_at":raw["workload_review"]["measured_at"].as_str(),
+            "expires_at":raw["workload_review"]["expires_at"].as_str(),
+            "statement_sha256":raw["workload_review"]["statement_sha256"].as_str(),
+            "revision":raw["workload_review"]["revision"].as_u64(),
+            "executor_generation":raw["workload_review"]["executor_generation"].as_u64(),
+            "tower_policy":raw["workload_review"].get("tower_policy").and_then(|p|
+                serde_json::from_value::<contextos_audit::incident::provenance::ApprovalPolicy>(p.clone()).ok()),
+        })),
         "run_id": raw["run_id"],
         "trace_id": raw["trace_id"],
         "operation_id": raw["operation_id"],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { facets, resolvable, urgency, waited } from "./inbox";
+import { facets, recoverable, resolvable, urgency, waited } from "./inbox";
 import type { InboxItem } from "./types";
 
 const item = (over: Partial<InboxItem>): InboxItem => ({
@@ -60,5 +60,31 @@ describe("resolvable", () => {
     expect(resolvable(item({ can_resolve: false }), "risk-a")).toBe(false);
     expect(resolvable(item({ agent: null }), "risk-a")).toBe(false);
     expect(resolvable(item({}), undefined)).toBe(false);
+  });
+});
+
+describe("recoverable", () => {
+  const proof = {
+    state: "review_required" as const, revision: 1, executor_generation: 2,
+    verified_kid: "platform", statement_sha256: "sha256:abc",
+    measured_at: "2026-10-21T10:01:00Z", expires_at: "2026-10-21T10:06:00Z",
+  };
+  const incident = item({ kind: "workload_quarantine", owner: "owner", workload_review: proof });
+
+  it("requires an independent operator and an attributed incident with a control key", () => {
+    expect(recoverable(incident, "ops", true)).toBe(true);
+    expect(recoverable(incident, "owner", true)).toBe(false);
+    expect(recoverable(incident, "risk", false)).toBe(false);
+    expect(recoverable({ ...incident, can_resolve: false }, "ops", true)).toBe(false);
+    expect(recoverable({ ...incident, agent: null }, "ops", true)).toBe(false);
+    expect(recoverable({ ...incident, kind: "policy" }, "ops", true)).toBe(false);
+  });
+
+  it("requires a complete proof ready for review", () => {
+    for (const state of ["awaiting_measurement", "unverified", "not_running"] as const) {
+      expect(recoverable({ ...incident, workload_review: { ...proof, state } }, "ops", true)).toBe(false);
+    }
+    expect(recoverable({ ...incident, workload_review: null }, "ops", true)).toBe(false);
+    expect(recoverable({ ...incident, workload_review: { ...proof, statement_sha256: null } }, "ops", true)).toBe(false);
   });
 });

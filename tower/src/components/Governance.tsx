@@ -5,6 +5,8 @@
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { ReleaseRefusals, type ReleaseHistory } from "./ReleaseRefusals";
+import { WorkloadRenewals, type RenewalHistory } from "./WorkloadRenewals";
 import { n } from "../lib/format";
 import { Card, Empty, ErrorNote, HBars, Kpi } from "./ui";
 
@@ -28,6 +30,8 @@ export interface Dashboard {
   break_glass_unreviewed: number;
   evidence: { sources: number; broken: number; chains: { source: string; behind: number; broken: boolean }[] };
   ceilings: Ceiling[];
+  release_refusals?: ReleaseHistory;
+  workload_renewals?: RenewalHistory;
 }
 
 /** Ceilings at or above this share of their limit are flagged. */
@@ -76,6 +80,8 @@ export function Governance() {
           )}
         </Card>
       </div>
+      <ReleaseRefusals history={d.release_refusals} />
+      <WorkloadRenewals history={d.workload_renewals} />
       {d.held_effects.agents.length > 0 && (
         <Card title="Agents with held effects">
           <ul className="small">
