@@ -35,7 +35,7 @@ fencing, adapters and shared business guarantees as an opt-in runtime extension.
 The [research and strategy](docs/research/2026-10-22-value-proposition.md) explain the
 chosen opportunity, competing approaches and unvalidated assumptions.
 
-> Status: alpha. APIs and storage formats are evolving; hardening and performance work continue. The current version is [v0.1.0-alpha.26](docs/releases/v0.1.0-alpha.26.md). Evaluate the runtime against your workflow before production use. See [docs/PLAN.md](docs/PLAN.md), the [security policy](SECURITY.md), and [deployment guidance](docs/GUIDE.md).
+> Status: alpha. APIs and storage formats are evolving; hardening and performance work continue. This source tree prepares [v0.1.0-alpha.27](docs/releases/v0.1.0-alpha.27.md). Evaluate the runtime against your workflow before production use. See [docs/PLAN.md](docs/PLAN.md), the [security policy](SECURITY.md), and [deployment guidance](docs/GUIDE.md).
 
 ## Where it applies
 
@@ -230,6 +230,13 @@ for vulnerabilities.
   [verify the incident offline](docs/INCIDENT_EVIDENCE.md), including the
   Tower account and role that approved the exact runtime release, without
   sharing unrelated payloads.
+- [Activate release policy across replicas](docs/RELEASE_EVALUATIONS.md#activate-a-policy-across-replicas)
+  and check [private evaluation reports](docs/RELEASE_EVALUATIONS.md#archive-the-private-report-and-verify-it-offline)
+  against trusted receipts. A [Kubernetes verifier](integrations/kubernetes-verifier/README.md)
+  binds pod identity to signed build provenance.
+- [Check coverage](docs/COVERAGE.md) by comparing provider records with
+  signed claims and outcomes. Exercise the [recovery drill](examples/evaluation-loop/README.md)
+  or try [OPA and Envoy](integrations/opa-envoy/README.md) in front of the gateway.
 - **Peer work coordination**: an optional root-owned task board with dependency
   discovery, atomic leased claims and recovery across admitted peers. Task reports
   remain advisory; [limits and trust boundaries](docs/PEER_COORDINATION.md) apply.

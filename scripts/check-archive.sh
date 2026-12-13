@@ -11,6 +11,7 @@ tar xzf "$WORK/contextos-check.tar.gz" -C "$WORK/unpacked"
 cd "$WORK/unpacked/contextos-check"
 # Every path the README's "Govern your own agent" section names ships.
 for path in examples/dev-server.sh examples/support-refund/requests/run.json bindings/python/README.md \
+    docs/COVERAGE.md integrations/kubernetes-verifier/verifier.py integrations/opa-envoy/demo.py \
     docs/GLOSSARY.md docs/integrations/README.md docs/RELEASE_EVALUATIONS.md docs/WORKLOAD_ATTESTATION.md docs/INCIDENT_EVIDENCE.md; do
   [ -e "$path" ] || { echo "release archive lacks $path" >&2; exit 1; }
 done
@@ -18,7 +19,8 @@ done
 env -u CTX -u CONTEXTOS_BIN PATH="/usr/bin:/bin" ./examples/support-refund/check_packs.sh
 env -u CTX -u CONTEXTOS_BIN PATH="/usr/bin:/bin" ./examples/evaluation-loop/run.sh
 if PATH="/usr/bin:/bin" command -v openssl >/dev/null; then
-  env -u CTX -u CONTEXTOS_BIN PATH="/usr/bin:/bin" ./examples/evaluation-loop/run.sh --workload
+  env -u CTX -u CONTEXTOS_BIN PATH="/usr/bin:/bin" ./examples/evaluation-loop/run.sh --workload --report "$WORK/drill.json"
+  python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["matches"] == r["provider_calls"] == r["duplicate_claims_detected"] == 1' "$WORK/drill.json"
 fi
 env -u CTX -u CONTEXTOS_BIN PATH="/usr/bin:/bin" ./examples/shared-guarantees/run.sh
 env -u CTX -u CONTEXTOS_BIN PATH="/usr/bin:/bin" ./bin/ctx audit-verify \
