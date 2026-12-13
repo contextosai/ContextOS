@@ -41,7 +41,7 @@ async fn connect(dir: &Path, url: &str) -> tokio_rustls::client::TlsStream<tokio
     roots
         .add(CertificateDer::from_pem_file(dir.join("server-ca.pem")).unwrap())
         .unwrap();
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)
@@ -249,4 +249,11 @@ async fn the_peer_identity_comes_from_the_certificate_never_from_the_client() {
         .await
         .unwrap();
     assert_eq!(forged, "none");
+}
+
+// The ring provider is deprecated in rustls 0.23.48 (no post-quantum key exchange);
+// the tests match the provider the server uses.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
