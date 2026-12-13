@@ -26,6 +26,10 @@ one simulated refund. Both issuers run inside the example process.
 
 ## Decide who can vouch for a release
 
+The [Kubernetes verifier](../integrations/kubernetes-verifier/README.md)
+provides an independent issuer using mutual TLS, pod identity and a signed
+build statement. It includes an SDK callback for admission and renewal.
+
 The platform verifier must independently identify the workload, establish
 which release is running, and authenticate its control of the certificate
 key. For example, use a trusted node service that validates the workload
