@@ -28,6 +28,16 @@ After a signed handoff only the new client can send the simulated refund. The te
 old client lost access and finishes the original run. It uses a synthetic
 verifier in the test process.
 
+The workload drill activates the tenant release policy and records signed
+private evaluation reports. It rejects altered case contents, compares
+the single payment observed by the test provider with the verified audit
+export and detects an extra observation reusing that claim. The optional
+`--report` flag creates a new JSON file only after all checks pass.
+
+```sh
+./examples/evaluation-loop/run.sh --workload --report drill.json
+```
+
 From the repository or release archive root:
 
 ```sh
