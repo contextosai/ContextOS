@@ -45,6 +45,46 @@ Configuration validation rejects conflicting version pins and empty evaluator
 intersections. Any independent evaluator may report by default, any version
 counts without a pin, and evidence has no expiry without a lifetime.
 
+## Activate a policy across replicas
+
+Upgrade every runtime first. Stop old binaries and use one protected store.
+Before activation, version 0 is unmanaged. Each replica still decides from
+local settings. Pause traffic until every replica has been checked.
+
+1. Query `GET /v1/deployment` directly on each instance as the tenant. Review
+   the actual configuration, including the evaluator, workload and Tower keys.
+   Compare `release_policy.local_sha256` with the approved candidate. It covers
+   the tenant, release rules in configured order, suites requiring signatures,
+   relevant signers, workload verifier settings, reviewers and Tower trust.
+   Other gateway settings, packs and transport credentials have separate controls.
+2. On the candidate, use an independent credential with both `config` and
+   `control` and without `admit`, `dispatch` or `evaluate`. Send the approved
+   digest and active version to `POST /v1/agent-releases/policy`.
+
+   ```json
+   {"expected_version":0,"policy_sha256":"sha256:REPLACE_WITH_64_HEX_DIGITS","reason":"approved rollout"}
+   ```
+
+3. Confirm the new version and `active_sha256` on every replica. Only `matched`
+   instances should serve the tenant. Tower raises a critical finding for an
+   observed mismatch or unavailable policy. A load-balanced source only samples
+   the instance it reaches. Configure separate sources to inspect each replica.
+4. To rotate or roll back, stage the reviewed configuration and activate it
+   using the latest version. Every activation advances the version. There
+   is no reset to unmanaged mode. A conflict returns 409. On a lost response
+   or missing audit confirmation, re-read the active policy before retrying.
+
+Every upgraded runtime reads the shared pin even when its local release
+section is missing. A mismatch blocks admission, new model use, delegation,
+tool dispatch and evaluation submissions. Reconciliation and settlement
+remain available. A policy change between the final decision and an external
+send cannot recall that call. Holds, renewals and recovery commit against both
+the lifecycle and policy revisions. Original recovery restrictions still apply.
+Custom stores must implement the two-guard write. Protect the activation
+credential and the store against deletion and rollback. An authorized operator
+can explicitly activate a weaker configuration. Earlier binaries do not
+enforce this protocol.
+
 ## Record results and check readiness
 
 Give the reporting service `evaluate` without `admit` or `dispatch`. Use a

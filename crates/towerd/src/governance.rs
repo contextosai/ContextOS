@@ -17,6 +17,7 @@ use crate::authority::{self, Capability, Requirement};
 use crate::fleet::{AgentActivity, Fleet, Hour, hour_index};
 
 mod builtin;
+mod deployment;
 pub use builtin::builtin;
 mod behaviour;
 pub mod break_glass;
@@ -329,32 +330,7 @@ pub fn findings(fleet: &Fleet, views: &[AgentView], guardrails: &Value, waivers:
                 waiver: None,
             });
         }
-        for q in state.deployment["quarantined_tools"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(64)
-        {
-            let capability = q["capability_id"].as_str().unwrap_or("?");
-            out.push(Finding {
-                id: format!("tool_quarantined:{}:{capability}", state.id),
-                rule: "tool_quarantined".into(),
-                severity: "high",
-                agent: None,
-                source: Some(state.id.clone()),
-                title: format!("{capability} is quarantined in {}", state.id),
-                detail: format!(
-                    "Its upstream tool changed from the reviewed definition (since {}); calls are refused until it is \
-                     re-pinned or released, even if the provider changes it back.",
-                    q["since"].as_str().unwrap_or("?")
-                ),
-                remediation: "Review the upstream change. Re-pin the reviewed new definition (--pin-mcp-tools), or \
-                              release it with a reason (POST /v1/upstream/quarantine/release) if it was benign."
-                    .into(),
-                evidence: q.clone(),
-                waiver: None,
-            });
-        }
+        deployment::findings(&mut out, &state.id, &state.deployment);
     }
     out.extend(crate::spend::findings(&fleet.spend, now_hour));
     out.extend(lifecycle::findings(fleet, views));

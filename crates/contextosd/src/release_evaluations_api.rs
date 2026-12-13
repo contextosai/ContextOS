@@ -117,8 +117,55 @@ where
         .map_err(|_| unavailable())?;
     let mut response = json!({"release":release,"results":results});
     if let Some(agent) = agent {
+        if !gateway
+            .policy_matches(&caller.tenant_id)
+            .await
+            .map_err(|_| unavailable())?
+        {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "release_policy_mismatch",
+                "Use a replica running the active policy.",
+            ));
+        }
         response["gate"] =
             json!(gateway.assess_release(&caller.tenant_id, agent, by.unwrap_or_default(), &release, &results));
     }
     Ok(axum::Json(response).into_response())
+}
+
+/// A configuration reader alone cannot write, and an on-call controller alone
+/// cannot change the policy under which that controller can release holds.
+pub(crate) async fn activate<S, L>(
+    State(state): State<Arc<AppState<S, L>>>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> ApiResult
+where
+    S: DocumentStore + 'static,
+    L: AppendLog + 'static,
+{
+    use contextos_gateway::release_evaluations::cluster::ActivationError;
+    let caller = authorize(&state, &headers, Some("config"))?;
+    if !caller.has("control") || caller.has("dispatch") || caller.has("admit") || caller.has("evaluate") {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "policy_admin_required",
+            "Use an independent configuration and control principal.",
+        ));
+    }
+    let request = serde_json::from_value(parse_body(&state, &bytes)?).map_err(invalid)?;
+    match dispatch_gateway(&state)?
+        .activate_release_policy(&caller.tenant_id, &caller.principal_id, request)
+        .await
+    {
+        Ok(body) => Ok(axum::Json(body).into_response()),
+        Err(e @ ActivationError::Invalid) => Err(invalid(e)),
+        Err(e @ ActivationError::Conflict) => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "release_policy_conflict",
+            e.to_string(),
+        )),
+        Err(ActivationError::Unavailable(_)) => Err(unavailable()),
+    }
 }

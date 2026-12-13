@@ -3,6 +3,7 @@
 //! the declared artifact. The gateway neither executes suites nor attests running code.
 //! See the operator guide for freshness, identity, delegation and recovery semantics.
 
+pub mod cluster;
 mod gate;
 pub mod quarantine;
 pub mod renewal;

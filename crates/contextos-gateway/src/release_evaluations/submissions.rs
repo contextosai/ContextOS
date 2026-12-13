@@ -196,6 +196,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         proof: Option<&Attestation>,
     ) -> Result<Submission, Refusal> {
         result.validate()?;
+        if !self.policy_matches(tenant).await.map_err(GatewayError::from)? {
+            return Err(Refusal::Signature(super::cluster::MISMATCH));
+        }
         if evaluator.trim().is_empty() {
             return Err(Refusal::Invalid("an evaluator principal is required".into()));
         }

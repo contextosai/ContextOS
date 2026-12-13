@@ -339,6 +339,10 @@ where
             post(crate::quarantine_api::release::<S, L>),
         )
         .route(
+            "/v1/agent-releases/policy",
+            post(crate::release_evaluations_api::activate::<S, L>),
+        )
+        .route(
             "/v1/agent-releases/evaluations",
             post(crate::release_evaluations_api::record::<S, L>),
         )
