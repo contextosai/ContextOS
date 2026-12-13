@@ -25,6 +25,7 @@ separately.
 import asyncio
 import contextlib
 import functools
+import ssl
 from concurrent.futures import Executor
 from typing import Any, AsyncIterator, List, Optional
 
@@ -67,9 +68,10 @@ class AsyncClient(_Async):
 
     def __init__(self, base_url: str, token: str, timeout: float = 30.0, max_retries: int = 3,
                  executor: Optional[Executor] = None, *, allow_http: bool = False,
-                 check_server: bool = True):
+                 check_server: bool = True, tls_context: Optional[ssl.SSLContext] = None):
         super().__init__(
-            Client(base_url, token, timeout, max_retries, allow_http=allow_http, check_server=check_server),
+            Client(base_url, token, timeout, max_retries, allow_http=allow_http, check_server=check_server,
+                   tls_context=tls_context),
             executor,
         )
 
@@ -101,6 +103,11 @@ class AsyncRun(_Async):
 
     def __repr__(self) -> str:
         return f"Async{self._target!r}"
+
+    async def maintain_workload(self, verify, *, stop: asyncio.Event, on_event=None) -> None:
+        """Await verifier measurements until stopped. The optional event handler is synchronous."""
+        from .renewal import maintain_async
+        await maintain_async(self, verify, stop, on_event)
 
     async def call_tool(self, capability_id: str, args: dict, **options: Any) -> dict:
         return await self._call(self._target.call_tool, capability_id, args, **options)

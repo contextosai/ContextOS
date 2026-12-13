@@ -35,6 +35,7 @@ safe, but deciding to retry is the caller's.
 
 import contextlib
 import json
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -43,6 +44,7 @@ import uuid
 import warnings
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from .transport import opener, _retry_after
 from .errors import (_HTTP_ERRORS, _OUTCOMES, BudgetExhausted, ContextOSHTTPError, IncompatibleServer, ToolBlocked,
                      ToolFailed, ToolOutcome, ToolPaused, ToolRejected, VersionMismatchWarning, _pause_kind)
 from .envelope import operation_key, task_authorization, task_scope  # noqa: F401 (re-exported)
@@ -74,17 +76,6 @@ def _check_versions(deployment: Any, client_version: str) -> dict:
     return {"api_version": api, "runtime_version": runtime, "client_version": client_version}
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Refuses redirects: urllib would resend the bearer token to wherever one points."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_OPENER = urllib.request.build_opener(_NoRedirect())
-_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
-
-
 class Client:
     """A connection to one ``contextosd`` deployment, authenticated as one caller.
 
@@ -97,13 +88,8 @@ class Client:
     with ``VersionMismatchWarning``. ``check_server=False`` skips it."""
 
     def __init__(self, base_url: str, token: str, timeout: float = 30.0, max_retries: int = 3, *,
-                 allow_http: bool = False, check_server: bool = True):
-        parsed = urllib.parse.urlsplit(base_url)
-        if parsed.scheme not in ("https", "http") or not parsed.hostname:
-            raise ValueError("base_url must be an http(s) URL")
-        if parsed.scheme == "http" and parsed.hostname not in _LOOPBACK and not allow_http:
-            raise ValueError("base_url is plain http to a remote host: the token would travel in the clear; "
-                             "use https, or pass allow_http=True")
+                 allow_http: bool = False, check_server: bool = True, tls_context: Optional[ssl.SSLContext] = None):
+        self._opener = opener(base_url, allow_http, tls_context)
         self.base_url = base_url.rstrip("/")
         self._token = token
         self.timeout = timeout
@@ -127,7 +113,7 @@ class Client:
         for attempt in range(self.max_retries + 1):
             request = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
-                with _OPENER.open(request, timeout=self.timeout) as response:
+                with self._opener.open(request, timeout=self.timeout) as response:
                     payload = response.read()
                     return json.loads(payload) if payload else None
             except urllib.error.HTTPError as error:
@@ -171,6 +157,14 @@ class Client:
         """A handle on an existing run, at its current generation (no takeover)."""
         status = self.request("GET", f"/v1/runs/{_quote(run_id)}")
         return Run(self, run_id, trace_id, status["executor_generation"], principal_chain, status)
+
+    def workload_status(self, run_id: str) -> dict:
+        """Read the verified measurement and predecessor reference with the current leaf."""
+        return self.request("GET", f"/v1/runs/{_quote(run_id)}/workload")
+
+    def renew_workload(self, run_id: str, renewal: dict, generation: int) -> dict:
+        """Install the verifier's renewal over the successor certificate connection."""
+        return self.request("PUT", f"/v1/runs/{_quote(run_id)}/workload", renewal, generation=generation)
 
     def amend_task_authorization(self, run_id: str, expected_revision: int, task: dict,
                                  generation: Optional[int] = None) -> dict:
@@ -550,6 +544,22 @@ class Run:
     def status(self) -> dict:
         return self.client.request("GET", self._path())
 
+    def workload_status(self) -> dict:
+        return self.client.workload_status(self.run_id)
+
+    def workload_schedule(self) -> dict:
+        """Read the runtime's renewal plan for the generation held by this handle."""
+        return self.client.request("GET", self._path("/workload/schedule"), generation=self.executor_generation)
+
+    def maintain_workload(self, verify, *, stop, on_event=None) -> None:
+        """Run the same-certificate renewal loop until the threading.Event is set."""
+        from .renewal import maintain
+        maintain(self, verify, stop, on_event)
+
+    def renew_workload(self, renewal: dict) -> dict:
+        """Refresh this executor's measurement. For a new leaf use the successor Client."""
+        return self.client.renew_workload(self.run_id, renewal, self.executor_generation)
+
     def take_over(self) -> "Run":
         """Takes the run over from whichever executor held it; the old one becomes stale."""
         current = self.status()["executor_generation"]
@@ -576,19 +586,6 @@ def _outcome(response: dict) -> dict:
     if status in ("ok", "completed"):
         return result.get("output") or {}
     raise _OUTCOMES.get(status, ToolOutcome)(result, report)
-
-
-def _retry_after(header: Optional[str], attempt: int) -> float:
-    fallback = min(0.2 * 2 ** attempt, 5.0)
-    if not header:
-        return fallback
-    try:
-        seconds = float(header)
-    except ValueError:
-        return fallback
-    if seconds != seconds or seconds <= 0.0 or seconds == float("inf"):
-        return fallback
-    return min(seconds, 30.0)
 
 
 def _quote(segment: str) -> str:

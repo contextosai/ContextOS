@@ -5,6 +5,8 @@ import importlib.util
 import io
 import json
 import pathlib
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -101,9 +103,17 @@ class NodePackageTest(unittest.TestCase):
             for name in manifest["files"]:
                 self.assertTrue((out / name).is_file(), name)
             # Every relative import resolves inside the package.
-            client = (out / "client.mjs").read_text()
-            self.assertNotIn('from "./', client)
-            self.assertNotIn('from "../', client)
+            for module in out.glob("*.mjs"):
+                for spec in re.findall(r'^(?:import|export)\b[^;\n]*\bfrom "([^"]+)"', module.read_text(), re.M):
+                    if spec.startswith("node:"):
+                        continue
+                    self.assertTrue(spec.startswith("./"), spec)
+                    self.assertIn(spec[2:], manifest["files"])
+                    self.assertTrue((out / spec).is_file())
+            if node := shutil.which("node"):
+                subprocess.run([node, "--input-type=module", "--eval",
+                                'import { Client, ToolPaused, operationKey } from "./client.mjs";'],
+                               cwd=out, check=True)
 
 
 if __name__ == "__main__":

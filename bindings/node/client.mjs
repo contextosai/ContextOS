@@ -11,7 +11,11 @@
 // unknown outcome to reconcile — never retry blindly), ToolBlocked, ToolRejected,
 // ToolFailed. Only requests the server did not process (429, 503) are retried.
 
-import { createHash } from "node:crypto";
+import { ContextOSHTTPError, HTTP_ERRORS, outcome } from "./errors.mjs";
+import { maintain } from "./renewal.mjs";
+import { operationKey } from "./envelope.mjs";
+export { ContextOSHTTPError, BudgetExhausted, ToolOutcome, ToolPaused, ToolBlocked, ToolRejected, ToolFailed } from "./errors.mjs";
+export { operationKey, taskScope, taskAuthorization } from "./envelope.mjs";
 
 export const GENERATION_HEADER = "ContextOS-Executor-Generation";
 // On a model request, these tell a metering LLM gateway which reservation to settle with
@@ -47,67 +51,6 @@ export function checkVersions(deployment, clientVersion = CLIENT_VERSION) {
     warnVersion(`contextosd is release ${runtime}; this client is ${clientVersion}. Use the same release on both sides`);
   }
   return { apiVersion: api, runtimeVersion: runtime, clientVersion };
-}
-
-export class ContextOSHTTPError extends Error {
-  constructor(status, code, message, detail) {
-    super(`${status} ${code}: ${message}`);
-    this.status = status;
-    this.code = code;
-    this.detail = detail;
-  }
-}
-
-/** The run's budget cannot fit a model-call or replan reservation; `reasons` says which
- * limit. Stop the loop: retrying the same reservation cannot succeed. */
-export class BudgetExhausted extends ContextOSHTTPError {
-  get reasons() {
-    return Array.isArray(this.detail) ? this.detail : [];
-  }
-}
-const HTTP_ERRORS = { budget_exhausted: BudgetExhausted };
-
-export class ToolOutcome extends Error {
-  constructor(result, report) {
-    const reasons = report.reason_codes ?? [];
-    super(`${result.status}: ${reasons.join(", ") || result.error || ""}`);
-    this.result = result;
-    this.report = report;
-    this.status = result.status;
-    this.reasonCodes = reasons;
-    this.obligations = report.obligations ?? [];
-    this.operationId = report.operation_id ?? null;
-  }
-}
-export class ToolPaused extends ToolOutcome {
-  /** What the pause waits on; see client.d.ts. */
-  get kind() {
-    const { obligations: o, reasonCodes: r } = this;
-    if (o.includes("await_approval")) return "approval";
-    if (o.includes("provide_requested_input")) return "input";
-    if (o.includes("reconcile_effect_before_retry")) return "unknown_outcome";
-    if (r.includes("retry_unsafe") || o.includes("reconcile_existing_operation")) return "duplicate";
-    return "other";
-  }
-  get inputRequests() {
-    return this.result.output?.result?.inputRequests ?? null;
-  }
-  /** For a `duplicate` whose operation was already applied: its id, outcome and the
-   * recorded observation it rests on. Stop retrying and use that result. */
-  get appliedOperation() {
-    return this.result.metadata?.applied_operation ?? null;
-  }
-}
-export class ToolBlocked extends ToolOutcome {}
-export class ToolRejected extends ToolOutcome {}
-export class ToolFailed extends ToolOutcome {}
-
-const OUTCOMES = { paused: ToolPaused, blocked: ToolBlocked, rejected: ToolRejected, failed: ToolFailed };
-
-function outcome(response) {
-  const { result, report } = response;
-  if (result.status === "ok" || result.status === "completed") return result.output ?? {};
-  throw new (OUTCOMES[result.status] ?? ToolOutcome)(result, report);
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -207,6 +150,15 @@ export class Client {
     const agent = context.agent?.agent_id;
     return new Run(this, admitted.run_id, context.trace_id ?? "", admitted.executor_generation,
       principalChain ?? (agent ? [{ kind: "agent", id: agent }] : []), admitted);
+  }
+
+  workloadStatus(runId) {
+    return this.request("GET", `/v1/runs/${segment(runId)}/workload`);
+  }
+
+  /** Use the successor mTLS connection when changing certificates. */
+  renewWorkload(runId, renewal, generation) {
+    return this.request("PUT", `/v1/runs/${segment(runId)}/workload`, { body: renewal, generation });
   }
 
   /** A handle on an existing run at its current generation (no takeover). */
@@ -351,32 +303,6 @@ export class Client {
       cursor = batch.next;
     }
   }
-}
-
-/** The operation key of a call that changes something and names no key: a digest of
- * the capability and its canonical arguments, so the same call re-sent (a retried step,
- * a call re-sent once its approval is granted) is the same operation and cannot apply
- * twice. Identical calls that are distinct effects (two equal top-ups) need keys of
- * their own. */
-export function operationKey(capabilityId, args) {
-  const canonical = (value) => {
-    if (typeof value === "number" && !Number.isFinite(value)) {
-      throw new RangeError("operationKey cannot canonicalize non-finite numbers");
-    }
-    if (Array.isArray(value)) {
-      return `[${value.map((item) => (item === undefined || typeof item === "function" || typeof item === "symbol" ? "null" : canonical(item))).join(",")}]`;
-    }
-    if (value && typeof value === "object") {
-      const entries = Object.keys(value)
-        .sort()
-        .filter((k) => value[k] !== undefined && typeof value[k] !== "function" && typeof value[k] !== "symbol")
-        .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`);
-      return `{${entries.join(",")}}`;
-    }
-    return JSON.stringify(value);
-  };
-  const digest = createHash("sha256").update(canonical({ capability: capabilityId, arguments: args })).digest("hex");
-  return `call:${digest.slice(0, 32)}`;
 }
 
 export class Run {
@@ -605,6 +531,22 @@ export class Run {
     }
   }
 
+  workloadStatus() {
+    return this.client.workloadStatus(this.runId);
+  }
+
+  workloadSchedule() {
+    return this.client.request("GET", this.#path("/workload/schedule"), { generation: this.executorGeneration });
+  }
+
+  maintainWorkload(verify, options) {
+    return maintain(this, verify, options);
+  }
+
+  renewWorkload(renewal) {
+    return this.client.renewWorkload(this.runId, renewal, this.executorGeneration);
+  }
+
   status() {
     return this.client.request("GET", this.#path());
   }
@@ -634,37 +576,4 @@ export function governedTool(run, capabilityId, { approvalMode = "read_only", id
     approvalMode, evidenceRefs, idempotencyKey: idempotencyKey ? idempotencyKey(args) : null,
     toolCallId: toolCallId ? toolCallId(args) : undefined,
   });
-}
-
-/**
- * One `AuthorityGrant` scope for a task authorization: this capability, on these
- * resources, to these destinations, up to `amount` = `[minorUnits, currency]`.
- */
-export function taskScope(rootRunId, purposeId, capabilityId, {
-  resources = [], destinations = [], classification = "CONFIDENTIAL", amount, argumentConstraints = [],
-} = {}) {
-  const scope = {
-    root_run_id: rootRunId, purpose_ids: [purposeId], capability_ids: [capabilityId],
-    resource_ids: [...resources], destination_ids: [...destinations], classification_labels: [classification],
-    argument_constraints: [...argumentConstraints],
-  };
-  if (amount) scope.amount_ceiling = { minor_units: amount[0], currency: amount[1] };
-  return scope;
-}
-
-/**
- * What the principal authorized for a run, for `admit(body)` as
- * `body.task_authorization`. Effects outside every scope are refused
- * (`outOfScope: "deny"`) or wait for an exact approval (`"ask"`, thrown as
- * `ToolPaused` with `kind === "approval"`).
- */
-export function taskAuthorization(issuedBy, scopes, { outOfScope = "deny", readOnly = "allow", confirmationRef, maxEffects, amountTotal } = {}) {
-  const task = { issued_by: issuedBy, scopes, out_of_scope: outOfScope, read_only: readOnly };
-  if (confirmationRef) task.confirmation_ref = confirmationRef;
-  // Bounds on the task as a whole, across all its effects.
-  const limits = {};
-  if (maxEffects !== undefined) limits.max_effects = maxEffects;
-  if (amountTotal) limits.amount_total = { minor_units: amountTotal.minorUnits, currency: amountTotal.currency };
-  if (Object.keys(limits).length) task.limits = limits;
-  return task;
 }

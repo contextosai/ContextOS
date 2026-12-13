@@ -23,9 +23,9 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PY_SOURCES = ["__init__.py", "client.py", "errors.py", "aio.py", "envelope.py", "governed.py", "replay.py",
+PY_SOURCES = ["__init__.py", "client.py", "transport.py", "renewal.py", "errors.py", "aio.py", "envelope.py", "governed.py", "replay.py",
               "integrations/__init__.py", "integrations/langgraph.py", "integrations/openai_agents.py"]
-NODE_SOURCES = ["client.mjs", "client.d.ts"]
+NODE_SOURCES = ["client.mjs", "client.d.ts", "errors.mjs", "envelope.mjs", "renewal.mjs"]
 LEGAL = ["LICENSE", "NOTICE"]
 REPOSITORY = "https://github.com/contextosai/ContextOS"
 # Wheel members get a fixed time so the same source gives the same bytes.
