@@ -328,6 +328,8 @@ pub enum Command {
     },
     /// Sign a release evaluation for submission, or export the evaluator public key.
     EvaluationSign(crate::evaluation_sign::Options),
+    /// Match independent tool and model observations to a signed tenant export.
+    Coverage(crate::coverage::Options),
     /// Verify an archived evaluation and case manifest using independent trust inputs.
     EvaluationVerify(crate::evaluation_report::Options),
     /// Sign independently verified workload claims, or export the verifier public key.

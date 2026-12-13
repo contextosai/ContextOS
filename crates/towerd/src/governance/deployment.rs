@@ -5,12 +5,16 @@ pub(super) fn findings(out: &mut Vec<Finding>, id: &str, deployment: &Value) {
     let policy = &deployment["release_policy"];
     if matches!(policy["state"].as_str(), Some("mismatch" | "unavailable")) {
         out.push(Finding {
-            id:format!("release_policy_drift:{id}"),rule:"release_policy_drift".into(),
-            severity:"critical",agent:None,source:Some(id.to_owned()),
-            title:format!("Release policy cannot be confirmed on {id}"),
-            detail:"The observed replica cannot verify the active release policy. New governed work is blocked.".into(),
-            remediation:"Check shared storage and compare the replica's release settings with the approved digest. Route work to a matching replica.".into(),
-            evidence:policy.clone(),waiver:None,
+            id: format!("release_policy_drift:{id}"),
+            rule: "release_policy_drift".into(),
+            severity: "critical",
+            agent: None,
+            source: Some(id.to_owned()),
+            title: format!("Release policy cannot be confirmed on {id}"),
+            detail: "This replica cannot verify its release policy. New governed work is blocked.".into(),
+            remediation: "Check shared storage and route work to a replica with the approved digest.".into(),
+            evidence: policy.clone(),
+            waiver: None,
         });
     }
     for q in deployment["quarantined_tools"]
@@ -21,12 +25,12 @@ pub(super) fn findings(out: &mut Vec<Finding>, id: &str, deployment: &Value) {
     {
         let capability = q["capability_id"].as_str().unwrap_or("?");
         out.push(Finding {
-            id: format!("tool_quarantined:{}:{capability}", id),
+            id: format!("tool_quarantined:{id}:{capability}"),
             rule: "tool_quarantined".into(),
             severity: "high",
             agent: None,
             source: Some(id.to_owned()),
-            title: format!("{capability} is quarantined in {}", id),
+            title: format!("{capability} is quarantined in {id}"),
             detail: format!(
                 "Its upstream tool changed from the reviewed definition (since {}); calls are refused until it is \
                      re-pinned or released, even if the provider changes it back.",
