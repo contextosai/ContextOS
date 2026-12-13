@@ -171,7 +171,14 @@ pub fn url_host(url: &str) -> Option<String> {
     (!host.is_empty() && !host.contains('/')).then(|| host.to_ascii_lowercase())
 }
 
-pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
+pub(super) fn analyze(
+    simple: &Simple,
+    ctx: &Context<'_>,
+    cwd: &Path,
+    out: &mut Analysis,
+    facts: &mut Facts,
+    depth: usize,
+) {
     let args = &simple.argv;
     let mut dir = cwd.to_path_buf();
     let mut i = 1;
@@ -186,17 +193,7 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
         }
         if t == "-c" {
             if let Some(setting) = args.get(i + 1) {
-                let lower = setting.text.to_ascii_lowercase();
-                if lower.starts_with("core.hookspath") {
-                    out.op(OpKind::GitSkipHooks, Some(setting.text.clone()), Evidence::Declared);
-                }
-                if lower.starts_with("core.sshcommand")
-                    || lower.starts_with("core.fsmonitor")
-                    || lower.starts_with("alias.")
-                {
-                    out.op(OpKind::DynamicCode, Some(setting.text.clone()), Evidence::Unresolved);
-                    out.unresolved(format!("git -c {} runs a configured command", setting.text));
-                }
+                super::inject::git_config(setting, ctx, cwd, out, depth);
             }
             i += 2;
             continue;
@@ -223,6 +220,7 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
         })
     };
     let root = repository_root(&dir);
+    super::inject::git_transport(&sub.text, &rest, ctx, cwd, out, depth);
     match sub.text.as_str() {
         "push" => push(&rest, ctx, root.as_deref(), out),
         "commit" | "merge" | "rebase" | "am" | "cherry-pick" | "revert" => {

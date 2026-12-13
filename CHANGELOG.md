@@ -26,6 +26,14 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   `report_evidence: None` for legacy results. `EvaluationRule` and
   `SuiteRequirement` gain `require_report`, which defaults to false.
 
+- Under the `high_assurance` profile, a script, build tool or program file whose code
+  the hook does not read (`./build.sh`, `make`, `python app.py`, `awk -f prog.awk`)
+  is denied unless the executor confines such code (`[executor] route = "shell"`
+  with a confinement or wrapper). New `[rules] opaque_script` sets the verdict
+  explicitly (`"deny"` or `"ask"` for a `managed` fleet that wants it); `individual`
+  and `managed` keep allowing it by default. Code given inline on standard input or a
+  descriptor (`awk -f /dev/stdin <<< …`, `make -f /dev/stdin`) is now analysed in
+  every profile.
 - `ctx endpoint verify` evidence is recorded by the decider (the endpoint service, or
   the hook process) and bound to the agent version, hook settings, policy and decider
   version; it goes stale when any of them changes. `posture/probe.json` from earlier
@@ -98,6 +106,33 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 
 ### Fixed
 
+- Shell analysis gaps from an independent review: commands a program starts were
+  allowed with no operation recorded. Each is now decided as the command it runs:
+  - a wrapper given a whole command as one word (`nohup 'rm -rf ~/'`, `timeout 5
+    '…'`, `nice`, `env`, `setsid`, `busybox` …), and `watch`, which runs its words
+    with `sh -c`;
+  - `awk -f`/`--file` and `sed -f`/`--file` reading standard input (a here-string or
+    here-document is read as the program; another file is opaque), and `make -f
+    /dev/stdin` recipes;
+  - a short option clustered behind other flags (`script -qec`, `script -qc'…'`,
+    `su -lc`, `rsync -avze`), and `tar --checkpoint-action exec=…` as two words;
+  - `at` and `batch`, GNU `parallel`, `strace`, `ltrace`, `valgrind`, `torsocks`,
+    `proxychains`, `gdb --args` and `gdb -ex '!…'`/`shell`, and `git clone`/`fetch`/
+    `ls-remote` `--upload-pack` and `-u` (`git push --receive-pack` is now read too);
+  - `xargs -I{}`, `-i` and `--replace`: words holding the replacement string are
+    known only at run time (`xargs -I{} sh -c '{}'` asks);
+  - commands named in the environment (`GIT_PAGER`, `PAGER`, `EDITOR`, `VISUAL`,
+    `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `LESSOPEN` …, on the command, through `env` or
+    `export`), loader and interpreter injection (`LD_PRELOAD`,
+    `DYLD_INSERT_LIBRARIES`, `NODE_OPTIONS=--require`, `PERL5OPT`, `RUBYOPT`), files
+    a shell sources (`BASH_ENV`, `ENV`), and Git configuration that names commands
+    (`git -c core.pager`, `core.editor`, `core.sshCommand`, `core.fsmonitor`,
+    `alias.*='!…'`, `credential.helper='!…'`, `diff.external`, filters and drivers,
+    also through `GIT_CONFIG_KEY_n`);
+  - database clients' shell escapes: `psql` `\!`, `\o |`, `\g |` and `COPY …
+    PROGRAM`, `mysql`/`mariadb` `system`, `\!` and `pager`, `sqlite3` `.shell`,
+    `.system` and `.once |`, on the command line or standard input; `redis-cli --eval`
+    is recorded as an opaque script.
 - An executor ticket no longer runs after the approval it carried expired. Tickets
   carry an execution grant (`contextos.endpoint.execution_grant.v1`) instead of
   `approved: true`: the approval with its signature, bound to session, action,

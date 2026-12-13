@@ -307,6 +307,21 @@ are configured, every action but reads is denied. What the profiles do not provi
 agent still runs as the developer, so run it in a container or VM whose only route to
 credentials and the network is the executor.
 
+**Code the hook does not read.** A script, build tool or program file (`./build.sh`,
+`make`, `npm test`, `python app.py`, `awk -f prog.awk`) runs code the hook never
+sees. Under `high_assurance` it is denied unless the executor confines it
+(`[executor] route = "shell"` with a confinement or wrapper); `[rules]
+opaque_script` sets the verdict explicitly (a `managed` fleet can set `"deny"` or
+`"ask"`), and `individual` and `managed` allow it by default.
+The same limit covers persistence the analysis does not model: build and test
+commands run repository code, `npm config set script-shell`, `systemctl --user
+enable` and `cargo install --git` install code that runs later, and a hook or
+start-up file written outside the protected paths runs at the next use. The agent
+runs as the developer, so anything the developer's account can change it can
+change; confinement, not analysis, is the control for that. Likewise
+`verified_integration` shows the hooks were enforcing when verified; it is not proof
+against an agent, or a developer, that sets out to evade them.
+
 **Pin MCP servers.** `ctx endpoint mcp pin` records each configured server's launch
 configuration; a server whose configuration later changes is denied (`mcp_drift`)
 until pinned again.

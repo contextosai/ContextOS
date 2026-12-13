@@ -7,91 +7,11 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+use super::stdin::{Stdin, descriptor, opaque_file, stdin_code, stdin_path, stdin_script};
 use super::{Analysis, Context, Facts, display, identity, net::host_of, script_into};
 use crate::observation::{Evidence, OpKind, ResourceKind, Sink};
-use crate::paths::{Resolved, resolve};
-use crate::shell::{RedirOp, Simple, Word, parse};
-
-/// What a command reads on standard input.
-enum Stdin {
-    /// Text on its own line: a here-document body or a literal here-string.
-    Code(String),
-    /// A here-string known only at run time.
-    Dynamic,
-    /// A file redirected to it: `bash < script.sh`.
-    File(Word),
-    /// Whatever the pipeline or terminal gives it.
-    Other,
-}
-
-fn stdin_code(simple: &Simple) -> Stdin {
-    if let Some(body) = &simple.heredoc {
-        return Stdin::Code(body.clone());
-    }
-    let on_stdin = |r: &&crate::shell::Redirect| r.fd.is_none_or(|fd| fd == 0);
-    match simple
-        .redirects
-        .iter()
-        .rev()
-        .filter(on_stdin)
-        .find(|r| r.op != RedirOp::HereDoc)
-    {
-        Some(r) if r.op == RedirOp::HereString && r.target.dynamic => Stdin::Dynamic,
-        Some(r) if r.op == RedirOp::HereString => Stdin::Code(r.target.text.clone()),
-        Some(r) if matches!(r.op, RedirOp::In | RedirOp::ReadWrite) => Stdin::File(r.target.clone()),
-        _ => Stdin::Other,
-    }
-}
-
-/// `/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`: a file that is an open descriptor.
-pub(super) fn descriptor(path: &Resolved) -> bool {
-    [&path.lexical, &path.canonical].iter().any(|p| {
-        p.as_path() == Path::new("/dev/stdin")
-            || p.starts_with("/dev/fd")
-            || (p.starts_with("/proc") && p.components().any(|c| c.as_os_str() == "fd"))
-    })
-}
-
-/// A shell or `source` reading its script from a descriptor: standard input is read
-/// like `bash` reading it; another descriptor is only known at run time.
-pub(super) fn stdin_script(
-    simple: &Simple,
-    path: &Resolved,
-    ctx: &Context<'_>,
-    cwd: &Path,
-    out: &mut Analysis,
-    depth: usize,
-    facts: &mut Facts,
-) {
-    let stdin = [&path.lexical, &path.canonical]
-        .iter()
-        .any(|p| p.as_path() == Path::new("/dev/stdin") || p.ends_with("fd/0"));
-    if !stdin {
-        out.op(OpKind::DynamicCode, Some(display(path)), Evidence::Unresolved);
-        out.unresolved("a script is read from an open file descriptor");
-        return;
-    }
-    match stdin_code(simple) {
-        Stdin::Code(text) => run_script(&text, ctx, cwd, out, depth, facts),
-        Stdin::Dynamic => {
-            out.op(OpKind::DynamicCode, Some("here-string".into()), Evidence::Unresolved);
-            out.unresolved("a shell runs a here-string built at run time");
-        }
-        Stdin::File(word) => opaque_file(&word, ctx, cwd, out),
-        Stdin::Other => facts.executes_stdin = true,
-    }
-}
-
-/// A script file whose content the hook does not read.
-fn opaque_file(word: &Word, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
-    if word.dynamic {
-        out.op(OpKind::DynamicCode, Some(word.text.clone()), Evidence::Unresolved);
-        out.unresolved("a shell runs a script known only at run time");
-        return;
-    }
-    out.op(OpKind::OpaqueScript, Some(word.text.clone()), Evidence::Declared);
-    super::admin::script(&word.text, ctx, cwd, out);
-}
+use crate::paths::resolve;
+use crate::shell::{Simple, Word, parse};
 
 /// Reads `text` as a shell script run by this command.
 pub(super) fn run_script(
@@ -175,13 +95,6 @@ pub(super) fn shell(
     facts
 }
 
-fn stdin_path() -> Resolved {
-    Resolved {
-        lexical: "/dev/stdin".into(),
-        canonical: "/dev/stdin".into(),
-    }
-}
-
 /// `alias name='text'`: the text is read as the command it will run.
 pub(super) fn aliases(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, depth: usize) {
     for word in simple.argv.iter().skip(1) {
@@ -207,6 +120,8 @@ pub(super) fn su(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analy
             ..w.clone()
         }),
     });
+    // `su -lc 'cmd'`: `-c` behind other flags.
+    let script = script.or_else(|| crate::shell::option_clustered(simple, 'c'));
     let Some(script) = script else {
         return Facts::default();
     };
