@@ -16,6 +16,14 @@ pub(crate) fn verify(
     keys: &PathBuf,
     continues: Option<&PathBuf>,
 ) -> Result<(Value, Vec<AuditEntry>), Failure> {
+    verify_with_ring(entries, &trusted_keys(keys)?, continues)
+}
+
+pub(crate) fn verify_with_ring(
+    entries: &PathBuf,
+    ring: &KeyRing,
+    continues: Option<&PathBuf>,
+) -> Result<(Value, Vec<AuditEntry>), Failure> {
     let loaded = read(entries)?;
     let list = loaded.get("entries").cloned().unwrap_or(loaded);
     // Entries an audit sink delivered with masked payloads carry `"masked": {...}`;
@@ -36,6 +44,10 @@ pub(crate) fn verify(
         }
     }
     let chain: Vec<AuditEntry> = typed(list, "entries")?;
+    verify_entries(chain, &withheld, ring, continues)
+}
+
+pub(crate) fn trusted_keys(keys: &PathBuf) -> Result<KeyRing, Failure> {
     let mut ring = KeyRing::new();
     let published = read(keys)?;
     let list = published["keys"]
@@ -67,6 +79,15 @@ pub(crate) fn verify(
             None => ring.insert(kid, bytes),
         }
     }
+    Ok(ring)
+}
+
+fn verify_entries(
+    chain: Vec<AuditEntry>,
+    withheld: &[bool],
+    ring: &KeyRing,
+    continues: Option<&PathBuf>,
+) -> Result<(Value, Vec<AuditEntry>), Failure> {
     let anchor: Option<AuditEntry> = match continues {
         Some(path) => Some(typed(read(path)?, "anchor entry")?),
         None => None,
@@ -78,11 +99,11 @@ pub(crate) fn verify(
     }
     let unverified: Vec<u64> = chain
         .iter()
-        .zip(&withheld)
+        .zip(withheld)
         .filter(|(_, w)| **w)
         .map(|(e, _)| e.sequence)
         .collect();
-    match verify_chain_withheld(&chain, anchor.as_ref(), &ring, &withheld) {
+    match verify_chain_withheld(&chain, anchor.as_ref(), ring, withheld) {
         // The anchor is assumed, not checked: report it so a reader sees which
         // verified prefix the result rests on.
         Ok(()) => Ok((

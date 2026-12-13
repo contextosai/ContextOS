@@ -722,11 +722,39 @@
           },
           "type": "array"
         },
-        "min_cases": {
-          "description": "A pass counts only with at least this many cases. 0: any.",
+        "evaluators": {
+          "description": "Evaluator principal ids trusted for these suites. Omit for any independent evaluator.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true
+        },
+        "max_age_seconds": {
+          "description": "Maximum age from signed completion or, for unsigned reports, receipt. Omit for no expiry.",
           "format": "uint64",
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min_cases": {
+          "description": "Minimum cases in a passing suite. A pass always needs at least one case.",
+          "format": "uint64",
+          "maximum": 9007199254740991,
           "minimum": 0,
           "type": "integer"
+        },
+        "require_agent_id_match": {
+          "default": false,
+          "description": "Require the agent_release artifact id to equal the agent id.",
+          "type": "boolean"
         },
         "suite_versions": {
           "additionalProperties": {
@@ -746,6 +774,39 @@
       "required": [
         "agents",
         "suites"
+      ],
+      "type": "object"
+    },
+    "EvaluationSigner": {
+      "additionalProperties": false,
+      "properties": {
+        "evaluator": {
+          "description": "The authenticated evaluator principal.",
+          "type": "string"
+        },
+        "kid": {
+          "description": "The key id in the signed statement. Add a second key id during rotation.",
+          "type": "string"
+        },
+        "public_key": {
+          "description": "Ed25519 public key, base64url without padding.",
+          "type": "string"
+        },
+        "suite_id": {
+          "description": "The required, version-pinned suite this key may sign.",
+          "type": "string"
+        },
+        "tenant_id": {
+          "description": "The exact tenant allowed to submit with this key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "evaluator",
+        "suite_id",
+        "kid",
+        "public_key"
       ],
       "type": "object"
     },
@@ -1158,7 +1219,7 @@
             }
           ],
           "default": null,
-          "description": "Evaluation suites an agent release must have passed before its runs are admitted (see `contextos_gateway::release_evaluations`). Unset: off."
+          "description": "Evaluation suites required at admission, delegation, usage reservation and claim, and tool dispatch (see `contextos_gateway::release_evaluations`). Unset: off."
         },
         "require_completion_contracts": {
           "default": null,
@@ -1852,6 +1913,25 @@
             "$ref": "#/$defs/EvaluationRule"
           },
           "type": "array"
+        },
+        "signers": {
+          "description": "Naming a suite here requires signed results for it across all tenants.",
+          "items": {
+            "$ref": "#/$defs/EvaluationSigner"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "workload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkloadPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Require independent proof of each running release over mutual TLS."
         }
       },
       "required": [
@@ -2580,6 +2660,35 @@
       ],
       "type": "object"
     },
+    "TowerRecovery": {
+      "additionalProperties": false,
+      "properties": {
+        "keys": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Trusted Tower journal key ids mapped to Ed25519 public keys in unpadded base64url. Overlap keys briefly for rotation.",
+          "type": "object"
+        },
+        "max_age_seconds": {
+          "description": "Maximum elapsed seconds from Tower signature to runtime release.",
+          "format": "uint64",
+          "maximum": 300,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "source": {
+          "description": "Exact Tower source id for this runtime.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "max_age_seconds",
+        "keys"
+      ],
+      "type": "object"
+    },
     "TrustedPackKey": {
       "additionalProperties": false,
       "description": "One key trusted to sign packs.",
@@ -2735,6 +2844,78 @@
         "approval"
       ],
       "type": "string"
+    },
+    "WorkloadPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "description": "Deployment audience included in each signature.",
+          "type": "string"
+        },
+        "max_age_seconds": {
+          "description": "Upper bound on time since measurement, even when the verifier allows longer.",
+          "format": "uint64",
+          "maximum": 86400,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "quarantine_reviewers": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          "description": "Opt in per tenant to run quarantine on loss of trust. Names independent control principals allowed to recover.",
+          "type": "object"
+        },
+        "tower_recovery": {
+          "additionalProperties": {
+            "$ref": "#/$defs/TowerRecovery"
+          },
+          "description": "Require a signed Tower approval before releasing a tenant's quarantine. Each protected tenant names one control principal in quarantine_reviewers.",
+          "type": "object"
+        },
+        "verifiers": {
+          "description": "Tenant-specific keys. A tenant without a key cannot run.",
+          "items": {
+            "$ref": "#/$defs/WorkloadVerifier"
+          },
+          "maxItems": 256,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "audience",
+        "max_age_seconds",
+        "verifiers"
+      ],
+      "type": "object"
+    },
+    "WorkloadVerifier": {
+      "additionalProperties": false,
+      "properties": {
+        "kid": {
+          "description": "Key id scoped to the tenant. Configure overlapping ids to rotate.",
+          "type": "string"
+        },
+        "public_key": {
+          "description": "Independent Ed25519 verifier public key, base64url without padding.",
+          "type": "string"
+        },
+        "tenant_id": {
+          "description": "Exact tenant served by this verifier.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "kid",
+        "public_key"
+      ],
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",

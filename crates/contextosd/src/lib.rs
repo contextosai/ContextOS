@@ -168,6 +168,15 @@ pub fn deployment_summary(config: &Config) -> Value {
             "refuse_repeated_effects": config.guards.refuse_repeated_effects,
             "model_call_min_tokens": config.guards.model_call_min_tokens,
             "required_release_refs": config.required_release_refs(),
+            "release_evaluations": config.guards.release_evaluations.as_ref().map(|policy| json!({
+                "rules": policy.rules.len(),
+                "workload_max_age_seconds": policy.workload.as_ref().map(|p| p.max_age_seconds),
+                "tower_recovery_tenants": policy.workload.as_ref().map_or(0, |p| p.tower_recovery.len()),
+                "signed_suites": policy.signers.iter().map(|s| &s.suite_id).collect::<std::collections::BTreeSet<_>>().len(),
+                "expires": policy.rules.iter().filter(|rule| rule.max_age_seconds.is_some()).count(),
+                "evaluator_restricted": policy.rules.iter().filter(|rule| rule.evaluators.is_some()).count(),
+                "all_agents": policy.rules.iter().any(|rule| rule.agents.iter().any(|agent| agent == "*"))
+            })),
             "require_user_role": config.require_user_role(),
             "trust_supplied_memory": config.server.mode == config::Mode::Development || config.guards.trust_supplied_memory,
             "require_tool_schemas": config.guards.require_tool_schemas,
@@ -220,6 +229,13 @@ where
         if let Some(key) = retired.verifying_key() {
             keys.insert_retired(&retired.kid, key, &retired.retired_at);
         }
+    }
+    if let Some(workload) = dispatch
+        .as_ref()
+        .and_then(|d| d.release_evaluations.as_ref())
+        .and_then(|p| p.workload.as_ref())
+    {
+        workload.check_audit_keys(&keys)?;
     }
     let _ = &*STANDARD_PROFILE_REGISTRY;
     let audit = Arc::new(
@@ -290,6 +306,11 @@ where
                 std::time::Duration::from_secs(5),
             ));
             runtime.spawn(upstream_check::run(gateway.clone(), metrics.clone()));
+            runtime.spawn(governance_sweep::watch_workloads(
+                gateway.clone(),
+                leader.clone(),
+                tenants.clone(),
+            ));
             runtime.spawn(governance_sweep::run(
                 gateway.clone(),
                 metrics.clone(),

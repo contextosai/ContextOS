@@ -30,6 +30,7 @@
 
 mod idle;
 
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime};
@@ -260,15 +261,14 @@ pub async fn serve(
                     return;
                 }
             };
-            // The verified client certificate's SPIFFE id, for every request on it.
-            let peer_id = stream
-                .get_ref()
-                .1
-                .peer_certificates()
-                .and_then(<[_]>::first)
-                .and_then(crate::svid::spiffe_id);
+            // Both identifiers come exclusively from the authenticated TLS session.
+            let leaf = stream.get_ref().1.peer_certificates().and_then(<[_]>::first);
+            let peer_id = leaf.and_then(crate::svid::spiffe_id);
+            let certificate = leaf.map(|der| format!("sha256:{}", hex::encode(Sha256::digest(der.as_ref()))));
             let service = hyper_util::service::TowerToHyperService::new(idle::Counted {
-                app: app.layer(axum::Extension(crate::svid::PeerSpiffeId(peer_id))),
+                app: app
+                    .layer(axum::Extension(crate::svid::PeerSpiffeId(peer_id)))
+                    .layer(axum::Extension(crate::svid::PeerCertificate(certificate))),
                 activity: activity.clone(),
             });
             let connection = builder.serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(stream), service);

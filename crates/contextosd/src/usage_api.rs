@@ -78,6 +78,11 @@ fn usage_error(refusal: UsageRefusal) -> ApiError {
         UsageRefusal::Revoked(revoked) => {
             ApiError::new(StatusCode::FORBIDDEN, "revoked", revoked.message()).with_detail(json!([revoked.reason_code]))
         }
+        UsageRefusal::Release(reason) => ApiError::new(
+            StatusCode::FORBIDDEN,
+            reason,
+            "The agent release does not meet the required evaluations.",
+        ),
         UsageRefusal::Invalid => ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "usage_invalid",

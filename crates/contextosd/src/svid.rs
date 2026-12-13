@@ -25,6 +25,11 @@ use crate::auth::Caller;
 
 /// The internal header carrying a verified peer's SPIFFE ID.
 pub const PEER_HEADER: &str = "x-contextos-peer-spiffe-id";
+pub(crate) const CERT_HEADER: &str = "x-contextos-peer-cert-sha256";
+
+#[derive(Debug, Clone)]
+pub(crate) struct PeerCertificate(pub Option<String>);
+
 /// Mapped SPIFFE IDs at most.
 pub const MAX_MAPPED: usize = 1024;
 
@@ -44,6 +49,15 @@ pub fn spiffe_id(der: &rustls::pki_types::CertificateDer<'_>) -> Option<String> 
 /// Strips any client-sent peer header and sets it from the connection's verified
 /// identity (see the module documentation).
 pub async fn propagate(mut request: Request, next: Next) -> Response {
+    request.headers_mut().remove(CERT_HEADER);
+    if let Some(value) = request
+        .extensions()
+        .get::<PeerCertificate>()
+        .and_then(|p| p.0.as_deref())
+        .and_then(|s| HeaderValue::from_str(s).ok())
+    {
+        request.headers_mut().insert(CERT_HEADER, value);
+    }
     request.headers_mut().remove(PEER_HEADER);
     let id = request
         .extensions()
@@ -98,6 +112,7 @@ mod tests {
 
     fn caller(agents: Option<Vec<&str>>) -> Caller {
         Caller {
+            peer_certificate_sha256: None,
             tenant_id: "t".into(),
             principal_id: "p".into(),
             scopes: vec!["admit".into()],

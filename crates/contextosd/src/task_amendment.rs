@@ -83,7 +83,7 @@ where
         )
     })?;
     if !caller.has("authorize") {
-        if admission.admitted_by != caller.principal_id {
+        if !caller.owns(&admission) {
             return Err(ApiError::new(StatusCode::NOT_FOUND, "run_not_found", "No such run."));
         }
         // The executor that holds the run, not one it was taken over from: a stale

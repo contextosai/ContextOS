@@ -120,7 +120,11 @@ pub(crate) fn authorize_resource<S, L>(
         ApiError::unauthorized().with_challenge(crate::protected_resource::challenge(public_url, resource_path, None))
     })?;
     let peer = headers.get(crate::svid::PEER_HEADER).and_then(|v| v.to_str().ok());
-    let caller = crate::svid::narrow(state.spiffe_agents.as_ref(), peer, caller);
+    let mut caller = crate::svid::narrow(state.spiffe_agents.as_ref(), peer, caller);
+    caller.peer_certificate_sha256 = headers
+        .get(crate::svid::CERT_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
     if let Some(scope) = scope
         && !caller.has(scope)
     {

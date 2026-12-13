@@ -566,7 +566,8 @@
             ]
           }
         ],
-        "x-contextos-scope": "admit"
+        "x-contextos-scope": "admit",
+        "description": "When workload attestation is enabled, include a verifier proof for this run and present the measured workload's certificate over mutual TLS. Executor routes require that same leaf certificate. See docs/WORKLOAD_ATTESTATION.md."
       }
     },
     "/v1/runs/{run_id}": {
@@ -4242,7 +4243,7 @@
       "post": {
         "operationId": "resolve_escalation",
         "summary": "Record how a human resolved an escalation",
-        "description": "Once, audited as `escalation_resolved`. Grants nothing: a retried call still goes through policy and approvals.",
+        "description": "Once, audited as `escalation_resolved`. Grants nothing: a retried call still goes through policy and approvals. Active workload quarantines require separate recovery or a terminal run.",
         "parameters": [
           {
             "name": "escalation_id",
@@ -7100,7 +7101,7 @@
       "post": {
         "operationId": "record_release_evaluation",
         "summary": "Record an evaluation suite's result on an agent release",
-        "description": "An independent evaluator (the `evaluate` scope, never held with `admit` or `dispatch`) records one suite's result. `passed` needs every case passed. Audited as `release_evaluation_recorded`. With `[guards.release_evaluations]`, admission needs the latest result of each required suite on the run's `agent_release` to be `passed` (`release_unevaluated`, `agent_release_missing`).",
+        "description": "An independent principal with evaluate scope and neither admit nor dispatch records a suite result. A pass requires at least one case and every case must pass. The gateway records release_evaluation_recorded. Configured gates use the latest eligible result at admission and during execution. A new failure can block work on already admitted runs. For a signed suite send the evaluator attestation with the original completion time. An exact retry of the current result returns the same receipt. A stale or conflicting timestamp is refused.",
         "requestBody": {
           "required": true,
           "content": {
@@ -7119,14 +7120,17 @@
                 ],
                 "properties": {
                   "release": {
-                    "type": "object",
-                    "description": "An `agent_release` artifact ref: artifact_type, artifact_id, version, sha256."
+                    "$ref": "#/components/schemas/AgentRelease"
                   },
                   "suite_id": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
                   },
                   "suite_version": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
                   },
                   "outcome": {
                     "type": "string",
@@ -7137,14 +7141,38 @@
                   },
                   "cases_passed": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "cases_total": {
                     "type": "integer",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 9007199254740991
                   },
                   "report_ref": {
-                    "type": "string"
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048
+                  },
+                  "attestation": {
+                    "$ref": "#/components/schemas/EvaluationAttestation"
+                  }
+                },
+                "if": {
+                  "properties": {
+                    "outcome": {
+                      "const": "passed"
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "cases_total": {
+                      "minimum": 1
+                    },
+                    "cases_passed": {
+                      "minimum": 1
+                    }
                   }
                 }
               }
@@ -7152,6 +7180,16 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "Existing signed receipt returned unchanged for an identical retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
           "201": {
             "description": "The recorded result",
             "content": {
@@ -7169,6 +7207,9 @@
             "$ref": "#/components/responses/Error"
           },
           "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
             "$ref": "#/components/responses/Error"
           },
           "422": {
@@ -7197,7 +7238,7 @@
     "/v1/agent-releases/evaluations/query": {
       "post": {
         "operationId": "query_release_evaluations",
-        "summary": "The results recorded on one agent release",
+        "summary": "Read a release's evaluation history and optionally assess the current gate",
         "requestBody": {
           "required": true,
           "content": {
@@ -7209,9 +7250,23 @@
                 ],
                 "properties": {
                   "release": {
-                    "type": "object",
-                    "description": "An `agent_release` artifact ref: artifact_type, artifact_id, version, sha256."
+                    "$ref": "#/components/schemas/AgentRelease"
+                  },
+                  "agent_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "admitted_by": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
                   }
+                },
+                "dependentRequired": {
+                  "admitted_by": [
+                    "agent_id"
+                  ]
                 }
               }
             }
@@ -7219,11 +7274,30 @@
         },
         "responses": {
           "200": {
-            "description": "`release`, `results` oldest first",
+            "description": "Results in audit order, oldest first. The gate is included only with agent_id.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "type": "object",
+                  "required": [
+                    "release",
+                    "results"
+                  ],
+                  "properties": {
+                    "release": {
+                      "$ref": "#/components/schemas/AgentRelease"
+                    },
+                    "results": {
+                      "type": "array",
+                      "maxItems": 256,
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "gate": {
+                      "$ref": "#/components/schemas/ReleaseGate"
+                    }
+                  }
                 }
               }
             }
@@ -7257,7 +7331,8 @@
             ]
           }
         ],
-        "x-contextos-scope": "audit:read"
+        "x-contextos-scope": "audit:read",
+        "description": "Supply agent_id for a gate snapshot. Include admitted_by to check independence from the admitting principal. A snapshot grants no authority and does not assess ancestor runs."
       }
     },
     "/v1/upstream/quarantine/release": {
@@ -7296,6 +7371,256 @@
               "application/json": {
                 "schema": {
                   "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "control"
+            ]
+          }
+        ],
+        "x-contextos-scope": "control"
+      }
+    },
+    "/v1/runs/{run_id}/workload": {
+      "get": {
+        "operationId": "workload_status",
+        "summary": "Read the current workload proof reference and effective expiry",
+        "description": "Requires the current mTLS leaf and admitting principal. An expired proof can still serve as the predecessor for renewal.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          }
+        ],
+        "security": [
+          {
+            "bearer": [
+              "dispatch"
+            ]
+          }
+        ],
+        "x-contextos-scope": "dispatch",
+        "responses": {
+          "200": {
+            "description": "Current workload binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "renew_workload",
+        "summary": "Renew the measured workload or rotate its certificate",
+        "description": "Use the successor mTLS leaf under the same principal. The verifier must sign a newer measurement for the exact release, run, predecessor and generation. Exact retries return the active binding.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/ExecutorGeneration"
+          }
+        ],
+        "security": [
+          {
+            "bearer": [
+              "dispatch"
+            ]
+          }
+        ],
+        "x-contextos-scope": "dispatch",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkloadRenewal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current workload binding",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/runs/{run_id}/workload/schedule": {
+      "get": {
+        "operationId": "workload_schedule",
+        "summary": "Schedule a verifier measurement for an active run",
+        "description": "Advisory only. Use the current executor generation and mTLS leaf. Wait for retry_after_ms and fetch again, obtain fresh verifier evidence on renew, or exit on stop. No signature is issued and no deadline is extended.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/ExecutorGeneration"
+          }
+        ],
+        "security": [
+          {
+            "bearer": [
+              "dispatch"
+            ]
+          }
+        ],
+        "x-contextos-scope": "dispatch",
+        "responses": {
+          "200": {
+            "description": "Plan based on the runtime clock and current policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadSchedule"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          },
+          "428": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/v1/escalations/{escalation_id}/recover-workload": {
+      "post": {
+        "operationId": "recover_workload",
+        "summary": "Release a quarantined run after independent review",
+        "description": "Requires control and an explicitly configured independent reviewer for the tenant. The same open incident, fresh workload revision, executor generation, unexpired run and passing release and ancestor checks are required. Tenants with tower_recovery require the full signed Tower request and its matching reference. The runtime validates the pinned journal key and review policy before release.",
+        "parameters": [
+          {
+            "name": "escalation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkloadRecovery"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Quarantine lifted. If escalation_resolved is false, reconcile the remaining inbox entry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkloadRecoveryReceipt"
                 }
               }
             }
@@ -7529,6 +7854,9 @@
           },
           "task_authorization": {
             "$ref": "#/components/schemas/TaskAuthorization"
+          },
+          "workload_attestation": {
+            "$ref": "#/components/schemas/WorkloadAttestation"
           }
         }
       },
@@ -8800,6 +9128,71 @@
                 "type": "string"
               }
             }
+          },
+          "quarantine": {
+            "$ref": "#/components/schemas/WorkloadIncidentHold"
+          },
+          "workload_review": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "executor_generation",
+                  "state"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "executor_generation": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "state": {
+                    "enum": [
+                      "not_running",
+                      "awaiting_measurement",
+                      "review_required",
+                      "unverified",
+                      "policy_mismatch"
+                    ]
+                  },
+                  "verified_kid": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "measured_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "expires_at": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "statement_sha256": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "tower_policy": {
+                    "$ref": "#/components/schemas/TowerApprovalPolicy"
+                  }
+                }
+              }
+            ]
           }
         }
       },
@@ -9889,6 +10282,740 @@
             "minimum": 1
           }
         }
+      },
+      "AgentRelease": {
+        "type": "object",
+        "required": [
+          "artifact_type",
+          "artifact_id",
+          "version",
+          "sha256"
+        ],
+        "properties": {
+          "artifact_type": {
+            "const": "agent_release"
+          },
+          "artifact_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReleaseGate": {
+        "type": "object",
+        "required": [
+          "agent_id",
+          "release",
+          "evaluated_at",
+          "status",
+          "reason",
+          "missing_suites",
+          "suites",
+          "workload_required",
+          "workload"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "release": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRelease"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evaluated_at": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_required",
+              "passed",
+              "blocked"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "missing_suites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "suites": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "suite_id",
+                "required_version",
+                "min_cases",
+                "status",
+                "audit_sequence",
+                "expires_at",
+                "signature_required",
+                "verified_kid",
+                "completed_at",
+                "statement_sha256"
+              ],
+              "properties": {
+                "suite_id": {
+                  "type": "string"
+                },
+                "required_version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "min_cases": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "missing",
+                    "version_mismatch",
+                    "evaluator_untrusted",
+                    "evaluator_not_independent",
+                    "failed",
+                    "insufficient_cases",
+                    "invalid_time",
+                    "expired",
+                    "passed",
+                    "signature_required",
+                    "signature_invalid",
+                    "signer_untrusted"
+                  ]
+                },
+                "audit_sequence": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "expires_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "signature_required": {
+                  "type": "boolean"
+                },
+                "verified_kid": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "completed_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "statement_sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              }
+            }
+          },
+          "workload_required": {
+            "type": "boolean"
+          },
+          "workload": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Verified workload metadata at an execution gate. Null on an advisory release query.",
+            "additionalProperties": false,
+            "required": [
+              "verified_kid",
+              "measured_at",
+              "expires_at",
+              "statement_sha256"
+            ],
+            "properties": {
+              "verified_kid": {
+                "type": "string"
+              },
+              "measured_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "statement_sha256": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "description": "The query assesses suite evidence only. A passing suite status never grants permission to execute. When workload_required is true, admission and live calls also require a verified workload."
+      },
+      "EvaluationAttestation": {
+        "type": "object",
+        "description": "Ed25519 over the domain-separated digest of the release result, tenant, evaluator, key id and UTC completion time. Generated by ctx evaluation-sign.",
+        "additionalProperties": false,
+        "required": [
+          "kid",
+          "completed_at",
+          "signature"
+        ],
+        "properties": {
+          "kid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{86}$"
+          }
+        }
+      },
+      "WorkloadAttestation": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Detached Ed25519 verifier proof bound to one measured release, run, audience and mTLS client certificate. Required when guards.release_evaluations.workload is configured.",
+        "required": [
+          "kid",
+          "measured_at",
+          "expires_at",
+          "signature"
+        ],
+        "properties": {
+          "kid": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "measured_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "signature": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{86}$"
+          }
+        }
+      },
+      "WorkloadBindingRef": {
+        "type": "object",
+        "required": [
+          "statement_sha256",
+          "revision",
+          "executor_generation"
+        ],
+        "properties": {
+          "statement_sha256": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "executor_generation": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkloadStatus": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "current",
+          "measured_at",
+          "expires_at",
+          "expired",
+          "verified_kid",
+          "authorization_sequence"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/WorkloadBindingRef"
+          },
+          "measured_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "expired": {
+            "type": "boolean"
+          },
+          "verified_kid": {
+            "type": "string"
+          },
+          "authorization_sequence": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quarantine": {
+            "$ref": "#/components/schemas/WorkloadQuarantine"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkloadRenewal": {
+        "type": "object",
+        "required": [
+          "previous",
+          "proof"
+        ],
+        "properties": {
+          "previous": {
+            "$ref": "#/components/schemas/WorkloadBindingRef"
+          },
+          "proof": {
+            "$ref": "#/components/schemas/WorkloadAttestation"
+          }
+        },
+        "additionalProperties": false,
+        "description": "A verifier signature in the workload renewal domain binds the new claims to previous. An admission signature cannot authorize a renewal."
+      },
+      "WorkloadSchedule": {
+        "type": "object",
+        "required": [
+          "action",
+          "reason",
+          "retry_after_ms",
+          "deadline",
+          "workload"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "wait",
+              "renew",
+              "stop"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "covers_deadline",
+              "due",
+              "expiring",
+              "expired",
+              "run_deadline_elapsed",
+              "run_not_running",
+              "quarantined"
+            ]
+          },
+          "retry_after_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "Z$"
+          },
+          "workload": {
+            "$ref": "#/components/schemas/WorkloadStatus"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WorkloadQuarantine": {
+        "type": "object",
+        "required": [
+          "escalation_id",
+          "reason",
+          "since",
+          "revision"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "escalation_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "WorkloadRecovery": {
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "executor_generation",
+          "reason"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "executor_generation": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "tower_review": {
+            "description": "Optional signed Tower request reference for evidence only. Grants no authority.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/IncidentRecordRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tower_approval": {
+            "description": "Required together with tower_review for tenants with tower_recovery. Supply the original signed journal entry.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SignedTowerApproval"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "WorkloadRecoveryReceipt": {
+        "type": "object",
+        "required": [
+          "run_id",
+          "escalation_id",
+          "agent_id",
+          "by",
+          "reason",
+          "current",
+          "authorization_sequence",
+          "escalation_resolved"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "run_id": {
+            "type": "string"
+          },
+          "escalation_id": {
+            "type": "string"
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "by": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "current": {
+            "$ref": "#/components/schemas/WorkloadBindingRef"
+          },
+          "authorization_sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "escalation_resolved": {
+            "type": "boolean"
+          },
+          "tower_review": {
+            "$ref": "#/components/schemas/IncidentRecordRef"
+          },
+          "release_record": {
+            "$ref": "#/components/schemas/IncidentRecordRef"
+          },
+          "tower_authorization": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kid",
+              "policy"
+            ],
+            "properties": {
+              "kid": {
+                "type": "string",
+                "minLength": 1
+              },
+              "policy": {
+                "$ref": "#/components/schemas/TowerApprovalPolicy"
+              }
+            }
+          },
+          "recovery_requirements_sha256": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
+        }
+      },
+      "IncidentRecordRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sequence",
+          "record_hash"
+        ],
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "record_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          }
+        }
+      },
+      "TowerApprovalPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "audience",
+          "control_principal",
+          "max_age_seconds"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "minLength": 1
+          },
+          "audience": {
+            "type": "string",
+            "minLength": 1
+          },
+          "control_principal": {
+            "type": "string",
+            "minLength": 1
+          },
+          "max_age_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 300
+          }
+        }
+      },
+      "SignedTowerApproval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entry_version",
+          "tenant_id",
+          "sequence",
+          "prev_hash",
+          "kind",
+          "emitted_at",
+          "payload_digest",
+          "payload",
+          "record_hash",
+          "signature"
+        ],
+        "properties": {
+          "entry_version": {
+            "const": "contextos.audit_entry.v1"
+          },
+          "tenant_id": {
+            "const": "tower"
+          },
+          "sequence": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "prev_hash": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^sha256:[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kind": {
+            "const": "escalation_resolution_requested"
+          },
+          "emitted_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "payload_digest": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Tower recovery request with role, ownership snapshot, exact incident and reviewed proof including tower_policy."
+          },
+          "record_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "signature": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "alg",
+              "kid",
+              "sig"
+            ],
+            "properties": {
+              "alg": {
+                "const": "ed25519"
+              },
+              "kid": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sig": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "WorkloadIncidentHold": {
+        "type": "object",
+        "required": [
+          "escalation_id",
+          "reason",
+          "since",
+          "revision"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "escalation_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recovery_requirements": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "reviewer_sha256"
+            ],
+            "properties": {
+              "reviewer_sha256": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^sha256:[a-f0-9]{64}$"
+                },
+                "minItems": 1,
+                "maxItems": 64,
+                "uniqueItems": true
+              },
+              "tower": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "authority_sha256",
+                  "max_age_seconds",
+                  "key_sha256"
+                ],
+                "properties": {
+                  "authority_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$"
+                  },
+                  "max_age_seconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 300
+                  },
+                  "key_sha256": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^sha256:[a-f0-9]{64}$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "uniqueItems": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "The opening incident includes the original recovery constraints. Worker status omits them."
       }
     }
   }

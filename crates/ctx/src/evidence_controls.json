@@ -230,6 +230,7 @@
       "rollout_cleared",
       "conformance_assessed",
       "release_evaluation_recorded",
+      "release_evaluation_passed",
       "release_evaluation_refusal"
      ],
      "coverage": "partial",
@@ -325,10 +326,11 @@
     {
      "id": "ASI04",
      "title": "Agentic supply chain",
-     "runtime": "Digest-pinned capabilities and packs; upstream drift refused.",
+     "runtime": "Capabilities and packs use pinned digests. The gateway refuses upstream drift and checks configured agent releases before dispatch.",
      "events": [
       "pack_loaded",
       "upstream_quarantine_released",
+      "release_evaluation_passed",
       "release_evaluation_refusal"
      ],
      "coverage": "partial",
@@ -433,9 +435,10 @@
      "title": "Evaluation and monitoring",
      "coverage": "partial",
      "missing": "Choosing what to measure and the evaluation suites themselves are the organization's.",
-     "runtime": "Evaluation results are recorded per agent release and gate admission; actions are monitored; approval decision times are recorded.",
+     "runtime": "Configured gates check release results at admission and before tool dispatch. The runtime monitors actions and records approval decision times.",
      "events": [
       "release_evaluation_recorded",
+      "release_evaluation_passed",
       "release_evaluation_refusal",
       "action_monitored",
       "approval_requested",

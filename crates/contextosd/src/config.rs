@@ -199,6 +199,18 @@ impl Config {
         }
         if let Some(re) = &config.guards.release_evaluations {
             re.validate().map_err(ConfigError::Invalid)?;
+            if re.workload.is_some()
+                && config
+                    .server
+                    .tls
+                    .as_ref()
+                    .and_then(|tls| tls.client_ca_path.as_ref())
+                    .is_none()
+            {
+                return Err(ConfigError::Invalid(
+                    "workload attestation requires [server.tls] client_ca_path (mutual TLS)".into(),
+                ));
+            }
         }
         if let Some(bg) = &config.guards.break_glass {
             bg.validate().map_err(ConfigError::Invalid)?;

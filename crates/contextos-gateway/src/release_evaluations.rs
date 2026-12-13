@@ -1,36 +1,30 @@
-//! Evaluation-gated releases: an agent release runs only after the evaluation suites
-//! the deployment requires have passed on it.
-//!
-//! An independent evaluator (the `evaluate` scope, which never admits or dispatches)
-//! records each suite's result against one agent release, named by the run contract's
-//! `agent_release` release ref (`artifact_id`, `version`, `sha256`):
-//! `release_evaluation_recorded`, signed into the audit chain. With
-//! `[guards.release_evaluations]`, admission of a run whose agent a rule covers needs
-//! its `agent_release` ref, and the latest recorded result of each required suite on
-//! exactly that release (same digest) to be `passed`; otherwise the run is refused
-//! (`release_unevaluated`, or `agent_release_missing`) and the refusal audited
-//! (`release_evaluation_refusal`). A failed result recorded later than a pass stops the
-//! release again.
-//!
-//! A rule can set a floor on what counts: `min_cases` (a pass over fewer cases does
-//! not satisfy it) and `suite_versions` (only results of that suite version count, so
-//! an older or easier suite cannot stand in for the one reviewed).
-//!
-//! **Trust.** A recorded result is the evaluator's statement, signed into the chain;
-//! the runtime does not rerun suites. The `agent_release` ref is asserted by whoever
-//! admits the run; the runtime checks the evaluations of the release named, not that
-//! the code running is that release. Have the deployment pipeline that ships the
-//! artifact set the ref, and keep admission credentials with that pipeline.
+//! Continuous evaluation of agent releases. Admission and each new dispatch use the
+//! same tenant-scoped evidence. Results are independent evaluator statements about
+//! the declared artifact. The gateway neither executes suites nor attests running code.
+//! See the operator guide for freshness, identity, delegation and recovery semantics.
+
+mod gate;
+pub mod quarantine;
+pub mod renewal;
+mod runtime;
+mod signing;
+mod submissions;
+pub mod workload;
+pub use gate::{ReleaseGate, SuiteCheck};
+pub use signing::EvaluationSigner;
+pub use submissions::Submission;
 
 use contextos_contract::canonical::sha256_canonical;
-use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore};
+use contextos_store::{DocKey, DocKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
-use crate::{Gateway, GatewayError};
+use crate::GatewayError;
 
 /// Results kept per release at most (the newest).
 pub const MAX_RESULTS: usize = 256;
+const MAX_CASES: u64 = (1 << 53) - 1;
 /// Rules at most.
 pub const MAX_RULES: usize = 64;
 
@@ -42,8 +36,20 @@ pub struct EvaluationRule {
     pub agents: Vec<String>,
     /// Suite ids that must have passed on the release.
     pub suites: Vec<String>,
-    /// A pass counts only with at least this many cases. 0: any.
+    /// Require the agent_release artifact id to equal the agent id.
+    #[serde(default)]
+    pub require_agent_id_match: bool,
+    /// Maximum age from signed completion or, for unsigned reports, receipt. Omit for no expiry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 4_294_967_295_u64))]
+    pub max_age_seconds: Option<u64>,
+    /// Evaluator principal ids trusted for these suites. Omit for any independent evaluator.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 1))]
+    pub evaluators: Option<BTreeSet<String>>,
+    /// Minimum cases in a passing suite. A pass always needs at least one case.
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[schemars(range(max = 9_007_199_254_740_991_u64))]
     pub min_cases: u64,
     /// Suite versions that count, by suite id; a suite not listed counts at any version.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -58,29 +64,26 @@ fn is_zero(n: &u64) -> bool {
 /// What a suite's result must meet to count, from every rule covering an agent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SuiteRequirement {
+    pub signers: Vec<EvaluationSigner>,
+    pub max_age_seconds: Option<u64>,
+    pub evaluators: Option<BTreeSet<String>>,
+    pub require_agent_id_match: bool,
     pub suite_id: String,
     pub min_cases: u64,
     pub version: Option<String>,
 }
 
-impl SuiteRequirement {
-    /// Whether the latest result that counts for this requirement passed.
-    fn met_by(&self, results: &[Value]) -> bool {
-        results
-            .iter()
-            .rev()
-            .filter(|r| r["suite_id"] == self.suite_id.as_str())
-            .find(|r| self.version.as_deref().is_none_or(|v| r["suite_version"] == v))
-            .is_some_and(|latest| {
-                latest["outcome"] == "passed" && latest["cases_total"].as_u64().unwrap_or(0) >= self.min_cases
-            })
-    }
-}
-
 /// `[guards.release_evaluations]`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseEvaluationPolicy {
+    /// Require independent proof of each running release over mutual TLS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload: Option<workload::WorkloadPolicy>,
+    /// Naming a suite here requires signed results for it across all tenants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(length(max = 256))]
+    pub signers: Vec<EvaluationSigner>,
     pub rules: Vec<EvaluationRule>,
 }
 
@@ -93,7 +96,32 @@ impl ReleaseEvaluationPolicy {
             return Err("each release-evaluation rule names agents and suites".into());
         }
         let mut pins = std::collections::BTreeMap::new();
+        let mut suites = BTreeSet::new();
         for rule in &self.rules {
+            if rule.min_cases > MAX_CASES {
+                return Err("min_cases must be a safe integer".into());
+            }
+            let invalid = |s: &String| s.trim().is_empty() || s.len() > 256;
+            if rule.agents.iter().any(invalid) || rule.suites.iter().any(invalid) {
+                return Err("release evaluation agents and suites need nonblank ids of at most 256 bytes".into());
+            }
+            suites.extend(&rule.suites);
+            if suites.len() > MAX_RESULTS {
+                return Err(format!("at most {MAX_RESULTS} distinct release evaluation suites"));
+            }
+            if rule
+                .max_age_seconds
+                .is_some_and(|age| age == 0 || age > u64::from(u32::MAX))
+            {
+                return Err("max_age_seconds must be in 1..=4294967295".into());
+            }
+            if rule
+                .evaluators
+                .as_ref()
+                .is_some_and(|ids| ids.is_empty() || ids.iter().any(invalid) || ids.contains("*"))
+            {
+                return Err("evaluators must list exact, nonblank principal ids".into());
+            }
             if let Some(suite) = rule.suite_versions.keys().find(|s| !rule.suites.contains(s)) {
                 return Err(format!("suite_versions names {suite}, which the rule does not require"));
             }
@@ -109,7 +137,18 @@ impl ReleaseEvaluationPolicy {
                 }
             }
         }
-        Ok(())
+        for agent in self.rules.iter().flat_map(|r| &r.agents).collect::<BTreeSet<_>>() {
+            for req in self.requirements_for(agent) {
+                if req.evaluators.is_some_and(|ids| ids.iter().all(|id| id == agent)) {
+                    return Err(format!(
+                        "no independent evaluator for {agent} and suite {}",
+                        req.suite_id
+                    ));
+                }
+            }
+        }
+        self.validate_workload()?;
+        self.validate_signers()
     }
 
     /// The suites `agent_id`'s releases must have passed.
@@ -134,9 +173,21 @@ impl ReleaseEvaluationPolicy {
             for suite in &rule.suites {
                 let req = out.entry(suite.as_str()).or_insert_with(|| SuiteRequirement {
                     suite_id: suite.clone(),
+                    signers: self.signers.iter().filter(|s| s.suite_id == *suite).cloned().collect(),
                     ..SuiteRequirement::default()
                 });
-                req.min_cases = req.min_cases.max(rule.min_cases);
+                req.min_cases = req.min_cases.max(rule.min_cases).max(1);
+                req.require_agent_id_match |= rule.require_agent_id_match;
+                if let Some(age) = rule.max_age_seconds {
+                    req.max_age_seconds = Some(req.max_age_seconds.map_or(age, |a| a.min(age)));
+                }
+                if let Some(ids) = &rule.evaluators {
+                    if let Some(common) = &mut req.evaluators {
+                        common.retain(|id| ids.contains(id));
+                    } else {
+                        req.evaluators = Some(ids.clone());
+                    }
+                }
                 if let Some(v) = rule.suite_versions.get(suite) {
                     req.version = Some(v.clone());
                 }
@@ -147,7 +198,7 @@ impl ReleaseEvaluationPolicy {
 }
 
 /// A result to record.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct EvaluationResult {
     /// The agent release: `{artifact_type: "agent_release", artifact_id, version, sha256}`.
@@ -166,6 +217,10 @@ pub struct EvaluationResult {
 pub enum ReleaseEvaluationError {
     #[error("{0}")]
     Invalid(String),
+    #[error("release evaluation signature refused: {0}")]
+    Signature(&'static str),
+    #[error("a newer or conflicting evaluation has already been submitted")]
+    Stale,
     #[error(transparent)]
     Gateway(#[from] GatewayError),
 }
@@ -179,139 +234,73 @@ fn release_key(tenant: &str, release: &Value) -> Option<DocKey> {
     Some(DocKey::new(tenant, DocKind::ReleaseEvaluations, &digest))
 }
 
-fn valid_release(r: &Value) -> bool {
+pub fn valid_release(r: &Value) -> bool {
     r["artifact_type"] == "agent_release" && contextos_contract::shape::is_artifact_ref(r)
 }
 
-impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
-    /// Requires passed evaluations of agent releases under `policy`.
-    pub fn set_release_evaluations(&mut self, policy: Option<ReleaseEvaluationPolicy>) {
-        self.release_evaluations = policy;
-    }
-
-    /// Records one suite's result on one release (audited `release_evaluation_recorded`).
-    pub async fn record_release_evaluation(
-        &self,
-        tenant: &str,
-        result: &EvaluationResult,
-        evaluator: &str,
-    ) -> Result<Value, ReleaseEvaluationError> {
+impl EvaluationResult {
+    /// Shared by the offline signer and the runtime.
+    pub fn validate(&self) -> Result<(), ReleaseEvaluationError> {
         let sized = |s: &str, max: usize| !s.trim().is_empty() && s.len() <= max;
-        if !valid_release(&result.release) {
+        if !valid_release(&self.release) {
             return Err(ReleaseEvaluationError::Invalid(
                 "release is an agent_release artifact ref (artifact_id, version, sha256)".into(),
             ));
         }
-        if !sized(&result.suite_id, 256) || !sized(&result.suite_version, 64) || !sized(&result.report_ref, 2048) {
+        if !sized(&self.suite_id, 256) || !sized(&self.suite_version, 64) || !sized(&self.report_ref, 2048) {
             return Err(ReleaseEvaluationError::Invalid(
                 "suite_id, suite_version and report_ref are required".into(),
             ));
         }
-        if !matches!(result.outcome.as_str(), "passed" | "failed") || result.cases_passed > result.cases_total {
+        if self.cases_total > MAX_CASES {
+            return Err(ReleaseEvaluationError::Invalid("a safe case count is required".into()));
+        }
+        if !matches!(self.outcome.as_str(), "passed" | "failed") || self.cases_passed > self.cases_total {
             return Err(ReleaseEvaluationError::Invalid(
                 "outcome is passed or failed, and cases_passed is at most cases_total".into(),
             ));
         }
-        if result.outcome == "passed" && result.cases_passed != result.cases_total {
+        if self.outcome == "passed" && (self.cases_passed != self.cases_total || self.cases_total == 0) {
             return Err(ReleaseEvaluationError::Invalid(
-                "a passed suite passed every case".into(),
+                "a passed suite needs at least one case and every case passed".into(),
             ));
         }
-        let now = self.now();
-        let record = json!({"release": result.release, "suite_id": result.suite_id, "suite_version": result.suite_version,
-            "outcome": result.outcome, "cases_passed": result.cases_passed, "cases_total": result.cases_total,
-            "report_ref": result.report_ref, "evaluator": evaluator, "recorded_at": now});
-        let entry = self
-            .audit
-            .append(tenant, "release_evaluation_recorded", record.clone(), &now)
-            .await
-            .map_err(GatewayError::from)?;
-        let key =
-            release_key(tenant, &result.release).ok_or_else(|| ReleaseEvaluationError::Invalid("release".into()))?;
-        for _ in 0..32 {
-            let current = self.store.get(&key).await.map_err(GatewayError::from)?;
-            let mut results = current
-                .as_ref()
-                .and_then(|c| c.body["results"].as_array().cloned())
-                .unwrap_or_default();
-            let mut stored = record.clone();
-            stored["audit_sequence"] = json!(entry.sequence);
-            results.push(stored);
-            if results.len() > MAX_RESULTS {
-                results.remove(0);
-            }
-            let body = json!({"results": results});
-            let written = match &current {
-                None => self.store.create(&key, &body).await.map(|_| ()),
-                Some(c) => self.store.compare_and_swap(&key, c.revision, &body).await.map(|_| ()),
-            };
-            match written {
-                Ok(()) => return Ok(record),
-                Err(e) if e.is_conflict() => {}
-                Err(e) => return Err(GatewayError::from(e).into()),
-            }
-        }
-        Err(ReleaseEvaluationError::Gateway(GatewayError::from(
-            contextos_store::StoreError::Conflict {
-                expected: None,
-                actual: None,
-            },
-        )))
+        Ok(())
     }
+}
 
-    /// The results recorded on `release`, oldest first.
-    pub async fn release_evaluations(&self, tenant: &str, release: &Value) -> Result<Vec<Value>, GatewayError> {
-        let Some(key) = release_key(tenant, release) else {
-            return Ok(Vec::new());
-        };
-        Ok(self
-            .store
-            .get(&key)
-            .await?
-            .and_then(|d| d.body["results"].as_array().cloned())
-            .unwrap_or_default())
-    }
+// A CAS retry can finish after a later signed evaluation. The chain orders results
+// across replicas, including rows written by versions that kept CAS completion order.
+fn order_results(results: &mut Vec<Value>) {
+    results.sort_unstable_by_key(|row| row["audit_sequence"].as_u64());
+    results.drain(..results.len().saturating_sub(MAX_RESULTS));
+}
 
-    /// Why a new run of `agent_id` with these release refs may not be admitted, if it
-    /// may not: `(reason, missing suites)`. Audited as `release_evaluation_refusal`.
-    pub async fn release_evaluation_refusal(
-        &self,
-        tenant: &str,
-        agent_id: &str,
-        release_refs: &[Value],
-    ) -> Result<Option<(String, Vec<String>)>, GatewayError> {
-        let Some(policy) = &self.release_evaluations else {
-            return Ok(None);
-        };
-        let required = policy.requirements_for(agent_id);
-        if required.is_empty() {
-            return Ok(None);
-        }
-        let release = release_refs.iter().find(|r| r["artifact_type"] == "agent_release");
-        let refusal = match release {
-            None => Some((
-                "agent_release_missing".to_owned(),
-                required.iter().map(|r| r.suite_id.clone()).collect(),
-            )),
-            Some(release) => {
-                let results = self.release_evaluations(tenant, release).await?;
-                let missing: Vec<String> = required
-                    .iter()
-                    .filter(|req| !req.met_by(&results))
-                    .map(|req| req.suite_id.clone())
-                    .collect();
-                (!missing.is_empty()).then(|| ("release_unevaluated".to_owned(), missing))
-            }
-        };
-        if let Some((reason, missing)) = &refusal {
-            let body =
-                json!({"agent_id": agent_id, "release": release, "reason_codes": [reason], "missing_suites": missing});
-            self.audit
-                .append(tenant, "release_evaluation_refusal", body, &self.now())
-                .await?;
-        }
-        Ok(refusal)
+fn history(document: Option<&contextos_store::Versioned>, release: &Value) -> Result<Vec<Value>, GatewayError> {
+    let Some(document) = document else {
+        return Ok(Vec::new());
+    };
+    let bad = contextos_store::StoreError::Integrity;
+    let mut rows = document.body["results"].as_array().ok_or(bad)?.clone();
+    if rows.len() > MAX_RESULTS
+        || rows.iter().any(|row| {
+            &row["release"] != release
+                || row["audit_sequence"].as_u64().unwrap_or_default() == 0
+                || !row["suite_id"].is_string()
+                || !row["suite_version"].is_string()
+                || !row["evaluator"].is_string()
+        })
+    {
+        return Err(contextos_store::StoreError::Integrity.into());
     }
+    order_results(&mut rows);
+    if rows
+        .windows(2)
+        .any(|pair| pair[0]["audit_sequence"] == pair[1]["audit_sequence"])
+    {
+        return Err(contextos_store::StoreError::Integrity.into());
+    }
+    Ok(rows)
 }
 
 #[cfg(test)]
@@ -321,6 +310,8 @@ mod tests {
     #[test]
     fn rules_combine_by_agent() {
         let p = ReleaseEvaluationPolicy {
+            workload: None,
+            signers: vec![],
             rules: vec![
                 EvaluationRule {
                     agents: vec!["*".into()],
@@ -337,7 +328,7 @@ mod tests {
         p.validate().unwrap();
         assert_eq!(p.suites_for("agt_support"), ["refund_regression", "safety"]);
         assert_eq!(p.suites_for("agt_other"), ["safety"]);
-        assert!(ReleaseEvaluationPolicy { rules: vec![] }.validate().is_err());
+        assert!(ReleaseEvaluationPolicy::default().validate().is_err());
     }
 
     fn policy(v: Value) -> ReleaseEvaluationPolicy {
@@ -345,7 +336,8 @@ mod tests {
     }
 
     fn result(version: &str, outcome: &str, total: u64) -> Value {
-        json!({"suite_id": "safety", "suite_version": version, "outcome": outcome, "cases_total": total})
+        json!({"suite_id": "safety", "suite_version": version, "outcome": outcome, "cases_total": total,
+            "cases_passed": total, "evaluator":"judge", "recorded_at":"2026-01-01T00:00:00Z","audit_sequence":1})
     }
 
     #[test]
@@ -367,6 +359,19 @@ mod tests {
         assert!(!support.met_by(&[result("2", "passed", 80)]));
         assert!(support.met_by(&[result("3", "passed", 80), result("2", "failed", 80)]));
         assert!(!support.met_by(&[result("3", "passed", 80), result("3", "failed", 80)]));
+    }
+
+    #[test]
+    fn delayed_writes_cannot_supersede_a_later_failure_or_evict_it_at_capacity() {
+        let mut rows: Vec<_> = (2..=257)
+            .map(|i| json!({"audit_sequence":i,"outcome":"failed"}))
+            .collect();
+        rows.push(json!({"audit_sequence":1,"outcome":"passed"}));
+        order_results(&mut rows);
+        assert_eq!(rows.len(), MAX_RESULTS);
+        assert_eq!(rows[0]["audit_sequence"], 2);
+        assert_eq!(rows.last().unwrap()["audit_sequence"], 257);
+        assert!(rows.iter().all(|r| r["outcome"] == "failed"));
     }
 
     #[test]

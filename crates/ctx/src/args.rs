@@ -128,6 +128,10 @@ pub enum Command {
         #[arg(long)]
         continues: Option<PathBuf>,
     },
+    /// Export one closed workload recovery from an unmasked tenant audit chain.
+    IncidentExport(crate::incident::Export),
+    /// Check a workload incident bundle offline against independent audit keys.
+    IncidentVerify(crate::incident::Verify),
     /// Build an evidence pack for a security or compliance review: the verified audit
     /// export and keys, a control map for each framework with the events that evidence
     /// each control counted over the period, a coverage statement, and a manifest of
@@ -322,6 +326,10 @@ pub enum Command {
         #[arg(long)]
         thresholds: PathBuf,
     },
+    /// Sign a release evaluation for submission, or export the evaluator public key.
+    EvaluationSign(crate::evaluation_sign::Options),
+    /// Sign independently verified workload claims, or export the verifier public key.
+    WorkloadSign(crate::workload_sign::Options),
     /// Evaluator calibration: check a judge against human labels (TPR, TNR, Youden's J,
     /// Cohen's kappa) and write its calibration record for
     /// `[guards.evaluator_calibration]`. Fails (exit 1) when it falls short of the floors.

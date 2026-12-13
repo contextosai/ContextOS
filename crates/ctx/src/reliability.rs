@@ -164,3 +164,16 @@ pub(crate) fn gate(baseline: &PathBuf, candidate: &PathBuf, thresholds: &PathBuf
         Err(Failure::Rejected(value))
     }
 }
+
+pub(crate) fn calibrate(evaluator_ref: &str, labels: &PathBuf, floors: &PathBuf) -> Result<Value, Failure> {
+    use contextos_kernel::evaluator_calibration::{CalibrationFloors, Label, calibrate};
+    let labels: Vec<Label> = typed(read(labels)?, "labels")?;
+    let floors: CalibrationFloors = typed(read(floors)?, "floors")?;
+    let record = calibrate(evaluator_ref, &labels, &floors).map_err(|e| Failure::Rejected(json!({"error": e})))?;
+    let value = serde_json::to_value(&record).unwrap_or(Value::Null);
+    if record.shortfalls.is_empty() {
+        Ok(value)
+    } else {
+        Err(Failure::Rejected(value))
+    }
+}

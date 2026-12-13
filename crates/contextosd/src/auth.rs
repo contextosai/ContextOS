@@ -18,6 +18,8 @@ const MAX_JWT_BYTES: usize = 8 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
+    /// Set from the verified TLS connection after credential authentication.
+    pub peer_certificate_sha256: Option<String>,
     pub tenant_id: String,
     pub principal_id: String,
     pub scopes: Vec<String>,
@@ -44,6 +46,15 @@ pub struct VerifiedUser {
 }
 
 impl Caller {
+    pub(crate) fn owns(&self, run: &contextos_gateway::RunAdmission) -> bool {
+        !run.admitted_by.is_empty()
+            && run.admitted_by == self.principal_id
+            && run
+                .workload
+                .as_ref()
+                .is_none_or(|binding| self.peer_certificate_sha256.as_ref() == Some(&binding.client_cert_sha256))
+    }
+
     pub fn has(&self, scope: &str) -> bool {
         self.scopes.iter().any(|s| s == scope)
     }
@@ -73,6 +84,7 @@ impl Authenticator {
                 Some((
                     digest,
                     Caller {
+                        peer_certificate_sha256: None,
                         tenant_id: k.tenant_id.clone(),
                         principal_id: k.principal_id.clone(),
                         scopes: k.scopes.clone(),
