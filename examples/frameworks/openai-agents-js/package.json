@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@openai/agents": "0.22.0",
+    "@openai/agents": "0.23.1",
     "zod": "4.6.7"
   },
   "overrides": {

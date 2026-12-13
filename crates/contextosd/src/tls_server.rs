@@ -96,6 +96,10 @@ fn default_header_timeout() -> u64 {
     30
 }
 
+// rustls 0.23.48 deprecates the ring provider because it offers no post-quantum key
+// exchange. ContextOS still builds on ring (no C toolchain); moving to a post-quantum
+// provider is a separate, deliberate change.
+#[allow(deprecated)]
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }

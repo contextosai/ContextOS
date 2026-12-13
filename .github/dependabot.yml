@@ -10,6 +10,10 @@ updates:
         patterns: ["opentelemetry*", "tracing-opentelemetry"]
       tokio-stack:
         patterns: ["tokio*", "axum*", "tower*", "hyper*"]
+    ignore:
+      # Legacy compiler hashes depend on its collation data; upgrading needs a
+      # versioned encoding migration (see the pin in Cargo.toml).
+      - dependency-name: icu_collator
   - package-ecosystem: github-actions
     directory: /
     schedule:

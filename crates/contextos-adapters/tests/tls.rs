@@ -83,7 +83,7 @@ async fn tls_server(dir: &Path) -> String {
         .collect::<Result<_, _>>()
         .unwrap();
     let key = PrivateKeyDer::from_pem_file(dir.join("server.key")).unwrap();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
@@ -135,4 +135,11 @@ async fn a_private_ca_is_trusted_only_once_the_bundle_names_it() {
     assert!(tls::read_bundle(dir.join("empty.pem").to_str().unwrap()).is_err());
     assert!(tls::read_bundle(dir.join("missing.pem").to_str().unwrap()).is_err());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The ring provider is deprecated in rustls 0.23.48 (no post-quantum key exchange);
+// the tests match the provider the server uses.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
 }
