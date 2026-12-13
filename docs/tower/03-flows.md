@@ -190,6 +190,49 @@ agent's orchestrator retries the call, policy and approvals decide it again. Pau
 tool calls that wait for an approval or for input are not listed: the runtime has no
 listing for them yet, and they surface as `awaiting_approval` counts on the agent.
 
+### Workload quarantine
+
+A [workload quarantine](../WORKLOAD_ATTESTATION.md#quarantine-a-run-on-loss-of-trust)
+uses the same inbox. The runtime records the hold before opening an
+incident. A fresh measurement advances the proof while the hold remains.
+**Handled** and **Dismiss** are unavailable until recovery or termination.
+
+```mermaid
+sequenceDiagram
+    participant RT as contextosd
+    participant T as towerd
+    participant P as Independent operator
+    RT->>RT: Hold the run and open the incident
+    RT->>RT: Verify a new measurement and retain the hold
+    P->>T: Review incident, proof, revision and generation
+    T->>RT: Read the current open incident
+    T->>T: Check role, owner, declarer and proof revision
+    T->>T: Journal the review request
+    T->>RT: Request recovery with revision, generation, reason and journal reference
+    opt Signed approval required
+        T->>RT: Include the signed journal request in the same call
+        RT->>RT: Verify pinned key, source, audience, reviewer, measurement and age
+    end
+    RT->>RT: Check reviewer, current proof, release and ancestors
+    RT->>RT: Sign authorization and conditionally release the hold
+    RT-->>T: Return receipt or refusal
+    T->>T: Journal the result
+```
+
+For [protected tenants](../WORKLOAD_ATTESTATION.md#require-signed-tower-approval)
+the confirmation dialog shows the audience, control principal and time window.
+A control credential alone cannot lift the hold. The gateway rechecks freshness
+after journaling authorization.
+
+**Recovery policy mismatch** disables release. Check the original reviewers
+and the active runtime policy. Tower also checks that its own signing key
+was trusted when the incident opened, even during a rotation with several
+keys in the runtime configuration.
+
+If a review races a renewal or takeover, refresh the inbox and review
+the new evidence before retrying. Each subsequent action still goes
+through the usual policy and approval checks.
+
 ## 3.6 Ask Tower
 
 ```mermaid

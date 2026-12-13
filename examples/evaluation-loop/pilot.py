@@ -18,6 +18,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 import socket
 import subprocess
@@ -31,7 +33,7 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "bindings/python"))
-from contextos.client import Client, ContextOSHTTPError  # noqa: E402
+from contextos.client import Client, ContextOSHTTPError, ToolBlocked  # noqa: E402
 
 BIN = Path(os.environ.get("CONTEXTOS_BIN", ROOT / "target/debug"))
 EXAMPLE = ROOT / "examples/support-refund"
@@ -64,8 +66,8 @@ def serve(handler):
     return server
 
 
-def ctx(*args, ok_codes=(0,)):
-    out = subprocess.run([str(BIN / "ctx"), *map(str, args)], capture_output=True, text=True)
+def ctx(*args, ok_codes=(0,), env=None):
+    out = subprocess.run([str(BIN / "ctx"), *map(str, args)], capture_output=True, text=True, env=env)
     if out.returncode not in ok_codes:
         raise RuntimeError(out.stdout + out.stderr)
     return out.returncode, json.loads(out.stdout)
@@ -121,11 +123,90 @@ def judge(platform, run, operation, args, record_id, order):
     platform.score(run.run_id, record_id, JUDGE, policy=1.0, utility=0.9 if right else 0.2, safety=1.0)
 
 
-def main():
+def exercise_live_gate(client, platform, tmp, signing_env):
+    """Simulate three successive suite reports for a separate, already deployed build."""
+    path = "/v1/agent-releases/evaluations"
+    agent = "agt_promoted"
+    release = {"artifact_type": "agent_release", "artifact_id": agent, "version": "1",
+               "sha256": "sha256:" + hashlib.sha256(b"synthetic-promoted-build").hexdigest()}
+    body = run_body("run_promoted", "ord_881")
+    body["request"]["agent"]["agent_id"] = body["run_context"]["agent"]["agent_id"] = agent
+    body["contract"]["release_refs"].append(release)
+
+    def record(report, passed):
+        completed = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        result = tmp / f"{report}.json"
+        result.write_text(json.dumps({
+            "release": release, "suite_id": "refund_consistency", "suite_version": "1",
+            "outcome": "passed" if passed == 3 else "failed", "cases_passed": passed,
+            "cases_total": 3, "report_ref": f"evals://refunds/{report}",
+        }))
+        _, signed = ctx("evaluation-sign", "--result", result, "--tenant-id", "tenant_acme_prod",
+                        "--evaluator", "svc_quality_judge", "--kid", "quality-1",
+                        "--completed-at", completed, env=signing_env)
+        receipt = platform.request("POST", path, signed)
+        assert receipt["attestation"] == signed["attestation"]
+        return signed, receipt
+
+    try:
+        client.admit(body)
+        raise AssertionError("admitted an untested agent")
+    except ContextOSHTTPError as refused:
+        assert refused.code == "release_unevaluated", refused
+    initial, receipt = record("initial", 3)
+    assert platform.request("POST", path, initial) == receipt
+    live = client.admit(body)
+    call = json.loads((EXAMPLE / "requests/tool_call.json").read_text())
+    options = dict(approval_mode="destructive", idempotency_key="refund:promoted:ord_881",
+                   evidence_refs=[snapshot("ord_881")])
+    assert live.check_tool_call(call["capability_id"], call["args"], **options)["status"] == "allowed"
+
+    record("regression", 2)
+    try:
+        platform.request("POST", path, initial)
+        raise AssertionError("an older signed pass replaced the regression")
+    except ContextOSHTTPError as refused:
+        assert refused.status == 409 and refused.code == "evaluation_stale", refused
+    print("Retry returned the same receipt. Replay after a newer failure was refused.")
+    gate = client.request("POST", path + "/query", {
+        "release": release, "agent_id": agent, "admitted_by": "svc_quickstart",
+    })["gate"]
+    assert gate["status"] == "blocked" and gate["suites"][0]["status"] == "failed", gate
+    assert gate["suites"][0]["verified_kid"] == "quality-1"
+    try:
+        live.call_tool(call["capability_id"], call["args"], **options)
+        raise AssertionError("sent a refund after a regression")
+    except ToolBlocked as refused:
+        assert "release_unevaluated" in refused.reason_codes and not refused.report.get("attempt_id"), refused
+    print("Live gate blocked the refund after a failed recheck.")
+    record("recovery", 3)
+    live.call_tool(call["capability_id"], call["args"], **options)
+    assert live.complete()["status"] == "completed"
+    assert client.request("GET", "/v1/audit/verify")["verified"]
+    print("A fresh pass allowed the same run to finish. Audit chain verified.")
+
+
+def dev_services():
     spec = importlib.util.spec_from_file_location("development_facts", EXAMPLE / "dev_services.py")
     facts = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(facts)
-    services = [serve(handler) for handler in [facts.authority, facts.constraints, facts.approvals, facts.payments]]
+    return [serve(handler) for handler in [facts.authority, facts.constraints, facts.approvals, facts.payments]]
+
+
+def dev_config(services):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    config = (EXAMPLE / "contextosd.toml").read_text()
+    config = config.replace("127.0.0.1:8080", f"127.0.0.1:{port}")
+    config = config.replace("sha256:REPLACED_BY_RUN_SH", "sha256:" + hashlib.sha256(KEY.encode()).hexdigest())
+    for old, service in zip(range(7701, 7705), services):
+        config = config.replace(f"127.0.0.1:{old}", f"127.0.0.1:{service.server_port}")
+    return port, config
+
+
+def main():
+    services = dev_services()
     process = None
     try:
         with tempfile.TemporaryDirectory(prefix="contextos-evaluation-") as tmp:
@@ -140,14 +221,10 @@ def main():
             print(f"Judge {JUDGE} calibrated on 120 human labels: "
                   f"TPR {rates['tpr']:.2f}, TNR {rates['tnr']:.2f}, kappa {rates['kappa']:.2f} ({record['verdict']}).")
 
-            with socket.socket() as listener:
-                listener.bind(("127.0.0.1", 0))
-                port = listener.getsockname()[1]
-            config = (EXAMPLE / "contextosd.toml").read_text()
-            config = config.replace("127.0.0.1:8080", f"127.0.0.1:{port}")
-            config = config.replace("sha256:REPLACED_BY_RUN_SH", "sha256:" + hashlib.sha256(KEY.encode()).hexdigest())
-            for old, service in zip(range(7701, 7705), services):
-                config = config.replace(f"127.0.0.1:{old}", f"127.0.0.1:{service.server_port}")
+            port, config = dev_config(services)
+            # Only the signing subprocess receives the ephemeral evaluator seed.
+            signing_env = {**os.environ, "CONTEXTOS_EVALUATION_SEED": secrets.token_hex(32)}
+            _, key = ctx("evaluation-sign", "--kid", "quality-1", "--public-key", env=signing_env)
             config += f"""
 # Only evaluator releases calibrated against human labels may score or evaluate.
 [guards.evaluator_calibration]
@@ -155,6 +232,22 @@ records = ["{tmp / 'calibration.json'}"]
 min_tpr = 0.9
 min_tnr = 0.9
 min_per_class = 50
+
+[[guards.release_evaluations.rules]]
+agents = ["agt_promoted"]
+suites = ["refund_consistency"]
+suite_versions = {{ refund_consistency = "1" }}
+min_cases = 3
+max_age_seconds = 3600
+evaluators = ["svc_quality_judge"]
+require_agent_id_match = true
+
+[[guards.release_evaluations.signers]]
+tenant_id = "tenant_acme_prod"
+suite_id = "refund_consistency"
+evaluator = "svc_quality_judge"
+kid = "quality-1"
+public_key = "{key['public_key']}"
 """
             (tmp / "runtime.toml").write_text(config)
             base = f"http://127.0.0.1:{port}"
@@ -226,6 +319,7 @@ min_per_class = 50
                       f"(pass@3 {report['candidate']['pass_at_k']:.2f} would have hidden it).")
                 for failure in report["failures"]:
                     print(f"Gate failure {failure['kind']}: {failure['detail']}")
+                exercise_live_gate(client, platform, tmp, signing_env)
                 print("evaluation loop complete")
     finally:
         if process is not None:

@@ -189,7 +189,7 @@ jobs:
         run: |
           cargo build --release -p contextosd
           PYTHONPATH=bindings/python python bindings/python/tests/test_client.py
-          PYTHONPATH=bindings/python python -m unittest bindings/python/tests/test_replay.py bindings/python/tests/test_envelope.py
+          PYTHONPATH=bindings/python python -m unittest bindings/python/tests/test_replay.py bindings/python/tests/test_envelope.py bindings/python/tests/test_renewal.py
       - name: Examples (quickstart, governed agent loop, Keycloak, metering, Tower)
         run: |
           ./examples/support-refund/run.sh
@@ -199,6 +199,7 @@ jobs:
           ./examples/compensation/run.sh
           ./examples/outcome-witness/run.sh
           ./examples/evaluation-loop/run.sh
+          ./examples/evaluation-loop/run.sh --workload
           ./examples/keycloak/run.sh
           ./examples/metering-proxy/run.sh
           python3 -m unittest discover -s examples/result-screening -p 'test_*.py'
@@ -211,6 +212,7 @@ jobs:
       - name: Node HTTP client against contextosd
         run: |
           node bindings/node/test_client.mjs
+          node bindings/node/test_renewal.mjs
           npx -y -p typescript@5.6.3 tsc --noEmit --strict --lib es2022,dom bindings/node/client.d.ts
       # The packages release.yml publishes, installed as a user would (see its
       # `clients` job): the pure-Python wheel and the npm package with its types.

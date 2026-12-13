@@ -130,6 +130,52 @@ minus redeemed, denied and timed out, an estimate from audit events), `waivers.a
 share of its limit, fullest first (`unavailable` when a runtime does not answer within
 five seconds).
 
+`release_refusals.total` counts verified release evaluation refusals including
+refused admissions. `recent` gives up to ten events with source, audit sequence,
+phase, reason and up to three unmet suites per event. A delegated run's
+`evaluated_run_id` identifies the ancestor whose evidence failed. This is
+history. For verified signed reports each suite also shows the key id,
+completion time and statement digest. Tower omits the raw signature and
+report reference from these summaries. A workload expiry includes
+`workload.verified_kid`, `measured_at`, `expires_at` and `statement_sha256`.
+The certificate hash and proof signature stay private. Check [current readiness](../RELEASE_EVALUATIONS.md) before retrying.
+
+`workload_renewals.total` counts confirmed `workload_renewed` events.
+`recent` lists up to ten handoffs with the run, agent, revision, verifier
+key, expiry at renewal, certificate rotation flag and audit references.
+An authorization may lose a race. It only appears in this list after the
+runtime confirms the write. Read
+[workload status](../WORKLOAD_ATTESTATION.md#renew-a-proof-or-rotate-a-certificate)
+for the active binding.
+
+### `GET /api/workload-alerts`
+
+A viewer can poll this read-only feed without querying the runtime on
+every request. Tower checks the clock against the most recent signed
+measurement in each retained running run. An idle run can enter the
+warning window without any new audit entries. The console checks every
+ten seconds while visible. Use the SDK event hook for shorter intervals.
+
+- `generated_at`, `enabled_sources` and `monitored` give the observation
+  time, sources reporting a measurement policy, and monitored runs.
+- `total` and `counts` cover all alerts in the window. `expiring` means
+  the last third of the proof lifetime, up to five minutes ahead.
+  `expired` begins at the expiry instant. `unconfirmed` means a newer
+  authorization has no matching or later confirmation. `unknown` flags
+  unavailable policy or timing evidence.
+- `alerts` lists up to ten rows ordered by earliest expiry, with source,
+  agent key, run id, last confirmed revision, expiry, state and stale flag.
+  On renewal, a late confirmation for an older revision cannot roll back
+  the displayed interval. The last reported policy may shorten it.
+- `stale_sources` lists paused, unavailable, lagging or stale collectors.
+  `window_limited` means older admissions have left the recent run window.
+  Raise `collector.recent_runs` if active runs can leave this window.
+
+These are estimates based on verified history and Tower's clock. Runs
+that have passed a known deadline or left the running state are excluded.
+An unconfirmed write may have succeeded. Check live workload status before
+acting. This feed cannot attest to certificate lifetime or release readiness.
+
 ### `GET /api/access-review?days=&format=`, `POST /api/access-review/attest`
 
 `days` 7 to 365 (default 90). JSON: `grants` (agent, owner team, capability, adapter,
@@ -234,7 +280,11 @@ Journalled as `evidence_accessed`.
 
 The fleet change feed (newest 200), and each source with its business unit, region,
 environment, `can_revoke`, verification `state`, `mode`, `tenant`, `packs`, `guards`
-and declared `controls`.
+and declared `controls`. Where available, `guards.release_evaluations` gives
+the rule count, whether any rule covers all agents, and counts of rules with
+expiry and evaluator lists. `signed_suites` counts distinct suites requiring
+signatures across the deployment. `workload_max_age_seconds` gives the maximum
+age of a workload measurement when attestation is enabled. A null policy means off. Older sources omit it.
 
 ### `GET /api/sources/health`
 
@@ -498,8 +548,21 @@ t $TOWER/api/inbox
 #      "declared": true, "can_resolve": true, …}]}
 ```
 
-`kind` is `policy` (policy answered `escalate`) or `outcome_missed` (an applied effect's
-outcome was not confirmed by its deadline). `agent` comes from the verified chain:
+A `policy` item records a policy decision to escalate. An `outcome_missed`
+item records an effect whose outcome missed its deadline.
+A `workload_quarantine` item identifies a loss of trust for an attested run. For active holds, `workload_review`
+includes the proof revision, executor generation and one of `not_running`,
+`unverified`, `awaiting_measurement`, `policy_mismatch` or `review_required`. Verified views also
+include the verifier key ID, measurement time, expiry and statement digest.
+The runtime withholds the signature and certificate fingerprint. For
+protected tenants, `tower_policy` gives the expected source, audience,
+control principal and effective approval window. It contains no trusted
+public keys. `tower_required_at_open: true` marks a hold that required
+Tower from the start. `policy_mismatch` blocks recovery when the current
+rules or Tower signing key cannot satisfy the original hold. Check the
+[opening requirements](../INCIDENT_EVIDENCE.md#verify-the-opening-requirements).
+
+Tower attributes `agent` from the verified chain using
 the run's admission while it is in Tower's recent-run window, then an index of
 escalated runs (the newest 100 000, saved with the checkpoint) filled when the
 `escalation_opened` entry is collected. It is null when neither holds the run (the
@@ -525,6 +588,103 @@ when it is no longer open, `409 conflict` when it was resolved meanwhile. Resolv
 records what a person did; it grants nothing, and a retried call still goes through
 policy and approvals. Journal: `escalation_resolution_requested` before the runtime
 is called, `escalation_resolution_result` (with `ok` and any `error`) after.
+
+An active workload quarantine refuses ordinary resolution with `409`.
+After release or termination, any remaining incident may be closed normally.
+
+### `POST /api/inbox/{source}/{escalation_id}/recover-workload` (operator)
+
+Use the values from a fresh `workload_review` in state `review_required`.
+Record the findings in a nonblank reason of up to 900 bytes.
+
+```sh
+t -X POST $TOWER/api/inbox/acme-support-eu/wq_…/recover-workload \
+  -d '{"expected_revision":2,"executor_generation":1,"reason":"Reviewed fresh platform proof and passing refund suite"}'
+```
+
+When `workload_review.tower_policy` is present, include the policy and
+statement digest the operator actually reviewed. This example uses the
+reviewed inbox item saved in `item.json`.
+
+```sh
+jq '.workload_review | {
+  expected_revision: .revision, executor_generation,
+  expected_tower_policy: .tower_policy, expected_statement_sha256: .statement_sha256,
+  reason: "Reviewed fresh platform proof and passing refund suite"
+}' item.json > review.json
+t -X POST "$TOWER/api/inbox/$SOURCE/$INCIDENT/recover-workload" -d @review.json
+```
+
+A missing or changed policy, mismatched source or changed measurement
+returns `409`. Refresh and review the new evidence. For protected tenants,
+Tower supplies the full signed request to the runtime. The runtime checks
+its own [approval policy](../WORKLOAD_ATTESTATION.md#require-signed-tower-approval)
+and returns `tower_authorization` with the key ID and policy on success.
+
+Tower rereads the open incident and enforces attribution, control key
+availability and owner and declarer separation. A changed proof or
+generation returns `409`. The runtime must name the source control principal
+in [quarantine reviewers](../WORKLOAD_ATTESTATION.md#quarantine-a-run-on-loss-of-trust).
+It independently checks the principal, release, proof, ancestors and run.
+The request and result use the same journal events as ordinary resolution,
+with `resolution` set to `recover_workload` and the observed proof details.
+Tower signs the account, role and ownership snapshot in the request. It
+sends the journal sequence and hash to the runtime in `tower_review`.
+Upgrade runtimes before Tower so they accept the new field.
+
+A successful response includes `source` and an `escalation` receipt with
+`current`, `authorization_sequence` and `escalation_resolved`. When the
+runtime records the release confirmation it returns `release_record`
+with its sequence and hash. Tower journals both references in the result.
+If `escalation_resolved` is false, check whether the incident still needs closing. If a response
+is lost, consult current runtime status before trying again.
+
+### `POST /api/inbox/{source}/{escalation_id}/incident-export` (risk or operator)
+
+`GET /api/inbox` includes a separate `recoveries` list for these roles.
+The list uses the same filters as the open queue. Rows contain `source`,
+`tenant_id`, `run_id`, `escalation_id`, `agent`, `team`, `released_at`,
+`closed`, `tower_linked` and `chain_broken`. A true `tower_linked` indicates
+that the release contains a request reference. Verification happens at export.
+The collector retains the ten most recent
+workload incident references per active source. An authorization alone
+never adds a recovery to the list.
+
+```sh
+t -X POST "$TOWER/api/inbox/$SOURCE/$INCIDENT/incident-export" -d '{}' > incident.json
+ctx incident-verify --bundle incident.json --keys runtime-keys.json \
+  --tenant-id "$TENANT" --escalation-id "$INCIDENT"
+```
+
+The response is a [workload incident bundle](../INCIDENT_EVIDENCE.md) for
+a closed recovery. Review reasons also appear in the viewer-readable Tower
+journal, so use case references for sensitive details. Tower checks the
+signed segment against the last incident hash it collected, then writes
+`workload_incident_exported` to its journal with the source, tenant, incident,
+exporter, `incident_version` and `bundle_sha256`. The runtime only needs to grant
+`audit:read` for export. Tower reads up to 4,096 entries per chain in pages
+of 128 within a shared 20-second deadline.
+An unavailable source returns `502`. An incomplete incident or a chain
+mismatch returns `409`. Use the CLI with the audit archive for older
+incidents or an interval outside the window.
+
+### `POST /api/inbox/{source}/{escalation_id}/incident-export/with-review` (risk or operator)
+
+This route also verifies the signed Tower request and successful result
+against the exact runtime release. It returns a v2 bundle with the source ID
+and journal interval. Missing or mismatched evidence returns `409` without
+falling back to the runtime-only route. The same limits and journal logging apply.
+
+```sh
+t -X POST "$TOWER/api/inbox/$SOURCE/$INCIDENT/incident-export/with-review" -d '{}' > reviewed.json
+ctx incident-verify --bundle reviewed.json --keys runtime-keys.json \
+  --tenant-id "$TENANT" --escalation-id "$INCIDENT" \
+  --tower-keys tower-keys.json --source "$SOURCE"
+```
+
+Add `--require-tower-approval` to require proof of runtime enforcement.
+Use `--require-pinned-approval` to also verify the original requirement and
+the signing key's membership at opening.
 
 ### Coding-agent endpoints
 
@@ -589,4 +749,5 @@ These are part of the `contextosd` OpenAPI document (`openapi/contextosd.v1.json
 | `GET /v1/revocations` | `control` | The live list the Revocations view reconciles with the chain |
 | `GET /v1/escalations?limit=` | `audit:read` | Approvals inbox |
 | `POST /v1/escalations/{id}/resolve` | `control` | Resolving from the inbox |
+| `POST /v1/escalations/{id}/recover-workload` | `control`, named reviewer and signed Tower approval when configured | Releasing a workload quarantine |
 | `GET /v1/config`, `POST /v1/config/validate` | `config` | Configuration review in CI (not used by `towerd`) |

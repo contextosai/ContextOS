@@ -158,6 +158,24 @@ front of it (an ingress or a sidecar); `towerd` serves plain HTTP. When runtimes
 model API sit behind your own CA, set `CONTEXTOS_CA_BUNDLE` to a PEM file of its
 certificates, as for `contextosd` (GUIDE section 12, *Private CAs*).
 
+## Runtime client certificates
+
+For an mTLS runtime set `client_identity_file` in its `[[sources]]` entry in
+Tower's configuration file. Use an HTTPS source URL and the absolute path
+of a mounted PEM file containing Tower's certificate chain and unencrypted
+private key (up to 256 KiB). Restrict read access to Tower. Use a dedicated
+observer identity and an `audit:read` token. Never share the executor's
+certificate or verifier seed. If you enable the control key, the same
+source certificate is used for those requests too.
+
+Reload the source credentials after rotating the mounted identity. An
+unreadable identity prevents replacement of the current client. The
+console cannot set this path. Set `CONTEXTOS_CA_BUNDLE` for private roots.
+
+On upgrade the collector rebuilds its checkpoint from signed history once
+to include workload intervals. During catch-up check source health before
+interpreting [expiry alerts](06-api.md#get-apiworkload-alerts).
+
 ## Sizing
 
 Memory is bounded by configuration, not by traffic:

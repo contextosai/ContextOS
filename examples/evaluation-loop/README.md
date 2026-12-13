@@ -6,6 +6,28 @@ what a real one does with the traces it reads: it judges each refund call's argu
 and each decision, then posts its verdicts to ContextOS. Synthetic and local: no model
 key, cloud account or evaluation service.
 
+To try [workload attestation](../../docs/WORKLOAD_ATTESTATION.md), run
+`./examples/evaluation-loop/run.sh --workload` with the OpenSSL CLI installed.
+The example generates temporary keys, signs an evaluation and a separate
+workload measurement, then tests two clients with the same API key and
+different certificates. Tower connects with its own certificate and separate
+read and control credentials. It flags the first proof near expiry and clears
+the alert when the Python worker renews it. A failed evaluation triggers
+[quarantine](../../docs/WORKLOAD_ATTESTATION.md#quarantine-a-run-on-loss-of-trust).
+The run stays blocked through a fresh pass and measurement. Tower rejects
+a viewer and a stale review. The runtime [requires signed approval](../../docs/WORKLOAD_ATTESTATION.md#require-signed-tower-approval)
+and refuses the control credential alone. A fresh signed review from the
+independent operator releases the hold.
+The demo compares [incident bundles](../../docs/INCIDENT_EVIDENCE.md)
+from Tower and the CLI and verifies the journal digest. It checks the Tower
+account and runtime principal separately, confirms the runtime enforced
+the signed approval, verifies the journal key against the original hold,
+rejects a substituted reviewer
+and refuses a runtime-only bundle when Tower evidence is required.
+After a signed handoff only the new client can send the simulated refund. The test retries the renewal, checks that the
+old client lost access and finishes the original run. It uses a synthetic
+verifier in the test process.
+
 From the repository or release archive root:
 
 ```sh
@@ -23,6 +45,9 @@ Candidate trials failed: 2, e.g. evaluator.refund_arguments@1 arguments of refun
 pass^3: baseline 1.00, candidate 0.67 (pass@3 1.00 would have hidden it).
 Gate failure must_pass: 1 of 3 candidate trial(s) passed
 Gate failure inconclusive: pass^3 changed by -0.3333 [-0.9867, 0.3200]: cannot rule out a drop beyond 0.05; this suite detects drops of 0.9339
+Retry returned the same receipt. Replay after a newer failure was refused.
+Live gate blocked the refund after a failed recheck.
+A fresh pass allowed the same run to finish. Audit chain verified.
 evaluation loop complete
 ```
 
@@ -46,6 +71,13 @@ What it shows:
    every case. The `must_pass` case fails the release. On three cases the statistical
    comparison is `inconclusive`: the suite would detect only drops of about 0.93. A
    real suite needs more cases to rule out a small regression.
+5. **A live run can lose eligibility.** On a separate synthetic build, the
+   evaluator signs an initial pass, a regression and a recovery using an
+   ephemeral key. Retrying the first report returns the original receipt.
+   Resubmitting it after the regression returns HTTP 409. A refund
+   that passed preflight is blocked before any attempt. A fresh pass lets the
+   same run finish, and the client verifies the audit chain. See
+   [the operator guide](../../docs/RELEASE_EVALUATIONS.md).
 
 See [docs/GUIDE.md](../../docs/GUIDE.md), "Gate on reliability", "Evaluate tool calls"
 and "Require calibrated evaluators".
