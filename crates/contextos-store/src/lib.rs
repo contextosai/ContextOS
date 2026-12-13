@@ -53,6 +53,8 @@ pub enum DocKind {
     Revocations,
     /// Live server replicas (shared tenant limits).
     Replicas,
+    /// Shared activation record for tenant release and workload controls.
+    ReleasePolicy,
     /// The tenant's staged rollouts of Context Pack versions.
     Rollouts,
     /// A run's counts of identical tool calls (loop guard).
@@ -137,6 +139,7 @@ impl DocKind {
             DocKind::RunScore => "run_score",
             DocKind::Revocations => "revocations",
             DocKind::Replicas => "replicas",
+            DocKind::ReleasePolicy => "release_policy",
             DocKind::Rollouts => "rollouts",
             DocKind::LoopGuard => "loop_guard",
             DocKind::Feedback => "feedback",
@@ -275,11 +278,23 @@ pub trait DocumentStore: Send + Sync {
     /// Backends without an atomic implementation must refuse the operation.
     fn compare_and_swap_guarded(
         &self,
+        key: &DocKey,
+        expected_revision: u64,
+        body: &Value,
+        guard: &DocKey,
+        guard_revision: u64,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        self.compare_and_swap_fenced(key, expected_revision, body, (guard, guard_revision), None)
+    }
+
+    /// Both guards and the target must have the expected revisions at commit.
+    fn compare_and_swap_fenced(
+        &self,
         _key: &DocKey,
         _expected_revision: u64,
         _body: &Value,
-        _guard: &DocKey,
-        _guard_revision: u64,
+        _first: (&DocKey, u64),
+        _second: Option<(&DocKey, u64)>,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send {
         std::future::ready(Err(StoreError::Backend("guarded writes unsupported".into())))
     }

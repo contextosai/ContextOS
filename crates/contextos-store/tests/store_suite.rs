@@ -59,6 +59,22 @@ async fn basic_semantics<S: DocumentStore>(store: &S, tenant: &str) {
     let admission = DocKey::new(tenant, DocKind::RunAdmission, "run_basic");
     let before = store.create(&admission, &json!({"leaf":"a"})).await.unwrap();
     let after = json!({"leaf":"b"});
+    let policy = DocKey::new(tenant, DocKind::ReleasePolicy, "active");
+    store.create(&policy, &json!({})).await.unwrap();
+    store
+        .compare_and_swap(&policy, 1, &json!({"changed":true}))
+        .await
+        .unwrap();
+    for pair in [(1, 2), (2, 1)] {
+        assert!(
+            store
+                .compare_and_swap_fenced(&admission, 1, &after, (&key, pair.0), Some((&policy, pair.1)))
+                .await
+                .unwrap_err()
+                .is_conflict()
+        );
+        assert_eq!(store.get(&admission).await.unwrap().unwrap(), before);
+    }
     for (guard, revision) in [(&missing, 1), (&key, 1)] {
         assert!(
             store
@@ -71,7 +87,7 @@ async fn basic_semantics<S: DocumentStore>(store: &S, tenant: &str) {
     }
     assert_eq!(
         store
-            .compare_and_swap_guarded(&admission, 1, &after, &key, 2)
+            .compare_and_swap_fenced(&admission, 1, &after, (&key, 2), Some((&policy, 2)))
             .await
             .unwrap(),
         2

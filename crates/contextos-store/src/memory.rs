@@ -45,12 +45,12 @@ impl MemoryStore {
         expected_revision: u64,
         body: Value,
         encoded: Encoded,
-        guard: Option<(&DocKey, u64)>,
+        guards: [Option<(&DocKey, u64)>; 2],
     ) -> impl Future<Output = Result<u64, StoreError>> + Send {
         deferred(move || {
             let body = Arc::new(body);
             let mut docs = self.docs.write().map_err(|_| Self::poisoned())?;
-            if let Some((other, expected)) = guard {
+            for (other, expected) in guards.into_iter().flatten() {
                 let actual = docs.get(other).map(|doc| doc.0);
                 if actual != Some(expected) {
                     return Err(StoreError::Conflict {
@@ -147,23 +147,23 @@ impl DocumentStore for MemoryStore {
         body: Value,
         encoded: Encoded,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send {
-        self.swap(key, expected_revision, body, encoded, None)
+        self.swap(key, expected_revision, body, encoded, [None, None])
     }
 
-    async fn compare_and_swap_guarded(
+    async fn compare_and_swap_fenced(
         &self,
         key: &DocKey,
         expected_revision: u64,
         body: &Value,
-        guard: &DocKey,
-        guard_revision: u64,
+        first: (&DocKey, u64),
+        second: Option<(&DocKey, u64)>,
     ) -> Result<u64, StoreError> {
         self.swap(
             key,
             expected_revision,
             body.clone(),
             Encoded::of(body)?,
-            Some((guard, guard_revision)),
+            [Some(first), second],
         )
         .await
     }
