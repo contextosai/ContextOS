@@ -96,9 +96,13 @@ pub struct Service {
     /// Whether the state is protected from the agents' users, checked at start and
     /// on every tick.
     protection: RwLock<Protection>,
+    /// The latest health checks, and the integrity check's last result.
+    monitor: Mutex<monitor::Monitor>,
     stop: AtomicBool,
 }
 
+#[path = "monitor.rs"]
+mod monitor;
 #[path = "verbs.rs"]
 mod verbs;
 
@@ -159,6 +163,7 @@ impl Service {
             counters: Mutex::new(Counters::default()),
             claimed: Mutex::new(HashMap::new()),
             protection: RwLock::new(protection),
+            monitor: Mutex::new(monitor::Monitor::default()),
             stop: AtomicBool::new(false),
         }
     }
@@ -185,6 +190,7 @@ impl Service {
             enrolled: crate::fleet::load_device(&self.dir).ok().map(|d| d.is_some()),
             integration: None,
             credentials_private: Some(crate::guarantees::credentials_private(policy, self.uid)),
+            live: None,
         };
         serde_json::to_value(crate::guarantees::evaluate(policy, source, now, &facts)).unwrap_or(Value::Null)
     }
@@ -299,8 +305,9 @@ impl Service {
 
     /// Binds `session` to `uid` on first sight; refuses another user's session.
     fn bind_session(&self, session: &str, uid: u32, now: u64) -> Result<(), Refusal> {
-        // An event without a session id names no session to protect.
-        if session.is_empty() {
+        // An event without a session id names no session to protect; the probe
+        // session is `ctx endpoint verify`'s, shared by every user who verifies.
+        if session.is_empty() || session == crate::verification::PROBE_SESSION {
             return Ok(());
         }
         let mut sessions = lock(&self.sessions);
@@ -354,7 +361,7 @@ impl Service {
         }
         let session = body.event.get("session_id").and_then(Value::as_str).unwrap_or_default();
         self.bind_session(session, peer.uid, now)?;
-        let answer = crate::hook::claude_code(&self.endpoint(body.env), &body.event, now);
+        let answer = crate::hook::answer(&self.endpoint(body.env), &body.event, now, "service");
         Ok(json!({"stdout": answer.stdout, "exit_code": answer.exit_code}))
     }
 
@@ -389,14 +396,14 @@ impl Service {
             })
     }
 
-    /// The recovery sweep: claims past their deadline become holds (or are
-    /// dropped, per the profile). Returns how many holds it made.
+    /// The recovery sweep: claims whose executor no longer holds them, and claims
+    /// past their deadline, become holds (or are dropped, per the profile). Returns
+    /// how many holds it made.
     pub fn sweep(&self, now: u64) -> Result<usize, Refusal> {
         let endpoint = self.endpoint(HashMap::new());
         let result = endpoint
             .migrate_legacy()
-            .and_then(|()| endpoint.store.recover(now))
-            .map(|held| held.len());
+            .and_then(|()| crate::health::recover(&endpoint.store, now, &|op| self.lease_held(op)));
         let mut counters = lock(&self.counters);
         counters.last_sweep_at = Some(now);
         match result {
@@ -431,8 +438,8 @@ impl Service {
         true
     }
 
-    /// The timer's work: reload a changed policy, sweep when due, forget idle
-    /// sessions.
+    /// The timer's work: reload a changed policy, sweep when due, run the health
+    /// checks, forget idle sessions.
     pub fn tick(&self, now: u64) {
         self.reload(now, false);
         self.check_protection();
@@ -441,14 +448,18 @@ impl Service {
         let due = lock(&self.counters)
             .last_sweep_at
             .is_none_or(|at| now.saturating_sub(at) >= every);
+        // The health checks run with the sweep, not on every tick; a `health`
+        // request runs them again.
         if due {
             let _ = self.sweep(now);
+            self.check_health(now);
         }
         lock(&self.sessions).retain(|_, (_, seen)| now.saturating_sub(*seen) <= SESSION_IDLE_SECS);
     }
 
     #[must_use]
     pub fn health(&self, peer: Peer, now: u64) -> Value {
+        let checks = self.check_health(now);
         let loaded = self.read();
         let source = match &loaded.source {
             PolicySource::Default => json!({"kind": "default"}),
@@ -488,7 +499,12 @@ impl Service {
             "guarantees": self.guarantees(&loaded.policy, &loaded.source, now),
             "executing": lock(&self.claimed).len(),
             "caller": {"uid": peer.uid, "roles": self.roles(peer.uid)},
-            "healthy": counters.last_sweep_error.is_none() && !sweep_overdue
+            "checks": checks,
+            // The latest verification evidence, for `ctx` where the state is not
+            // readable by the developer's account.
+            "verification": {"synthetic": crate::verification::load(&self.dir, crate::verification::Kind::SyntheticHook),
+                "live": crate::verification::load(&self.dir, crate::verification::Kind::LiveAgent)},
+            "healthy": checks.healthy && counters.last_sweep_error.is_none() && !sweep_overdue
                 && !matches!(loaded.source, PolicySource::Invalid { .. })
                 && !matches!(self.protection(), Protection::Violated(_)),
         })

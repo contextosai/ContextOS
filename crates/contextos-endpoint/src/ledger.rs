@@ -476,6 +476,31 @@ impl Store {
         }
     }
 
+    /// Holds, before their deadline, the claims `abandoned` names a reason for (an
+    /// executor that is gone can no longer report their outcome). Each is held as
+    /// the attempt it was read as, so a claim taken over meanwhile is not touched.
+    pub fn hold_abandoned(
+        &self,
+        now: u64,
+        abandoned: impl Fn(&Operation) -> Option<String>,
+    ) -> Result<Vec<Hold>, String> {
+        let _lock = Lock::acquire(&self.ledger_dir())?;
+        let mut holds = Vec::new();
+        let mut failed = None;
+        for op in self.operations_checked()? {
+            if let Some(reason) = abandoned(&op) {
+                match self.hold_locked(&op, &reason, now) {
+                    Ok(hold) => holds.push(hold),
+                    Err(e) => failed = Some(e),
+                }
+            }
+        }
+        match failed {
+            Some(e) if holds.is_empty() => Err(e),
+            _ => Ok(holds),
+        }
+    }
+
     /// Removes terminal records older than [`TERMINAL_KEEP_SECS`], at most once a
     /// day. A tool call's event delivered again after that is no longer recognised
     /// as a replay; Claude Code does not deliver events that late.

@@ -336,3 +336,52 @@ fn an_agents_user_cannot_grant_itself_authority_unsigned() {
         "unauthorized"
     );
 }
+
+#[test]
+fn the_timer_holds_a_dispatch_no_executor_holds_and_keeps_one_that_runs() {
+    let h = Harness::new("prot-lease", &managed(ROUTED));
+    let s = protected_service(&h);
+    let store = crate::store::Store::new(h.state.clone());
+    let id = propose(&h, &s, "git push origin feature/login");
+    let begun = ask(
+        &s,
+        agent_uid(),
+        Verb::ExecBegin,
+        json!({"ticket": id, "env": {"HOME": h.home}}),
+    );
+    assert!(begun.ok, "{begun:?}");
+    let ops = store.operations();
+    assert_eq!(ops.len(), 1, "{ops:?}");
+    assert_eq!(ops[0].lease, Some(std::process::id()));
+    let later = now() + 90;
+    // The executor that claimed it through this service still holds it.
+    s.tick(later);
+    assert_eq!(store.operations().len(), 1);
+    assert_eq!(store.holds().len(), 0);
+    // A restarted service cannot settle it: held now, not at the deadline.
+    let restarted = protected_service(&h);
+    restarted.tick(later);
+    assert_eq!(store.operations().len(), 0);
+    let holds = store.holds();
+    assert_eq!(holds.len(), 1);
+    assert!(holds[0].reason.contains("no longer holds it"), "{}", holds[0].reason);
+    let health = restarted.health(super::peer(agent_uid()), later);
+    let level = |name: &str| {
+        health["checks"]["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap()["level"]
+            .clone()
+    };
+    assert_eq!(level("abandoned_claims"), "ok");
+    assert_eq!(level("leases_and_fencing"), "ok");
+    assert_eq!(level("pending_holds"), "warning");
+    assert_eq!(level("recovery"), "ok");
+    assert_eq!(level("integration"), "unverified");
+    assert_eq!(level("state_integrity"), "ok");
+    assert_eq!(level("connectivity"), "not_applicable");
+    assert_eq!(health["checks"]["healthy"], true, "{health}");
+    assert!(health["verification"]["synthetic"].is_null());
+}

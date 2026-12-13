@@ -99,6 +99,9 @@ pub struct Report {
     /// Required guarantees the endpoint could not check.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unverified: Vec<String>,
+    /// Health checks that failed (see [`crate::health`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub health_failed: Vec<String>,
 }
 
 /// A message and the base64 Ed25519 signature over its domain digest.
@@ -315,6 +318,7 @@ mod tests {
             profile: crate::policy::Profile::default(),
             degraded: Vec::new(),
             unverified: Vec::new(),
+            health_failed: Vec::new(),
         }
     }
 

@@ -93,11 +93,22 @@ pub enum EndpointCommand {
         #[arg(long)]
         cwd: Option<PathBuf>,
     },
-    /// Send the installed hook a synthetic call the policy must deny, and record
-    /// the result: `protected` needs a passing probe from the last 7 days.
+    /// Send the installed hook a synthetic call the policy must deny (`protected`
+    /// needs a passing probe from the last 7 days, bound to what is in force now);
+    /// with `--live`, also ask the agent itself to run a canary command that must
+    /// be denied and not run.
     Verify {
         #[arg(long)]
         cwd: Option<PathBuf>,
+        /// Also verify with the agent itself: it is run once with a prompt.
+        #[arg(long)]
+        live: bool,
+        /// The agent's non-interactive command line; the prompt is its last argument.
+        #[arg(long, default_value = "claude -p")]
+        agent_command: String,
+        /// Seconds the agent may take.
+        #[arg(long, default_value_t = 300)]
+        timeout: u64,
     },
     /// Install the agent integration's hooks.
     Install {

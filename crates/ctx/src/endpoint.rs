@@ -22,6 +22,8 @@ use crate::endpoint_args::{EndpointCommand, McpCommand, PolicyCommand, Scope};
 /// The operator commands, through the service when it runs.
 #[path = "endpoint_operator.rs"]
 mod endpoint_operator;
+#[path = "endpoint_verify.rs"]
+mod endpoint_verify;
 
 pub(crate) fn state_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("CONTEXTOS_ENDPOINT_HOME") {
@@ -206,9 +208,18 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
         }
         EndpointCommand::Status { cwd: dir_arg } => Ok(status(&store, &cwd(dir_arg.as_ref())?)),
         EndpointCommand::Service { action } => crate::endpoint_service::service(action),
-        EndpointCommand::Verify { cwd: dir_arg } => {
+        EndpointCommand::Verify {
+            cwd: dir_arg,
+            live,
+            agent_command,
+            timeout,
+        } => {
             let repo = contextos_endpoint::paths::repository_root(&cwd(dir_arg.as_ref())?);
-            crate::endpoint_posture::verify(&endpoint(), repo.as_deref())
+            let live = live.then(|| endpoint_verify::Live {
+                agent_command,
+                timeout: std::time::Duration::from_secs(timeout),
+            });
+            endpoint_verify::verify(&endpoint(), repo.as_deref(), live.as_ref())
         }
         EndpointCommand::Install {
             agent: _,
@@ -305,11 +316,15 @@ fn status(store: &Store, cwd: &Path) -> Value {
     let endpoint = endpoint();
     let repo = contextos_endpoint::paths::repository_root(cwd);
     let now = now();
-    let integrations = crate::endpoint_posture::integrations(repo.as_deref(), &endpoint);
     let service = crate::endpoint_service::status(&endpoint.policy);
+    let integrations = crate::endpoint_posture::integrations(repo.as_deref(), &endpoint, &service);
     let guarantees = crate::endpoint_posture::guarantees(&endpoint, &integrations, &service, now);
+    let health = crate::endpoint_posture::health(&endpoint, &integrations, &service, now);
     json!({
         "state_dir": store.dir,
+        // Recovery, leases, holds, policy freshness, integration evidence, state
+        // integrity and connectivity, checked continuously by the service.
+        "health": health,
         // What the profile guarantees and which of it this endpoint keeps now.
         "guarantees": guarantees,
         // The deployment profile and what it changes: under `individual`, a

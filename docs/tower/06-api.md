@@ -536,10 +536,10 @@ reports are not.
 
 | Route | Who | Purpose |
 |---|---|---|
-| `GET /api/endpoints` | viewer | devices with coverage, deployment `profile` and the `guarantees` it does not keep (`degraded`, `unverified`), policy acknowledgement, last report and `issues`; fleet `totals` (including devices per profile); the assigned bundle; open enrollment tokens |
+| `GET /api/endpoints` | viewer | devices with coverage, deployment `profile` and the `guarantees` it does not keep (`degraded`, `unverified`), the `health` checks that failed (`health.failed`), policy acknowledgement, last report and `issues`; fleet `totals` (including devices per profile); the assigned bundle; open enrollment tokens |
 | `POST /api/endpoints/enrollments` | operator | `{"note", "hours"?: 24, "uses"?: 1}` → `201 {"id", "token", "expires_at", "uses"}`; the token is shown once and stored as a hash |
 | `POST /api/endpoints/enroll` | enrollment token, in a body signed by the device key | `{"body": {"token", "public_key", "hostname", "os", "version", "sent_at"}, "signature"}` → `201 {"device_id", "policy", "policy_keys"}` |
-| `POST /api/endpoints/report` | a body signed by an enrolled device key | `{"body": {"device_id", "sequence", "sent_at", "version", "policy", "integrations", "holds", "authorizations", "profile"?, "degraded"?, "unverified"?}, "signature"}` (the last three absent when individual or empty) → `{"policy"}`: the assigned bundle while the device has not applied it |
+| `POST /api/endpoints/report` | a body signed by an enrolled device key | `{"body": {"device_id", "sequence", "sent_at", "version", "policy", "integrations", "holds", "authorizations", "profile"?, "degraded"?, "unverified"?, "health_failed"?}, "signature"}` (the last four absent when individual or empty) → `{"policy"}`: the assigned bundle while the device has not applied it |
 | `PUT /api/endpoints/policy` | operator | a signed bundle (`ctx endpoint policy sign`) that must verify under `[endpoints] policy_keys` and not have expired |
 | `POST /api/endpoints/{id}/revoke` | operator | `{"reason"}` (10+ characters); the device's reports are refused from then on |
 
@@ -556,7 +556,9 @@ A device's `issues`: `revoked`, `never_reported`, `stale` (no report for
 `[endpoints] stale_after_minutes`), `unprotected`, `partial_coverage`,
 `unsupported_agents`, `policy_invalid`, `policy_expired`, `suspended`,
 `policy_not_acknowledged`, `shadow_mode`, `open_holds`, `guarantees_degraded` (a
-required guarantee of the device's profile failed). Each `endpoint_state_changed`
+required guarantee of the device's profile failed), `health_failed` (a health check
+failed on the device: recovery, an abandoned claim, leases, policy freshness,
+integration evidence, state integrity). Each `endpoint_state_changed`
 journal entry records a device's new coverage and applied bundle, and whether that
 bundle is the assigned one.
 

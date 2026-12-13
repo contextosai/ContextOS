@@ -89,6 +89,11 @@ fn issues(d: &Device, report: &Value, assigned: Option<&str>, stale: bool) -> Ve
     if report["degraded"].as_array().is_some_and(|d| !d.is_empty()) {
         out.push("guarantees_degraded");
     }
+    // A health check failed on the endpoint: recovery, a claim no one can settle,
+    // state integrity, policy freshness or the integration's verification.
+    if report["health_failed"].as_array().is_some_and(|d| !d.is_empty()) {
+        out.push("health_failed");
+    }
     out
 }
 
@@ -148,6 +153,7 @@ pub fn summarize(devices: &[Device], assigned: Option<&str>, now: u64, stale_aft
             "profile": if report.is_null() { Value::Null } else { report.get("profile").cloned().unwrap_or_else(|| json!("individual")) },
             "guarantees": {"degraded": report["degraded"].as_array().cloned().unwrap_or_default(),
                 "unverified": report["unverified"].as_array().cloned().unwrap_or_default()},
+            "health": {"failed": report["health_failed"].as_array().cloned().unwrap_or_default()},
             "stale": stale,
             "revoked": d.record["revoked"],
             "issues": found,
@@ -220,7 +226,23 @@ mod tests {
         let (rows, totals) = summarize(&[device(earlier, 1_000)], None, 1_000, 600);
         assert_eq!(rows[0]["profile"], "individual");
         assert_eq!(rows[0]["issues"], json!([]));
+        assert_eq!(rows[0]["health"]["failed"], json!([]));
         assert_eq!(totals["profiles"]["individual"], 1);
+    }
+
+    #[test]
+    fn failed_health_checks_are_shown_and_raised() {
+        let report = json!({"version": "0.1.0", "holds": 1, "authorizations": 0,
+            "health_failed": ["abandoned_claims", "state_integrity"],
+            "policy": {"state": "local", "mode": "enforce"},
+            "integrations": [{"agent": "claude-code", "status": "protected"}]});
+        let (rows, totals) = summarize(&[device(report, 1_000)], None, 1_000, 600);
+        assert_eq!(
+            rows[0]["health"]["failed"],
+            json!(["abandoned_claims", "state_integrity"])
+        );
+        assert_eq!(rows[0]["issues"], json!(["open_holds", "health_failed"]));
+        assert_eq!(totals["issues"]["health_failed"], 1);
     }
 
     #[test]

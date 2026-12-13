@@ -70,6 +70,8 @@ pub struct Facts {
     pub integration: Option<Status>,
     /// Credential files the executor is given are the service's alone.
     pub credentials_private: Option<Result<(), String>>,
+    /// The live agent verification, assessed against what is in force.
+    pub live: Option<(CheckState, String)>,
 }
 
 /// Why a high-assurance policy cannot be enforced as written, if it cannot: its
@@ -166,12 +168,25 @@ pub fn evaluate(policy: &Policy, source: &PolicySource, now: u64, facts: &Facts)
             "not enrolled: no central reporting",
         ),
     );
-    let verified = match facts.integration {
-        None => (CheckState::Unverified, "agent settings are not read here".into()),
-        Some(Status::ConfinedExecutionVerified | Status::Protected) => {
-            (Passed, "managed hooks, fail-closed, probed recently".into())
+    // The synthetic probe shows the hook decides; only the agent's own call shows the
+    // agent runs it and honours its answer.
+    let verified = match (facts.integration, &facts.live) {
+        (None, _) => (CheckState::Unverified, "agent settings are not read here".into()),
+        (Some(Status::ConfinedExecutionVerified | Status::Protected), Some((Passed, _))) => (
+            Passed,
+            "managed hooks, fail-closed, probed, and verified live with the agent".into(),
+        ),
+        (Some(Status::ConfinedExecutionVerified | Status::Protected), Some((Failed, why))) => {
+            (Failed, format!("live agent verification failed: {why}"))
         }
-        Some(s) => (
+        (Some(Status::ConfinedExecutionVerified | Status::Protected), live) => (
+            CheckState::Unverified,
+            format!(
+                "the hook passed a synthetic probe; the agent itself is not verified ({}): run `ctx endpoint verify --live`",
+                live.as_ref().map_or("not checked here", |l| l.1.as_str())
+            ),
+        ),
+        (Some(s), _) => (
             Failed,
             format!("the integration is not verified ({s:?}): see status integrations"),
         ),

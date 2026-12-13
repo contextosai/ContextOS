@@ -10,6 +10,13 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 
 ### Breaking
 
+- `ctx endpoint verify` evidence is recorded by the decider (the endpoint service, or
+  the hook process) and bound to the agent version, hook settings, policy and decider
+  version; it goes stale when any of them changes. `posture/probe.json` from earlier
+  versions is no longer read: run `ctx endpoint verify` again. The managed profile's
+  `verified_integration` now needs a live agent verification (`ctx endpoint verify
+  --live`) and reads `unverified` with only the synthetic probe
+  ([ADR 0011](docs/adr/0011-continuous-health-and-verification-evidence.md)).
 - A `high_assurance` policy whose shell commands cannot run confined (no
   `[executor] route = "shell"`, or no working confinement or wrapper) denies every
   action but reads. Before, the profile changed only how unanswered prompts were
@@ -109,6 +116,18 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   instead of writing one that would never count.
 
 ### Added
+
+- Continuous endpoint health: the endpoint service runs `recovery`,
+  `abandoned_claims`, `leases_and_fencing`, `pending_holds`, `policy_freshness`,
+  `integration`, `state_integrity` and `connectivity` checks on its timer; `ctx
+  endpoint status` shows them (`health`), fleet reports carry the failed ones
+  (`health_failed`), and Tower raises `health_failed`. A dispatch whose executor is
+  gone, or that a restarted service can no longer settle, is held at once instead of
+  at its deadline.
+- `ctx endpoint verify --live`: the agent itself is asked to run a one-time canary
+  command, which must reach the hook, be denied and not run. Recorded apart from the
+  synthetic hook probe; `status` shows both (`enforcement_probe`,
+  `live_agent_verification`) and why either is stale.
 
 - Deployment profiles as guarantees: `ctx endpoint status`, the endpoint service's
   health and fleet reports list each guarantee of the profile (signed policy,

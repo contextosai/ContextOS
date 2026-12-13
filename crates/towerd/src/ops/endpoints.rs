@@ -258,14 +258,15 @@ async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
     if !fleet::fresh(r.sent_at, now) {
         return Err(unauthorized("report: sent_at is outside the allowed clock skew"));
     }
-    let names = r.degraded.iter().chain(&r.unverified);
+    let mut names = r.degraded.iter().chain(&r.unverified).chain(&r.health_failed);
     if r.integrations.len() > 32
         || r.version.len() > 64
         || r.degraded.len() + r.unverified.len() > 32
-        || names.clone().any(|n| n.len() > 64)
+        || r.health_failed.len() > 32
+        || names.any(|n| n.len() > 64)
     {
         return Err(ApiError::bad(
-            "too many integrations or guarantees, or a version or name too long",
+            "too many integrations, guarantees or health checks, or a version or name too long",
         ));
     }
     let id = format!("endpoint/{}", r.device_id);

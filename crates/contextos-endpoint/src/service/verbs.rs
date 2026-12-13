@@ -137,6 +137,19 @@ impl Service {
         )
     }
 
+    /// Whether `op`'s lease is held: by this service for a ticket an executor
+    /// claimed through it and has not reported on, or else by a live executor
+    /// process. A claim leased to this service that no executor holds (the service
+    /// restarted, or the executor stopped reporting) can no longer be settled.
+    pub(super) fn lease_held(&self, op: &crate::ledger::Operation) -> bool {
+        if op.lease == Some(std::process::id()) {
+            return lock(&self.claimed)
+                .values()
+                .any(|c| c.ticket.session_id == op.session_id && c.ticket.action_digest == op.action_digest);
+        }
+        crate::health::lease_held(op)
+    }
+
     /// Forgets claims whose executor never reported past the executor's timeout:
     /// their ledger claims remain, and the sweep holds them.
     pub(super) fn forget_claims(&self, now: u64) {

@@ -133,9 +133,10 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
     // The sequence is saved before sending, so a crash never reuses it.
     device.sequence += 1;
     fleet::save_device(dir, &device).map_err(Failure::Usage)?;
-    let integrations = crate::endpoint_posture::integrations(None, endpoint);
     let service = crate::endpoint_service::status(&endpoint.policy);
+    let integrations = crate::endpoint_posture::integrations(None, endpoint, &service);
     let guarantees = crate::endpoint_posture::guarantees(endpoint, &integrations, &service, now);
+    let health = crate::endpoint_posture::health(endpoint, &integrations, &service, now);
     let body = Report {
         device_id: device.device_id.clone(),
         sequence: device.sequence,
@@ -154,13 +155,21 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
         profile: guarantees.profile,
         degraded: guarantees.degraded,
         unverified: guarantees.unverified,
+        health_failed: health.failed,
     };
     let summary = json!({"sequence": body.sequence, "policy": body.policy, "integrations": body.integrations,
-        "profile": body.profile, "degraded": body.degraded, "unverified": body.unverified});
+        "profile": body.profile, "degraded": body.degraded, "unverified": body.unverified,
+        "health_failed": body.health_failed});
     let signed = key.sign(REPORT_SCHEMA, body).map_err(Failure::Usage)?;
     let value = serde_json::to_value(&signed).unwrap_or(Value::Null);
-    let reply =
-        fleet::post(&format!("{}/api/endpoints/report", device.tower), &value, TIMEOUT).map_err(Failure::Usage)?;
+    let sent = fleet::post(&format!("{}/api/endpoints/report", device.tower), &value, TIMEOUT);
+    // Best effort: where this user cannot write the state, `connectivity` says so.
+    let _ = contextos_endpoint::health::record_report(
+        dir,
+        contextos_endpoint::engine::now(),
+        sent.as_ref().map(|_| ()).map_err(Clone::clone),
+    );
+    let reply = sent.map_err(Failure::Usage)?;
     let applied = apply(dir, &answer(reply)?)?;
     Ok(json!({"reported": summary, "applied": applied}))
 }
