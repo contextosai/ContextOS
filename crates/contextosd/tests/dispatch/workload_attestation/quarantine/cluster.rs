@@ -40,6 +40,26 @@ async fn cluster_policy_fences_weak_replicas_and_rotates_once() {
         .post(&absent, ADMIT, &run_body("run_missing_policy", 1200), 403)
         .await;
     assert!(refusal.to_string().contains("release_policy_mismatch"), "{refusal}");
+    // A missing local policy must not fall through the fast path for new
+    // work or claim funds from a previously admitted run.
+    let denied = agent
+        .post(
+            &absent,
+            &format!("{ADMIT}/{RUN}/tool-calls"),
+            &tool_call(RUN, "tc_fenced", 777),
+            200,
+        )
+        .await;
+    assert_eq!(denied["report"]["reason_codes"], json!(["release_policy_mismatch"]));
+    let denied = agent
+        .post(
+            &absent,
+            &format!("{ADMIT}/{RUN}/usage/reserve"),
+            &json!({"kind":"model_call","tokens":200,"cost_cents":1}),
+            403,
+        )
+        .await;
+    assert_eq!(denied["error"]["code"], "release_policy_mismatch");
     config.guards.release_evaluations = Some(controlled(60));
     let candidate = start(&config, &store, &log).await;
     let status = agent.get(&candidate, "/v1/deployment").await;
@@ -68,6 +88,13 @@ async fn cluster_policy_fences_weak_replicas_and_rotates_once() {
     );
     assert_eq!(put(&agent, &base, PATH, &fresh, 2).await.0, 403);
     assert_eq!(put(&agent, &candidate, PATH, &fresh, 2).await.0, 200);
+    assert_eq!(agent.get(&base, INBOX).await["open"], 1);
+    // Reinstating the old policy requires a new approval at the current version.
+    change["policy_sha256"] = pin["local_sha256"].clone();
+    assert_eq!(act(&operator, &base, POLICY, &change, "ops-key").await.0, 409);
+    change["expected_version"] = json!(2);
+    let (code, rollback) = act(&operator, &base, POLICY, &change, "ops-key").await;
+    assert_eq!((code, rollback["version"].as_u64()), (200, Some(3)));
     assert_eq!(agent.get(&base, INBOX).await["open"], 1);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
