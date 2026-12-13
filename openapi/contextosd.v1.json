@@ -3578,7 +3578,7 @@
         "description": "For operator consoles: mode, support declaration, store, which fact services and adapters are wired (names only: no endpoint, credential or environment variable), resolved guards, audit signing and retention, plus the caller's tenant, principal and scopes and the tenant's loaded packs. Any authenticated caller.",
         "responses": {
           "200": {
-            "description": "The deployment summary",
+            "description": "The deployment summary. release_policy reports this replica’s state (unmanaged, matched, mismatch or unavailable), version, local_sha256 and active_sha256 when available.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7097,6 +7097,62 @@
         "x-contextos-scope": "break_glass"
       }
     },
+    "/v1/agent-releases/policy": {
+      "post": {
+        "operationId": "activate_release_policy",
+        "x-contextos-scope": "config + control",
+        "summary": "Activate a tenant release and workload policy",
+        "description": "Requires config and control without admit, dispatch or evaluate. Supply the local_sha256 from GET /v1/deployment and the currently active version (zero before activation). A rollback is a new activation.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "expected_version",
+                  "policy_sha256",
+                  "reason"
+                ],
+                "properties": {
+                  "expected_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "policy_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Active policy version and authorization sequence"
+          },
+          "403": {
+            "description": "Independent policy administrator required"
+          },
+          "409": {
+            "description": "Policy version conflict"
+          },
+          "422": {
+            "description": "Invalid fields or local policy mismatch"
+          },
+          "503": {
+            "description": "Activation unavailable"
+          }
+        }
+      }
+    },
     "/v1/agent-releases/evaluations": {
       "post": {
         "operationId": "record_release_evaluation",
@@ -7148,6 +7204,15 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991
+                  },
+                  "report_evidence": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["report_sha256", "manifest_sha256"],
+                    "properties": {
+                      "report_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+                      "manifest_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+                    }
                   },
                   "report_ref": {
                     "type": "string",
@@ -10401,6 +10466,7 @@
                     "evaluator_not_independent",
                     "failed",
                     "insufficient_cases",
+                    "report_missing",
                     "invalid_time",
                     "expired",
                     "passed",
@@ -10421,6 +10487,7 @@
                     "null"
                   ]
                 },
+                "report_required": {"type": "boolean"},
                 "signature_required": {
                   "type": "boolean"
                 },

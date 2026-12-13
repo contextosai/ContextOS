@@ -107,6 +107,10 @@ where
     body["replicas"] = json!(state.limits.replicas());
     // Quarantined upstream tools, for consoles (Tower raises `tool_quarantined`).
     if let Ok(gateway) = dispatch_gateway(&state) {
+        body["release_policy"] = match gateway.release_policy_status(&caller.tenant_id).await {
+            Ok(status) => json!(status),
+            Err(_) => json!({"state":"unavailable"}),
+        };
         body["quarantined_tools"] = json!(gateway.quarantined_tools().await.unwrap_or_default());
     }
     Ok(axum::Json(body).into_response())

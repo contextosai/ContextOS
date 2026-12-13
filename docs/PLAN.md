@@ -178,6 +178,12 @@ Each slice lands with tests, docs and passing `cargo fmt --check`, `cargo clippy
 | 99 Unified incident provenance | done (unreleased) — [signed Tower reviews](INCIDENT_EVIDENCE.md) linked to the committed runtime release, separate trust keys and offline verification of both chains |
 | 100 Policy-enforced workload recovery | done (unreleased) — [signed Tower approvals](WORKLOAD_ATTESTATION.md#require-signed-tower-approval) with tenant key pins, measurement checks, bounded age, guarded release and offline enforcement verification |
 | 101 Recovery policy continuity | done (unreleased) — [opening requirements](INCIDENT_EVIDENCE.md#verify-the-opening-requirements) survive renewals and policy changes, restrict reviewer and key rotation, flag incompatible replicas and support offline verification |
+| 102 Cluster policy | done (unreleased) — [tenant release policy activation](RELEASE_EVALUATIONS.md#activate-a-policy-across-replicas), shared version checks, guarded admission writes and Tower findings |
+| 103 Independent verifier | done (unreleased) — [Kubernetes reference issuer](../integrations/kubernetes-verifier/README.md) with SPIFFE certificates and signed image provenance |
+| 104 Evaluation evidence | done (unreleased) — [private archives](RELEASE_EVALUATIONS.md#archive-the-private-report-and-verify-it-offline), signed case manifests, offline verification and optional gate |
+| 105 Provider coverage | done (unreleased) — [provider reconciliation](COVERAGE.md) for tools and models with Markdown summaries and a CI exit code |
+| 106 Incident simulation | done (unreleased) — [workload drill](../examples/evaluation-loop/README.md) with policy activation, report tampering, quarantine, recovery and duplicate-provider detection |
+| 107 Enterprise interoperability | done (unreleased) — [live OPA and Envoy](../integrations/opa-envoy/README.md) in front of ContextOS preflight and governed dispatch |
 | Next | Shared limits at payment scale (balances from the system of record, ledger rollover, several guarantees per capability, HA and partition drills, compensation after a run ends) only once design partners confirm the need; see `research/design-partner-kit.md` |
 
 ## Non-negotiables carried from the spec

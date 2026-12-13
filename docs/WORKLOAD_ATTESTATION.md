@@ -26,6 +26,8 @@ one simulated refund. Both issuers run inside the example process.
 
 ## Decide who can vouch for a release
 
+The [Kubernetes verifier](../integrations/kubernetes-verifier/README.md) checks pod identity and signed builds.
+
 The platform verifier must independently identify the workload, establish
 which release is running, and authenticate its control of the certificate
 key. For example, use a trusted node service that validates the workload
@@ -436,8 +438,8 @@ keys = { "tower-journal-1" = "REPLACE_WITH_TOWER_JOURNAL_PUBLIC_KEY" }
    IDs during rotation, then remove retired keys from the runtime trust
    list. Retain the historical keys separately for offline verification.
 4. Activate the same policy on all replicas before routing recovery traffic.
-   A replica without the rule can still open a new hold with different
-   requirements. Confirm **Tower approval required since quarantine** in the
+   [Activate the shared release policy](RELEASE_EVALUATIONS.md#activate-a-policy-across-replicas)
+   first. Unmanaged replicas can open holds under different rules. Confirm **Tower approval required since quarantine** in the
    inbox for newly protected incidents and check the receipt.
 
 Tower signs the reviewed statement, source, deployment audience, control

@@ -49,6 +49,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         admitted_by: &str,
         refs: &[Value],
     ) -> Result<Option<ReleaseGate>, GatewayError> {
+        // Always consult shared state. A replica with the entire section
+        // missing must be fenced just like one with a stale key.
+        if !self.policy_matches(tenant).await? {
+            let mut gate = ReleaseGate::decide(&[], tenant, agent, admitted_by, refs, &[], self.now());
+            gate.block_workload(super::cluster::MISMATCH);
+            return Ok(Some(gate));
+        }
         let Some(policy) = &self.release_evaluations else {
             return Ok(None);
         };
@@ -186,7 +193,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
     // A child cannot outlive a failing parent by pinning its own healthy artifact.
     pub(super) async fn lineage_gates(&self, run: &RunAdmission) -> Result<Vec<(String, ReleaseGate)>, GatewayError> {
         let mut gates = Vec::new();
-        if self.release_evaluations.is_none() && run.workload.is_none() {
+        if self.release_evaluations.is_none() && run.workload.is_none() && self.policy_matches(&run.tenant_id).await? {
             return Ok(gates);
         }
         if let Some(gate) = self.run_gate(run).await? {
@@ -280,9 +287,6 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         p: &mut Pipeline<'_>,
         before_send: bool,
     ) -> Result<Option<&'static str>, GatewayError> {
-        if self.release_evaluations.is_none() && p.admission.workload.is_none() {
-            return Ok(None);
-        }
         let gates = self.live_gates(p.admission, p.check).await?;
         let phase = if before_send { "before_send" } else { "dispatch" };
         for (id, gate) in gates {

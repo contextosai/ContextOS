@@ -186,11 +186,16 @@ def exercise_live_gate(client, platform, tmp, signing_env):
     print("A fresh pass allowed the same run to finish. Audit chain verified.")
 
 
-def dev_services():
+def dev_services(observe_payment=None):
     spec = importlib.util.spec_from_file_location("development_facts", EXAMPLE / "dev_services.py")
     facts = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(facts)
-    return [serve(handler) for handler in [facts.authority, facts.constraints, facts.approvals, facts.payments]]
+    def payments(request):
+        if observe_payment is not None:
+            observe_payment(request)
+        return facts.payments(request)
+
+    return [serve(handler) for handler in [facts.authority, facts.constraints, facts.approvals, payments]]
 
 
 def dev_config(services):

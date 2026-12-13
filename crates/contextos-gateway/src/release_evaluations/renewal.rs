@@ -101,6 +101,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         if generation != request.previous.executor_generation {
             return Err(Conflict("executor_stale"));
         }
+        let (pin, epoch) = self.workload_guard(&run.tenant_id).await?;
         let current = self.workload_status(&run, generation)?;
         let binding = run.workload.as_mut().ok_or(Conflict("workload_not_attested"))?;
         let rotated = certificate != binding.client_cert_sha256;
@@ -197,7 +198,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             next.quarantine = Some(hold);
         }
         self.store
-            .compare_and_swap_guarded(&key, stored.revision, &stored.body, &state_key, state.revision)
+            .compare_and_swap_fenced(
+                &key,
+                stored.revision,
+                &stored.body,
+                (&state_key, state.revision),
+                Some((&pin, epoch)),
+            )
             .await
             .map_err(|e| {
                 if e.is_conflict() {

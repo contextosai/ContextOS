@@ -153,6 +153,13 @@ jobs:
           PGPASSWORD=contextos psql -h localhost -U contextos -d contextos_test -c 'CREATE DATABASE contextos_drill'
           cargo build -q -p contextosd -p ctx
           ./examples/postgres-drill/run.sh
+      - name: Kubernetes verifier with local mutual TLS and signed provenance
+        run: |
+          python3 -m venv "$RUNNER_TEMP/verifier"
+          "$RUNNER_TEMP/verifier/bin/pip" install -r integrations/kubernetes-verifier/requirements.txt
+          "$RUNNER_TEMP/verifier/bin/python" -m unittest discover -s integrations/kubernetes-verifier -v
+      - name: OPA and Envoy through governed dispatch
+        run: python3 integrations/opa-envoy/demo.py
       - name: Benchmarks against PostgreSQL (smoke)
         env:
           CONTEXTOS_BENCH_DATABASE_URL: ${{ env.CONTEXTOS_TEST_DATABASE_URL }}

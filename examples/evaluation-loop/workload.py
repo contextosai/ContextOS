@@ -1,7 +1,9 @@
 """Local mTLS demonstration. This fixture plays verifier and evaluator in one
 test process. In production both issuers run separately from the executor.
 """
+import argparse
 import asyncio
+import assurance
 import hashlib
 import json
 import os
@@ -335,9 +337,7 @@ async def exercise(tmp, base, agent, evaluator, verifier, tower_seed):
 
     def evaluate(passed):
         result = report if passed else {**report, "outcome": "failed", "cases_passed": 0}
-        signed = issue(tmp, evaluator, "evaluation-sign", result, "--tenant-id", tenant,
-                       "--evaluator", "svc_quality_judge", "--completed-at", iso(datetime.now(timezone.utc)))
-        judge.request("POST", "/v1/agent-releases/evaluations", signed)
+        assurance.submit(tmp, judge, evaluator, result, iso(datetime.now(timezone.utc)))
 
     evaluate(True)
     body["contract"]["release_refs"].append(release)
@@ -387,15 +387,21 @@ async def exercise(tmp, base, agent, evaluator, verifier, tower_seed):
     print("Certificate rotated. The old client lost access and the successor completed one simulated refund.")
 
 
-def main(tmp, services):
+def main(tmp, services, provider):
     certificates(tmp)
     evaluator = signer("evaluation-sign", "quality", "CONTEXTOS_EVALUATION_SEED")
     verifier = signer("workload-sign", "platform", "CONTEXTOS_WORKLOAD_SEED")
     tower_seed = secrets.token_hex(32)
     journal_key = ctx("pack-sign", "--public-key", "--kid", "demo", "--seed-env", "TOWER_JOURNAL_SEED",
                       env={**os.environ, "TOWER_JOURNAL_SEED": tower_seed})[1]["public_key"]
+    admin_key = secrets.token_hex(32)
     port, config = dev_config(services)
     config += f"""
+[[api_keys]]
+key_sha256 = "{digest(admin_key.encode())}"
+tenant_id = "tenant_acme_prod"
+principal_id = "svc_rollout"
+scopes = ["config", "control"]
 [server.tls]
 cert_path = {json.dumps(str(tmp / "server.pem"))}
 key_path = {json.dumps(str(tmp / "server.key"))}
@@ -405,6 +411,7 @@ agents = ["*"]
 suites = ["refunds"]
 suite_versions = {{ refunds = "1" }}
 require_agent_id_match = true
+require_report = true
 [[guards.release_evaluations.signers]]
 tenant_id = "tenant_acme_prod"
 evaluator = "svc_quality_judge"
@@ -441,7 +448,9 @@ keys = {{ demo = "{journal_key}" }}
                     time.sleep(0.05)
             else:
                 raise RuntimeError("runtime did not start")
+            assurance.activate(Client(base, admin_key, tls_context=identity(tmp, "other")))
             asyncio.run(exercise(tmp, base, agent, evaluator, verifier, tower_seed))
+            return assurance.reconcile(tmp, agent, provider)
         finally:
             runtime.terminate()
             try:
@@ -451,10 +460,19 @@ keys = {{ demo = "{journal_key}" }}
 
 
 if __name__ == "__main__":
-    local = dev_services()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--report", type=Path)
+    options = parser.parse_args()
+    if not __debug__:
+        raise RuntimeError("the governance drill requires assertions")
+    observations = []
+    local = dev_services(observations.append)
     try:
         with tempfile.TemporaryDirectory(prefix="contextos-workload-") as directory:
-            main(Path(directory), local)
+            results = main(Path(directory), local, observations)
+            if options.report:
+                with options.report.open("x") as output:
+                    json.dump(results, output, indent=2)
     finally:
         for service in local:
             service.shutdown()

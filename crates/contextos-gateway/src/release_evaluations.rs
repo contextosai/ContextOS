@@ -3,6 +3,7 @@
 //! the declared artifact. The gateway neither executes suites nor attests running code.
 //! See the operator guide for freshness, identity, delegation and recovery semantics.
 
+pub mod cluster;
 mod gate;
 pub mod quarantine;
 pub mod renewal;
@@ -36,6 +37,9 @@ pub struct EvaluationRule {
     pub agents: Vec<String>,
     /// Suite ids that must have passed on the release.
     pub suites: Vec<String>,
+    /// Count a pass only with signed report and case manifest digests. Every covered suite must have a signer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub require_report: bool,
     /// Require the agent_release artifact id to equal the agent id.
     #[serde(default)]
     pub require_agent_id_match: bool,
@@ -64,6 +68,7 @@ fn is_zero(n: &u64) -> bool {
 /// What a suite's result must meet to count, from every rule covering an agent.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SuiteRequirement {
+    pub require_report: bool,
     pub signers: Vec<EvaluationSigner>,
     pub max_age_seconds: Option<u64>,
     pub evaluators: Option<BTreeSet<String>>,
@@ -104,6 +109,9 @@ impl ReleaseEvaluationPolicy {
             let invalid = |s: &String| s.trim().is_empty() || s.len() > 256;
             if rule.agents.iter().any(invalid) || rule.suites.iter().any(invalid) {
                 return Err("release evaluation agents and suites need nonblank ids of at most 256 bytes".into());
+            }
+            if rule.require_report && rule.suites.iter().any(|id| !self.signed_suite(id)) {
+                return Err("require_report needs a signer for each covered evaluation suite".into());
             }
             suites.extend(&rule.suites);
             if suites.len() > MAX_RESULTS {
@@ -177,6 +185,7 @@ impl ReleaseEvaluationPolicy {
                     ..SuiteRequirement::default()
                 });
                 req.min_cases = req.min_cases.max(rule.min_cases).max(1);
+                req.require_report |= rule.require_report;
                 req.require_agent_id_match |= rule.require_agent_id_match;
                 if let Some(age) = rule.max_age_seconds {
                     req.max_age_seconds = Some(req.max_age_seconds.map_or(age, |a| a.min(age)));
@@ -197,6 +206,14 @@ impl ReleaseEvaluationPolicy {
     }
 }
 
+/// Commitments to a private report and the ordered list of case identities and outcomes.
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ReportEvidence {
+    pub report_sha256: String,
+    pub manifest_sha256: String,
+}
+
 /// A result to record.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -211,6 +228,8 @@ pub struct EvaluationResult {
     pub cases_total: u64,
     /// Where the full report is kept (a URI or an artifact id).
     pub report_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_evidence: Option<ReportEvidence>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -250,6 +269,15 @@ impl EvaluationResult {
         if !sized(&self.suite_id, 256) || !sized(&self.suite_version, 64) || !sized(&self.report_ref, 2048) {
             return Err(ReleaseEvaluationError::Invalid(
                 "suite_id, suite_version and report_ref are required".into(),
+            ));
+        }
+        if let Some(e) = &self.report_evidence
+            && [&e.report_sha256, &e.manifest_sha256]
+                .iter()
+                .any(|d| !contextos_contract::canonical::is_sha256_digest(d))
+        {
+            return Err(ReleaseEvaluationError::Invalid(
+                "invalid evaluation evidence digests".into(),
             ));
         }
         if self.cases_total > MAX_CASES {

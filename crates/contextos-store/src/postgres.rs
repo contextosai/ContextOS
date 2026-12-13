@@ -207,25 +207,30 @@ impl DocumentStore for PostgresStore {
         }
     }
 
-    async fn compare_and_swap_guarded(
+    async fn compare_and_swap_fenced(
         &self,
         key: &DocKey,
         expected_revision: u64,
         body: &Value,
-        guard: &DocKey,
-        guard_revision: u64,
+        first: (&DocKey, u64),
+        second: Option<(&DocKey, u64)>,
     ) -> Result<u64, StoreError> {
         let (text, digest) = encode(body)?;
+        let (guard, guard_revision) = first;
+        let (policy, policy_revision) = second.unwrap_or(first);
         // Hold the guard row against concurrent updates through this statement.
         // A plain EXISTS test against the statement snapshot would race a takeover.
         let row = sqlx::query(
             "WITH guard_row AS (
                 SELECT revision FROM contextos_documents
                 WHERE tenant_id = $7 AND kind = $8 AND id = $9 AND revision = $10 FOR SHARE
+             ), policy_row AS (
+                SELECT revision FROM contextos_documents
+                WHERE tenant_id = $11 AND kind = $12 AND id = $13 AND revision = $14 FOR SHARE
              )
              UPDATE contextos_documents SET revision = revision + 1, body = $5, digest = $6, updated_at = now()
              WHERE tenant_id = $1 AND kind = $2 AND id = $3 AND revision = $4
-             AND EXISTS (SELECT 1 FROM guard_row) RETURNING revision",
+             AND EXISTS (SELECT 1 FROM guard_row) AND EXISTS (SELECT 1 FROM policy_row) RETURNING revision",
         )
         .bind(&key.tenant_id)
         .bind(key.kind.as_str())
@@ -237,6 +242,10 @@ impl DocumentStore for PostgresStore {
         .bind(guard.kind.as_str())
         .bind(&guard.id)
         .bind(i64::try_from(guard_revision).map_err(|_| StoreError::Integrity)?)
+        .bind(&policy.tenant_id)
+        .bind(policy.kind.as_str())
+        .bind(&policy.id)
+        .bind(i64::try_from(policy_revision).map_err(|_| StoreError::Integrity)?)
         .fetch_optional(&self.pool)
         .await
         .map_err(|e| backend(&e))?

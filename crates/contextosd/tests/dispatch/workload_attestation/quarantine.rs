@@ -5,6 +5,7 @@ use super::{
 };
 
 mod approval;
+mod cluster;
 
 const PATH: &str = "/v1/runs/run_measured/workload";
 const INBOX: &str = "/v1/escalations";

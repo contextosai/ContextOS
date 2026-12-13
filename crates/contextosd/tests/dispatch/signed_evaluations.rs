@@ -322,3 +322,28 @@ async fn signed_order_survives_history_eviction_and_other_suite_writes() {
     assert_eq!(record(&w.base, &report(FIRST, true)).await.0, 409);
     assert_eq!(record(&w.base, &report(SECOND, false)).await.0, 409);
 }
+
+#[tokio::test]
+async fn strict_report_policy_requires_signed_commitments_and_accepts_failures() {
+    let w = world_with(&ALL_CONTROLS, 2, |config| {
+        let mut p = policy();
+        p["rules"][0]["require_report"] = json!(true);
+        let rules: ReleaseEvaluationPolicy = serde_json::from_value(p).unwrap();
+        rules.validate().unwrap();
+        config.guards.release_evaluations = Some(rules);
+    })
+    .await;
+    let mut body = report(FIRST, true);
+    assert_eq!(record(&w.base, &body).await.0, 422);
+    body.as_object_mut().unwrap().remove("attestation");
+    body["report_evidence"] = json!({"report_sha256":format!("sha256:{}","12".repeat(32)),"manifest_sha256":format!("sha256:{}","34".repeat(32))});
+    body["attestation"] = json!(evaluation_signature::sign(&KEY, TENANT, EVALUATOR, &body, "quality", FIRST).unwrap());
+    assert_eq!(record(&w.bases[1], &body).await.0, 201);
+    let (_, response) = query(&w).await;
+    assert_eq!(response["gate"]["status"], "passed", "{response}");
+    assert_eq!(response["gate"]["suites"][0]["report_required"], true);
+    body["report_evidence"]["manifest_sha256"] = json!(format!("sha256:{}", "00".repeat(32)));
+    assert_eq!(record(&w.base, &body).await.0, 403);
+    assert_eq!(record(&w.base, &report(SECOND, false)).await.0, 201);
+    assert_eq!(query(&w).await.1["gate"]["status"], "blocked");
+}

@@ -14,6 +14,7 @@ pub struct SuiteCheck {
     pub audit_sequence: Option<u64>,
     pub expires_at: Option<String>,
     pub signature_required: bool,
+    pub report_required: bool,
     pub verified_kid: Option<String>,
     pub completed_at: Option<String>,
     pub statement_sha256: Option<String>,
@@ -29,6 +30,7 @@ impl SuiteRequirement {
             audit_sequence: None,
             expires_at: None,
             signature_required: !self.signers.is_empty(),
+            report_required: self.require_report,
             verified_kid: None,
             completed_at: None,
             statement_sha256: None,
@@ -70,6 +72,8 @@ impl SuiteRequirement {
                 "evaluator_not_independent"
             } else if r["outcome"] != "passed" {
                 "failed"
+            } else if self.require_report && !r["report_evidence"].is_object() {
+                "report_missing"
             } else if r["cases_total"].as_u64().unwrap_or_default() < self.min_cases.max(1)
                 || r["cases_passed"] != r["cases_total"]
             {

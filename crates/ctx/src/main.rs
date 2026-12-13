@@ -12,12 +12,14 @@ mod attest;
 mod audit_pack;
 mod audit_verify;
 mod chargeback;
+mod coverage;
 mod endpoint;
 mod endpoint_approver;
 mod endpoint_args;
 mod endpoint_fleet;
 mod endpoint_posture;
 mod endpoint_service;
+mod evaluation_report;
 mod evaluation_sign;
 mod evidence_pack;
 mod flow_presets;
@@ -511,6 +513,8 @@ fn run(command: Command) -> Result<Value, Failure> {
             labels,
             floors,
         } => reliability::calibrate(&evaluator_ref, &labels, &floors),
+        Command::EvaluationVerify(options) => evaluation_report::verify(options),
+        Command::Coverage(options) => coverage::run(options),
         Command::EvaluationSign(options) => evaluation_sign::run(options),
         Command::WorkloadSign(options) => workload_sign::run(options),
         Command::InitTool {

@@ -5,10 +5,21 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+## 0.1.0-alpha.27 (in preparation)
+
+[Upgrade notes](docs/releases/v0.1.0-alpha.27.md) cover the release gate,
+workload and endpoint changes, mixed-version deployments and recovery.
+
 Fixes for four failed probes in an independent review of v0.1.0-alpha.26 in the
 coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.md)).
 
 ### Breaking
+
+- Custom document stores need `compare_and_swap_fenced` to commit a workload
+  renewal, quarantine or recovery. Exhaustive Rust matches must handle
+  `DocKind::ReleasePolicy`. Rust constructors for `EvaluationResult` add
+  `report_evidence: None` for legacy results. `EvaluationRule` and
+  `SuiteRequirement` gain `require_report`, which defaults to false.
 
 - `ctx endpoint verify` evidence is recorded by the decider (the endpoint service, or
   the hook process) and bound to the agent version, hook settings, policy and decider
@@ -144,6 +155,19 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   instead of writing one that would never count.
 
 ### Added
+
+- Shared [release policy activation](docs/RELEASE_EVALUATIONS.md#activate-a-policy-across-replicas)
+  binds upgraded replicas to the administrator-approved tenant digest. Tower
+  reports observed mismatches and unavailable policy state.
+- `ctx evaluation-sign --report --archive` preserves private case evidence.
+  `ctx evaluation-verify` checks the bundle offline. `require_report` can
+  require signed report commitments on passing evaluations.
+- [Kubernetes verifier](integrations/kubernetes-verifier/README.md) with pod-bound
+  SPIFFE identities, signed build provenance and an SDK renewal callback.
+- [Provider coverage](docs/COVERAGE.md) reports unmatched calls and reused
+  claims. The [recovery drill](examples/evaluation-loop/README.md) tests the
+  report and coverage flow. The [OPA and Envoy example](integrations/opa-envoy/README.md)
+  exercises two policy checks and actual governed dispatch.
 
 - Continuous endpoint health: the endpoint service runs `recovery`,
   `abandoned_claims`, `leases_and_fencing`, `pending_holds`, `policy_freshness`,

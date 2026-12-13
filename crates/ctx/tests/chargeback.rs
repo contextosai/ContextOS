@@ -167,3 +167,73 @@ fn an_export_that_does_not_verify_bills_nothing() {
     assert!(report.get("rows").is_none());
     assert!(!csv.exists());
 }
+
+#[test]
+fn coverage_needs_an_independent_head_and_one_verified_match_per_observation() {
+    let d = dir("coverage");
+    let tool =
+        json!({"run_id":"run","capability_id":"refund","attempt_id":"a","operation_id":"op","action_digest":"digest"});
+    let mut observed = tool.clone();
+    observed["finality"] = json!("definitive");
+    observed["verification_status"] = json!("verified");
+    let model = json!({"run_id":"run","model":"model","reservation_id":"q","reporter":"meter"});
+    let mut settled = model.clone();
+    settled["verified"] = json!(true);
+    let (chain, keys) = signed_chain(&[
+        ("run_admitted", json!({"run_id":"run","agent_id":"agent"})),
+        ("operation_claim", tool),
+        ("effect_observation", observed),
+        ("usage_claimed", model),
+        ("usage_settled", settled),
+        (
+            "usage_claimed",
+            json!({"run_id":"run","model":"model","reservation_id":"no_outcome"}),
+        ),
+        ("release_evaluation_refusal", json!({"run_id":"run"})),
+    ]);
+    let entries = write(&d, "entries", &json!(chain));
+    let keys = write(&d, "keys", &keys);
+    let head = chain.last().unwrap()["record_hash"].as_str().unwrap();
+    let run = |events: Value, hash: &str| {
+        ctx(&[
+            "coverage",
+            "--entries",
+            &entries,
+            "--keys",
+            &keys,
+            "--observations",
+            &write(&d, "feed", &events),
+            "--tenant-id",
+            "acme",
+            "--head",
+            hash,
+            "--fail-on-gap",
+        ])
+    };
+    let tool = json!({"event_id":"1","tenant_id":"acme","kind":"tool","target":"refund","agent_id":"agent",
+        "run_id":"run","attempt_id":"a","operation_id":"op","action_digest":"digest"});
+    let model = json!({"event_id":"2","tenant_id":"acme","kind":"model","target":"model","agent_id":"agent","run_id":"run","reservation_id":"q"});
+    let (exit, report) = run(json!([tool, model]), head);
+    assert_eq!(exit, 0, "{report}");
+    assert_eq!(report["matched"], 2);
+    assert_eq!(report["release_refusals_on_runs"], 1);
+    let mut again = tool.clone();
+    again["event_id"] = json!("3");
+    let mut missing = model.clone();
+    missing["reservation_id"] = json!("no_outcome");
+    let (exit, report) = run(
+        json!([tool,again,missing,{"event_id":"4","tenant_id":"acme","kind":"tool","target":"pay"}]),
+        head,
+    );
+    assert_eq!(exit, 1);
+    for reason in ["claim_reused", "unconfirmed", "unattributed"] {
+        assert_eq!(report["counts"][reason], 1, "{report}");
+    }
+    assert_eq!(run(json!([]), head).0, 1);
+    assert_eq!(run(json!([model]), "wrong").0, 1);
+    assert_eq!(run(json!([model, model]), head).0, 1);
+    let mut wrong = tool;
+    wrong["action_digest"] = json!("different");
+    assert_eq!(run(json!([wrong]), head).1["counts"]["binding_mismatch"], 1);
+    std::fs::remove_dir_all(d).unwrap();
+}

@@ -120,6 +120,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         let Some(reason) = gate.reason.filter(|r| trigger(r)) else {
             return Ok(());
         };
+        let (pin, epoch) = self.policy_guard(tenant).await?;
         let hold = self.incident(
             tenant,
             id,
@@ -130,7 +131,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         stored.body["workload"]["quarantine"] = json!(hold);
         match self
             .store
-            .compare_and_swap_guarded(&key, stored.revision, &stored.body, &state_key, state.revision)
+            .compare_and_swap_fenced(
+                &key,
+                stored.revision,
+                &stored.body,
+                (&state_key, state.revision),
+                Some((&pin, epoch)),
+            )
             .await
         {
             Ok(_) => self.report_quarantine(&run, &hold).await,
@@ -242,6 +249,10 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             "measured_at":verified.as_ref().map(|v|&v.measured_at),
             "expires_at":verified.as_ref().map(|v|&v.expires_at),
             "statement_sha256":verified.as_ref().map(|v|&v.current.statement_sha256)});
+        if !self.policy_matches(tenant).await? {
+            view["state"] = json!("policy_mismatch");
+            return Ok(Some(view));
+        }
         match self.recovery_policy(&run, record, None) {
             Ok(Some(trust)) => view["tower_policy"] = json!(trust.policy),
             Ok(None) => (),
@@ -268,6 +279,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         {
             return Err(Refused("workload_reviewer_required"));
         }
+        let (pin, epoch) = self.workload_guard(tenant).await?;
         if request.reason.trim().is_empty() || request.reason.len() > 1024 {
             return Err(Conflict("recovery_reason_invalid"));
         }
@@ -358,7 +370,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             .ok_or(StoreError::Integrity)?
             .remove("quarantine");
         self.store
-            .compare_and_swap_guarded(&key, doc.revision, &doc.body, &state_key, state.revision)
+            .compare_and_swap_fenced(
+                &key,
+                doc.revision,
+                &doc.body,
+                (&state_key, state.revision),
+                Some((&pin, epoch)),
+            )
             .await
             .map_err(|e| {
                 if e.is_conflict() {
