@@ -1,8 +1,8 @@
 # ContextOS
 
-> Shared business limits for AI agents. ContextOS is a Rust runtime that governs what agents may do: it compiles Context Packs (policy, tools, decisions, evidence) into bounded context, enforces authorization, approvals and shared resource limits before a tool acts, and records signed, hash-chained evidence of every effect. Agents keep their own framework; consequential tools sit behind the ContextOS gateway (`contextosd`, HTTP), with an offline CLI (`ctx`) and Python, Node and in-process bindings. Status: alpha.
+> ContextOS combines a self-hosted Rust gateway for AI agent actions, a fleet governance console (Tower), and an open execution contract. The gateway (`contextosd`) compiles Context Packs, checks permissions, approvals and shared limits before invoking HTTP or MCP tools, and records signed, hash-chained evidence. The `ctx` CLI verifies exported records offline. Python, Node and in-process bindings are available. The runtime is in alpha.
 
-It applies to any tool an agent cannot take back. Four workloads it is configured for: cloud, infrastructure and SRE (change windows, break-glass, environment guard, upstream MCP tool pins with quarantine, kill switch); finance, payments and ERP (shared ceilings across runs, intent keys, reconciliation of unknown outcomes, approvals bound to the exact action); regulated data, privacy and compliance (information-flow boundaries for `pii`, `phi`, `pci` and `secrets`, `ctx inventory --fail-on-shadow`, legal holds, erasure by data subject, `ctx audit-pack`); and autonomous coding fleets (usage ceilings with metered overage, `ctx chargeback`, SPIFFE and delegated identity, `ctx simulate`, `ctx reliability-gate`). The examples use a synthetic payment provider; nothing in the runtime is specific to payments.
+Start with `./examples/onboarding/run.sh` for a local walkthrough across HR, IT, Finance and Procurement. Other workloads include cloud, infrastructure and SRE (change windows, break-glass, environment guard, upstream MCP tool pins with quarantine, kill switch), finance, payments and ERP (shared ceilings across runs, intent keys, reconciliation of unknown outcomes, approvals bound to the exact action), regulated data, privacy and compliance (information-flow boundaries for `pii`, `phi`, `pci` and `secrets`, `ctx inventory --fail-on-shadow`, legal holds, erasure by data subject, `ctx audit-pack`), and autonomous coding fleets (usage ceilings with metered overage, `ctx chargeback`, SPIFFE and delegated identity, `ctx simulate`, `ctx reliability-gate`).
 
 Key facts for agents working with this repository or a ContextOS deployment:
 
@@ -47,6 +47,7 @@ Key facts for agents working with this repository or a ContextOS deployment:
 
 ## Examples
 
+- [Employee onboarding quickstart](https://github.com/contextosai/ContextOS/blob/main/examples/onboarding/README.md) shows scoped directory access, approval for a specific laptop order, duplicate detection across runs and offline audit verification.
 - [Support refund quickstart](https://github.com/contextosai/ContextOS/blob/main/examples/support-refund/README.md): a pack, its tests, a pack built from a rule library, and a governed refund end to end
 - [Shared guarantees](https://github.com/contextosai/ContextOS/tree/main/examples/shared-guarantees): two agents against one shared ceiling
 - [Replay](https://github.com/contextosai/ContextOS/blob/main/examples/replay/README.md): recorded tool-call traffic replayed through a gateway, with a report of what it would have refused, held or sent for approval

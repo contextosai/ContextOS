@@ -1,0 +1,24 @@
+{
+  "capability_id": "adp_procurement.order_laptop",
+  "capability_version": "1",
+  "adapter_id": "adp_procurement",
+  "protocol_tool": "order_laptop",
+  "purpose_id": "employee.onboard",
+  "desired_effect": "laptop_ordered",
+  "description": "Order one laptop for an employee.",
+  "input_schema": {
+    "type": "object", "additionalProperties": false,
+    "required": ["employee_id", "model"],
+    "properties": {"employee_id": {"type": "string"}, "model": {"type": "string"}}
+  },
+  "action_risk": {"effect": "external_state", "authority": "service", "reversibility": "compensatable", "interaction": "api", "data_scope": "CONFIDENTIAL"},
+  "approval_mode": "destructive",
+  "resource_pointers": ["/employee_id"],
+  "destination_pointers": [],
+  "intent": {"key_pointers": ["/employee_id"], "window_seconds": 86400},
+  "recovery": {"strategy": "manual_reconcile", "max_attempts": 1, "retry_delays_seconds": []},
+  "timeout_ms": 2000,
+  "reservation": {"tokens": 0, "tool_calls": 1, "replans": 0, "cost_units": 0},
+  "adapter_ref": {"artifact_type": "adapter", "artifact_id": "procurement", "version": "1", "sha256": "sha256:3333333333333333333333333333333333333333333333333333333333333333"},
+  "capability_ref": {"artifact_type": "capability", "artifact_id": "order_laptop", "version": "1", "sha256": "sha256:4444444444444444444444444444444444444444444444444444444444444444"}
+}
