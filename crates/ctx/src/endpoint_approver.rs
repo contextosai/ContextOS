@@ -109,7 +109,7 @@ pub(crate) fn command(store: &Store, command: ApproverCommand) -> Result<Value, 
                 kid: kid.clone(),
                 public_key,
             });
-            write_json(&path, &trust).map_err(usage)?;
+            store.write_trust(&trust).map_err(usage)?;
             Ok(
                 json!({"approvers": trust.approvers.iter().map(|k| &k.kid).collect::<Vec<_>>(),
                 "note": "approvals and task authorizations now need one of these signatures"}),

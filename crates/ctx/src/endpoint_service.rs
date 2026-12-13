@@ -89,7 +89,8 @@ fn unreadable() -> contextos_endpoint::hook::HookAnswer {
 /// `individual` endpoint that does not require it, with a policy it can read.
 fn may_act_alone(endpoint: &contextos_endpoint::engine::Endpoint) -> bool {
     let policy = &endpoint.policy;
-    !policy.service.required_under(policy.profile)
+    contextos_endpoint::system::current().unpinned()
+        && !policy.service.required_under(policy.profile)
         && !matches!(
             endpoint.source,
             contextos_endpoint::engine::PolicySource::Invalid { .. }

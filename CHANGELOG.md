@@ -34,6 +34,16 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   and `managed` keep allowing it by default. Code given inline on standard input or a
   descriptor (`awk -f /dev/stdin <<< …`, `make -f /dev/stdin`) is now analysed in
   every profile.
+- A managed endpoint is installed with `ctx endpoint system install`, which writes a
+  root-owned pin (`/etc/contextos/endpoint.json`, or
+  `/Library/Application Support/ContextOS/endpoint.json` on macOS). On a pinned machine
+  every `ctx endpoint` process takes the state directory, socket and service user from
+  the pin and ignores `CONTEXTOS_ENDPOINT_HOME`, `CONTEXTOS_ENDPOINT_SOCKET`,
+  `CONTEXTOS_ENDPOINT_SERVICE_UID` and `HOME`. It trusts only a socket owned by root
+  or the service's user, and never decides without the service. Before this, an agent
+  could set those variables and point its own hook at a policy or socket of its own.
+  `ctx endpoint install --scope managed` now prints pinned hooks, and only on a pinned
+  machine ([ADR 0012](docs/adr/0012-managed-installation.md)).
 - `ctx endpoint verify` evidence is recorded by the decider (the endpoint service, or
   the hook process) and bound to the agent version, hook settings, policy and decider
   version; it goes stale when any of them changes. `posture/probe.json` from earlier
@@ -133,6 +143,10 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
     PROGRAM`, `mysql`/`mariadb` `system`, `\!` and `pager`, `sqlite3` `.shell`,
     `.system` and `.once |`, on the command line or standard input; `redis-cli --eval`
     is recorded as an opaque script.
+- Writing a trust file that lists approvers (`ctx endpoint approver trust`,
+  `policy trust`) now makes the `approvers.required` marker durable first. Before,
+  deleting `trust.json` before anything had read it let approvals be recorded
+  unsigned.
 - An executor ticket no longer runs after the approval it carried expired. Tickets
   carry an execution grant (`contextos.endpoint.execution_grant.v1`) instead of
   `approved: true`: the approval with its signature, bound to session, action,
@@ -209,6 +223,21 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
   report and coverage flow. The [OPA and Envoy example](integrations/opa-envoy/README.md)
   exercises two policy checks and actual governed dispatch.
 
+- `ctx endpoint system install | upgrade | rollback | check | uninstall | sign-package`
+  is a managed installation from a package signed with the organization's Ed25519
+  key, with:
+  - a systemd unit or launchd daemon running the service as its own user;
+  - a protected state directory and a socket the agents' group can reach;
+  - pinned Claude Code managed hooks;
+  - upgrades verified against the keys pinned at install;
+  - automatic rollback when the upgraded service does not come up healthy;
+  - an uninstall that keeps the state (and other managed settings) unless `--purge`;
+  - `scripts/endpoint-managed-install.sh`, which tests the lifecycle on Linux across
+    real users, and `scripts/endpoint-managed-systemd.sh`, which tests it under
+    systemd.
+
+  See [managed installation](docs/integrations/endpoint-managed-install.md), which
+  also covers MDM distribution.
 - Continuous endpoint health: the endpoint service runs `recovery`,
   `abandoned_claims`, `leases_and_fencing`, `pending_holds`, `policy_freshness`,
   `integration`, `state_integrity` and `connectivity` checks on its timer; `ctx

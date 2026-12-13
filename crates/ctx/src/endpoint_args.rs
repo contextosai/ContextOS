@@ -121,6 +121,12 @@ pub enum EndpointCommand {
         #[arg(long, default_value_t = 30)]
         timeout: u64,
     },
+    /// Install, upgrade, roll back, check or remove a managed (system-wide) endpoint:
+    /// the service, the pin, the service definition and the managed hooks.
+    System {
+        #[command(subcommand)]
+        action: SystemAction,
+    },
     /// Remove the agent integration's hooks.
     Uninstall {
         agent: Agent,
@@ -285,4 +291,97 @@ pub enum PolicyCommand {
     Install { bundle: PathBuf },
     /// The policy in force, its source and digest.
     Show,
+}
+
+/// Where and how a managed installation runs.
+#[derive(clap::Args, Clone)]
+pub struct Target {
+    /// Stage the installation under this directory instead of the running system:
+    /// no users, groups or service manager are touched (for packaging and tests).
+    #[arg(long, default_value = "/")]
+    pub root: PathBuf,
+    /// Do not start, restart or stop the service (or check it after).
+    #[arg(long)]
+    pub no_start: bool,
+}
+
+#[derive(Subcommand)]
+pub enum SystemAction {
+    /// Install a signed package as a managed endpoint (as root).
+    Install {
+        /// The `ctx` executable to install.
+        #[arg(long)]
+        package: PathBuf,
+        /// Its signature (`ctx endpoint system sign-package`).
+        #[arg(long)]
+        signature: PathBuf,
+        /// A key packages must be signed with, `KID=BASE64` (repeatable); upgrades
+        /// accept only these.
+        #[arg(long = "package-key", required = true)]
+        package_keys: Vec<String>,
+        /// The service's user (created on Linux when missing).
+        #[arg(long, default_value = "contextos-endpoint")]
+        service_user: String,
+        /// A user whose agents the service governs (repeatable).
+        #[arg(long = "agent-user")]
+        agent_users: Vec<String>,
+        /// The policy to start with; default: a `managed` policy for the agent users.
+        #[arg(long)]
+        policy: Option<PathBuf>,
+        /// The agent's hook timeout in seconds.
+        #[arg(long, default_value_t = 30)]
+        timeout: u64,
+        /// Enroll with this Tower after installing.
+        #[arg(long)]
+        tower: Option<String>,
+        /// The environment variable holding the enrollment token.
+        #[arg(long, default_value = "CONTEXTOS_ENROLLMENT_TOKEN")]
+        token_env: String,
+        /// Staged installs only: the service's uid (default: this user's).
+        #[arg(long)]
+        service_uid: Option<u32>,
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Install a newer signed package; the service is restarted and checked, and the
+    /// previous version restored if it does not come up healthy.
+    Upgrade {
+        #[arg(long)]
+        package: PathBuf,
+        #[arg(long)]
+        signature: PathBuf,
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Switch back to the previous version.
+    Rollback {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Check the installation: pin, executable, service definition, managed hooks,
+    /// and the service's health.
+    Check {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Remove the service, the pin, the managed hooks and the installed versions. The
+    /// state (policy, ledger, journal) is kept unless `--purge`.
+    Uninstall {
+        #[arg(long)]
+        purge: bool,
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Sign a package for installation.
+    SignPackage {
+        #[arg(long)]
+        package: PathBuf,
+        #[arg(long)]
+        version: String,
+        #[arg(long)]
+        kid: String,
+        /// The environment variable holding the signing seed (64 hex characters).
+        #[arg(long, default_value = "CONTEXTOS_PACKAGE_SEED")]
+        seed_env: String,
+    },
 }

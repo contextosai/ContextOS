@@ -306,6 +306,15 @@ fn signatures_stay_required_once_approvers_were_listed() {
     assert_eq!(h.bash("git push origin main"), "ask");
     assert_eq!(Store::new(h.state.clone()).approver_state(), "missing");
 
+    // Approvers written through the store, then the trust file removed before
+    // anything read it: the marker was written first, so nothing unsigned counts.
+    let h = harness("approvers-removed-unread");
+    Store::new(h.state.clone()).write_trust(&trust).unwrap();
+    std::fs::remove_file(h.state.join("trust.json")).unwrap();
+    unsigned(&h);
+    assert_eq!(h.bash("git push origin main"), "ask");
+    assert_eq!(Store::new(h.state.clone()).approver_state(), "missing");
+
     // The policy requires signatures: none listed means none count.
     let h = Harness::new(
         "approvers-policy",

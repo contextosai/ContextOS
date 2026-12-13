@@ -53,6 +53,8 @@ pub mod secrets;
 pub mod service;
 pub mod shell;
 pub mod store;
+pub mod system;
+pub mod system_files;
 pub mod verification;
 
 /// The analyzer version recorded in every observation's provenance.

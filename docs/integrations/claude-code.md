@@ -12,7 +12,8 @@ ten scenarios through it.
 ```sh
 ctx endpoint install claude-code              # ~/.claude/settings.json, this user
 ctx endpoint install claude-code --scope project   # .claude/settings.json in the repo
-ctx endpoint install claude-code --scope managed   # prints managed settings to install
+ctx endpoint install claude-code --scope managed   # prints the pinned managed hooks (installed machines)
+ctx endpoint system install …                 # as root: the managed endpoint, see below
 ctx endpoint status                           # posture, policy, holds, authorizations
 ctx endpoint verify                           # probe: the installed hook must deny a destructive call
 ctx endpoint verify --live                    # and the agent itself: its call denied, not run
@@ -20,10 +21,15 @@ ctx endpoint verify --live                    # and the agent itself: its call d
 
 The hooks run for `PreToolUse`, `PostToolUse` and `PostToolUseFailure` on every tool
 (`matcher: "*"`), and for `UserPromptSubmit` and `SessionStart`. User and project hooks can be removed by
-the user or overridden by a repository; for enforcement, install the printed block
-into managed settings (`/Library/Application Support/ClaudeCode/managed-settings.json`
-on macOS, `/etc/claude-code/managed-settings.json` on Linux, or an MDM profile). It
-sets `allowManagedHooksOnly`, so other hooks cannot run alongside or instead.
+the user or overridden by a repository. For enforcement, install the managed endpoint
+with `ctx endpoint system install`
+([managed installation](endpoint-managed-install.md)). It writes the hooks into
+managed settings (`/Library/Application Support/ClaudeCode/managed-settings.json` on
+macOS, `/etc/claude-code/managed-settings.json` on Linux), pinned to the service's
+state, socket and user, and sets `allowManagedHooksOnly`, so other hooks cannot run
+alongside or instead. `--scope managed` prints the same pinned hooks for an MDM
+profile, and only on a machine where the managed endpoint is installed: unpinned
+managed hooks would take their state and socket from the agent's environment.
 
 `status` reports each integration's posture with every prerequisite as a check
 (`passed`, `failed`, `unverified` or `not_applicable`). An unverified prerequisite
@@ -209,8 +215,13 @@ approvers' public keys, so code running as you cannot add its own.
 Once approvers have been listed, the state directory keeps an `approvers.required`
 marker: a trust file that later lists none, or is gone, accepts nothing unsigned, and
 `ctx endpoint status` reports `approver_state: missing`. An administrator who means to
-turn signatures off removes the marker too. Both are files code running as you could
-delete; to make the requirement hold regardless, set it in a signed policy bundle:
+turn signatures off removes the marker too. `ctx endpoint approver trust` writes the
+marker before the trust file, so the requirement survives the trust file's deletion
+even before anything has read it (a trust file written by hand gets its marker only
+when first read). Both are files code running as you could delete: the real bar is
+state your user cannot write, which a [managed installation](endpoint-managed-install.md)
+gives. To make the requirement hold on an unmanaged endpoint, set it in a signed
+policy bundle:
 
 ```toml
 [approvals]
@@ -440,7 +451,15 @@ the agent writes to it, which an agent running other programs as the developer c
 get around. A managed deployment runs the service as its own user and gives it the
 state, so a process running as the developer can neither read nor change the policy,
 trust anchors, grants, the ledger or the journal
-([ADR-0010](../adr/0010-protected-endpoint-state.md)). On Linux, for example:
+([ADR-0010](../adr/0010-protected-endpoint-state.md)).
+
+`ctx endpoint system install` sets all of this up from a signed package, as a systemd
+or launchd service, and writes a root-owned pin that fixes the state, socket and
+service user for every `ctx` process, so an agent that sets `CONTEXTOS_ENDPOINT_HOME`,
+`CONTEXTOS_ENDPOINT_SOCKET` or `HOME` cannot point its hook elsewhere
+([managed installation](endpoint-managed-install.md),
+[ADR-0012](../adr/0012-managed-installation.md)). The manual equivalent on Linux, for
+reference (it has no pin, so the hooks must carry the same variables inline):
 
 ```sh
 # as root, once per machine
