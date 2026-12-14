@@ -86,6 +86,12 @@ unknown_outcome = "ask"
 # executor confines such code, denied otherwise.
 # opaque_script = "allow"
 
+# Which coding agents may act on this machine: `allowed` (only these) or `blocked`
+# (all but these), from "claude-code", "codex" and "cursor". Every call from another
+# agent is denied, reads included.
+# [agents]
+# allowed = ["claude-code"]
+
 [mcp]
 # Server names (globs) agents may call; empty allows any configured server.
 allowed_servers = []

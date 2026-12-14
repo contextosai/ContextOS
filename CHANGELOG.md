@@ -19,6 +19,10 @@ minor versions may break APIs and every break is listed.
   teams, how they sign in, when last seen), the identity-provider group mappings,
   and enrolled coding-agent devices by the operating-system user who enrolled them
   (`ctx endpoint enroll` now sends it; Tower must be upgraded first).
+- Agent allow and block lists: the endpoint policy's `[agents]` names the coding
+  agents allowed on the machine (`allowed`) or not (`blocked`); every call from
+  another agent is denied as `agent_not_allowed`, reads included. A policy without
+  `[agents]` keeps its digest.
 
 - Policy suggestions from activity: `GET /api/endpoints/suggestions` reads the
   fleet's notable coding-agent activity of the last 1–90 days and proposes enforcing
