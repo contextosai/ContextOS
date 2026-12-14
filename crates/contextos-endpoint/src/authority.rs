@@ -56,6 +56,7 @@ impl Endpoint {
     pub fn judge(&self, obs: &ActionObservation, view: &SessionView, now: u64) -> Decision {
         let mut decision = decide(obs, &self.policy, view, now);
         self.apply_source(obs, &mut decision, now);
+        self.policy.agents.check(&obs.identity.agent, &mut decision);
         decision
     }
 }

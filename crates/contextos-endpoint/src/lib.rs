@@ -7,6 +7,7 @@
 
 pub mod activity;
 pub mod agent_coverage;
+pub mod agent_policy;
 pub mod agents;
 #[cfg(test)]
 mod agents_tests;
