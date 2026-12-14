@@ -14,6 +14,7 @@ pub mod config;
 pub mod console;
 pub mod dashboard;
 pub mod endpoint_alerts;
+pub mod endpoint_alerts_format;
 pub mod escalated;
 pub mod fleet;
 pub mod governance;
