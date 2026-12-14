@@ -5,12 +5,7 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
-- 2026-12-13 · The [README quickstart](README.md#quickstart) now follows one
-  employee onboarding request across HR, IT, Finance, and Procurement to show
-  how task permissions, exact approvals, and duplicate detection work together.
-  The [example](examples/onboarding/README.md) is included in the archive build.
-
-## 0.1.0-alpha.27 (in preparation)
+## 0.1.0-alpha.27 - 2026-12-14
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.27.md) cover the release gate,
 workload and endpoint changes, mixed-version deployments and recovery.
@@ -338,6 +333,13 @@ coding-agent endpoint ([ADR 0007](docs/adr/0007-endpoint-authority-at-dispatch.m
 - `ctx endpoint recover`; `holds` also lists operations in flight.
 - `ctx endpoint revoke` takes an approval or grant id (`apr-…`) or an action digest as
   well as a task authorization; revoked ids never authorize a dispatch.
+
+### Documentation
+
+- 2026-12-13 · The [README quickstart](README.md#quickstart) now follows one
+  employee onboarding request across HR, IT, Finance, and Procurement to show
+  how task permissions, exact approvals, and duplicate detection work together.
+  The [example](examples/onboarding/README.md) is included in the archive build.
 
 ## 0.1.0-alpha.26 - 2026-12-05
 
