@@ -59,6 +59,7 @@ fn report(key: &DeviceKey, sequence: u64, bundle: Option<&str>, status: Status) 
         unverified: Vec::new(),
         health_failed: Vec::new(),
         repairs: Vec::new(),
+        mcp_servers: Vec::new(),
     };
     serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap()
 }
@@ -290,4 +291,76 @@ async fn without_policy_keys_tower_assigns_nothing() {
     let (status, body) = call(&base, "PUT", "/api/endpoints/policy", "oncall-a", Some(json!(bundle))).await;
     assert_eq!(status, 409, "{body}");
     assert_eq!(body["error"]["code"], "no_policy_keys");
+}
+
+#[tokio::test]
+async fn the_inventory_lists_mcp_servers_across_devices() {
+    let rt = runtime(&[]).await;
+    let (base, _) = tower(&rt, "").await;
+    let server = |name: &str, fingerprint: &str, pin: &str| contextos_endpoint::inventory::McpServer {
+        name: name.into(),
+        agent: "claude-code".into(),
+        scope: "user".into(),
+        transport: "stdio".into(),
+        launcher: Some("npx".into()),
+        package: Some("@scope/github".into()),
+        fingerprint: fingerprint.into(),
+        projects: 0,
+        pin: pin.into(),
+    };
+    for (seed, servers) in [
+        (11, vec![server("github", "sha256:a", "pinned")]),
+        (
+            12,
+            vec![
+                server("github", "sha256:b", "drifted"),
+                server("db", "sha256:c", "unpinned"),
+            ],
+        ),
+    ] {
+        let key = DeviceKey::from_seed([seed; 32]);
+        let (_, issued) = call(
+            &base,
+            "POST",
+            "/api/endpoints/enrollments",
+            "oncall-a",
+            Some(json!({"note": "laptops"})),
+        )
+        .await;
+        let token = issued["token"].as_str().unwrap();
+        call(
+            &base,
+            "POST",
+            "/api/endpoints/enroll",
+            "",
+            Some(enrollment(&key, token)),
+        )
+        .await;
+        let mut body: Report =
+            serde_json::from_value(report(&key, 1, None, Status::Protected)["body"].clone()).unwrap();
+        body.mcp_servers = servers;
+        let signed = serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap();
+        let (status, answer) = call(&base, "POST", "/api/endpoints/report", "", Some(signed)).await;
+        assert_eq!(status, 200, "{answer}");
+    }
+    // A report naming a pin state Tower does not know is refused.
+    let key = DeviceKey::from_seed([11; 32]);
+    let mut body: Report = serde_json::from_value(report(&key, 2, None, Status::Protected)["body"].clone()).unwrap();
+    body.mcp_servers = vec![server("github", "sha256:a", "trusted")];
+    let signed = serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap();
+    let (status, _) = call(&base, "POST", "/api/endpoints/report", "", Some(signed)).await;
+    assert_eq!(status, 422);
+
+    let (status, inv) = call(&base, "GET", "/api/endpoints/inventory", "viewer", None).await;
+    assert_eq!(status, 200, "{inv}");
+    assert_eq!(inv["devices_with_servers"], 2);
+    let github = &inv["servers"][0];
+    assert_eq!(github["name"], "github");
+    assert_eq!(
+        (github["devices"].as_u64(), github["configurations"].as_u64()),
+        (Some(2), Some(2)),
+        "{inv}"
+    );
+    assert_eq!(github["pins"], json!({"drifted": 1, "pinned": 1}));
+    assert_eq!(inv["servers"][1]["name"], "db");
 }

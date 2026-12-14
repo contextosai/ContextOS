@@ -256,9 +256,10 @@ async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
         || r.repairs.len() > 8
         || names.any(|n| n.len() > 64)
         || r.repairs.iter().any(|x| x.agent.len() > 64)
+        || !super::endpoint_inventory::valid(&r.mcp_servers)
     {
         return Err(ApiError::bad(
-            "too many integrations, guarantees or health checks, or a version or name too long",
+            "too many integrations, guarantees, health checks or MCP servers, or a value too long or unknown",
         ));
     }
     let id = format!("endpoint/{}", r.device_id);

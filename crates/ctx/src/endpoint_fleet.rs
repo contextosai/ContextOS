@@ -212,10 +212,14 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
         unverified: guarantees.unverified,
         health_failed: health.failed,
         repairs,
+        mcp_servers: endpoint.machine.home.as_deref().map_or_else(Vec::new, |home| {
+            let codex = (endpoint.machine.env)("CODEX_HOME").map(std::path::PathBuf::from);
+            contextos_endpoint::inventory::mcp_servers(home, codex, &contextos_endpoint::mcp::pins(dir))
+        }),
     };
     let summary = json!({"sequence": body.sequence, "policy": body.policy, "integrations": body.integrations,
         "profile": body.profile, "degraded": body.degraded, "unverified": body.unverified,
-        "health_failed": body.health_failed, "repairs": body.repairs});
+        "health_failed": body.health_failed, "repairs": body.repairs, "mcp_servers": body.mcp_servers.len()});
     // Best effort: the next report compares against what this one saw.
     let _ = drift::save(dir, &body.integrations);
     let signed = key.sign(REPORT_SCHEMA, body).map_err(Failure::Usage)?;
