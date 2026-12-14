@@ -47,9 +47,10 @@ export function Endpoints() {
         title="Coding agents"
         sub="Developer machines running coding agents under ContextOS: how they are protected, what their agents did in the last 30 days, and which need attention."
         actions={
-          <Link to="/endpoints/activity">
-            Activity →
-          </Link>
+          <div className="row">
+            <Link to="/endpoints/findings">Findings →</Link>
+            <Link to="/endpoints/activity">Activity →</Link>
+          </div>
         }
       />
       <ErrorNote error={fleet.error ?? usage.error} />

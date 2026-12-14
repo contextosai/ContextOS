@@ -299,6 +299,7 @@ async fn ingest<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
         .map_err(unavailable)?;
     journal.append_all(ALL, all).await.map_err(unavailable)?;
     journal.append_all(NOTABLE, notables).await.map_err(unavailable)?;
+    super::endpoint_findings::ingest(&t, &batch.device_id, &hostname, &fresh).await?;
     roll_up(&t, &batch.device_id, &hostname, &days).await?;
     advance(&t, &batch.device_id, &seen).await?;
     ok(json!({"accepted": fresh.len(), "skipped": batch.events.len() - fresh.len()}))

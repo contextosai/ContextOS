@@ -249,6 +249,16 @@ enrollment, assignment, revocation and change of a device's coverage or applied 
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.
 
+### Risk findings
+
+Tower turns refused, flagged and workaround activity into findings, one per device,
+session and category, so a reviewer reads one story instead of a stream. A finding
+carries its severity (higher when shadow mode let the call run), the evidence in
+order, the endpoint policy change that would address it, and who acknowledged,
+resolved or dismissed it and why. New activity reopens a resolved finding. With
+Tower's intelligence on, Claude can draft an analysis of a finding; the draft
+changes nothing.
+
 ### Workarounds after a refusal
 
 A refused agent often tries again another way. A session remembers what it refused

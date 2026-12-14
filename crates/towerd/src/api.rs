@@ -1074,11 +1074,11 @@ async fn restore<S: DocumentStore, L: AppendLog>(
 
 // ---- intelligence ----
 
-fn model<S, L>(t: &Tower<S, L>) -> Result<&dyn intel::Model, ApiError> {
+pub(crate) fn model<S, L>(t: &Tower<S, L>) -> Result<&dyn intel::Model, ApiError> {
     t.model.as_deref().ok_or_else(|| ApiError::from(IntelError::Off))
 }
 
-async fn journal_use<S: DocumentStore, L: AppendLog>(
+pub(crate) async fn journal_use<S: DocumentStore, L: AppendLog>(
     t: &Tower<S, L>,
     c: &Caller,
     job: &str,
