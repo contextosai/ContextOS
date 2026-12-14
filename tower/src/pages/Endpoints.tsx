@@ -50,6 +50,7 @@ export function Endpoints() {
           <div className="row">
             <Link to="/endpoints/findings">Findings →</Link>
             <Link to="/endpoints/suggestions">Suggestions →</Link>
+            <Link to="/endpoints/policies">Policy →</Link>
             <Link to="/endpoints/activity">Activity →</Link>
           </div>
         }

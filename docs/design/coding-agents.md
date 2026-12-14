@@ -246,6 +246,17 @@ device's own trust file. Tower lists which devices acknowledged the assigned bun
 which are unprotected or partial, which stopped reporting, and journals every
 enrollment, assignment, revocation and change of a device's coverage or applied bundle.
 
+The policy moves through Tower in steps a person takes. A **draft** is TOML that Tower
+checks the endpoint would parse and keeps by version, with who saved it and why, so a
+change is reviewed as a diff before anyone signs it. Someone holding a policy key
+signs it (`ctx endpoint policy sign`) and uploads the bundle: a **release**, linked to
+the draft version with the same policy digest. **Publishing** a release, with a note,
+makes it the fleet's policy, or assigns it to listed devices (a canary group, say),
+which then get it instead of the fleet's until an operator returns them to the fleet
+policy. Each release lists its publications and how many of the devices assigned it
+have applied it ("3 of 4 applied"). `PUT /api/endpoints/policy` uploads and publishes
+to the fleet in one step.
+
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.
 

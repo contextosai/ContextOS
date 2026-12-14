@@ -98,13 +98,20 @@ fn issues(d: &Device, report: &Value, assigned: Option<&str>, stale: bool) -> Ve
 }
 
 /// Each device as the console lists it, and fleet totals.
-pub fn summarize(devices: &[Device], assigned: Option<&str>, now: u64, stale_after: u64) -> (Vec<Value>, Value) {
+pub fn summarize(
+    devices: &[Device],
+    assigned_to: &dyn Fn(&str) -> Option<String>,
+    now: u64,
+    stale_after: u64,
+) -> (Vec<Value>, Value) {
     let mut rows = Vec::new();
     let mut coverage: BTreeMap<&str, u64> = BTreeMap::new();
     let mut by_issue: BTreeMap<&str, u64> = BTreeMap::new();
     let mut holds = 0;
     let mut profiles: BTreeMap<String, u64> = BTreeMap::new();
     for d in devices {
+        let assigned_digest = assigned_to(&d.id);
+        let assigned = assigned_digest.as_deref();
         let latest = d.latest.clone().unwrap_or(Value::Null);
         let report = &latest["report"];
         let last_seen = latest["received_at_secs"].as_u64();
@@ -145,7 +152,7 @@ pub fn summarize(devices: &[Device], assigned: Option<&str>, now: u64, stale_aft
             "coverage": cov,
             "unsupported_agents": unsupported,
             "policy": {"state": report["policy"]["state"], "mode": report["policy"]["mode"],
-                "applied_bundle": report["policy"]["bundle_digest"], "acknowledged": acknowledged},
+                "applied_bundle": report["policy"]["bundle_digest"], "assigned_bundle": assigned, "acknowledged": acknowledged},
             "holds": report["holds"],
             "authorizations": report["authorizations"],
             // The deployment profile and what of it is not kept: an earlier endpoint
@@ -182,7 +189,12 @@ mod tests {
         let report = json!({"version": "0.1.0", "holds": 1, "authorizations": 0,
             "policy": {"state": "active", "mode": "shadow", "bundle_digest": "sha256:old"},
             "integrations": [{"agent": "claude-code", "status": "partial"}, {"agent": "aider", "status": "unsupported"}]});
-        let (rows, totals) = summarize(&[device(report.clone(), 1_000)], Some("sha256:new"), 1_100, 600);
+        let (rows, totals) = summarize(
+            &[device(report.clone(), 1_000)],
+            &|_| Some("sha256:new".into()),
+            1_100,
+            600,
+        );
         assert_eq!(rows[0]["coverage"], "partially_protected");
         assert_eq!(
             rows[0]["issues"],
@@ -197,12 +209,12 @@ mod tests {
         assert_eq!(rows[0]["policy"]["acknowledged"], false);
         assert_eq!(totals["coverage"]["partially_protected"], 1);
 
-        let (rows, _) = summarize(&[device(report, 1_000)], Some("sha256:old"), 5_000, 600);
+        let (rows, _) = summarize(&[device(report, 1_000)], &|_| Some("sha256:old".into()), 5_000, 600);
         assert_eq!(rows[0]["policy"]["acknowledged"], true);
         assert!(rows[0]["issues"].as_array().unwrap().contains(&json!("stale")));
 
         let silent = Device::new("dev_2".into(), json!({"hostname": "new"}), None);
-        let (rows, totals) = summarize(&[silent], None, 0, 600);
+        let (rows, totals) = summarize(&[silent], &|_| None, 0, 600);
         assert_eq!(rows[0]["issues"], json!(["never_reported"]));
         assert_eq!(totals["coverage"]["unknown"], 1);
     }
@@ -213,7 +225,7 @@ mod tests {
             "degraded": ["protected_state"], "unverified": ["controlled_upgrades"],
             "policy": {"state": "active", "mode": "enforce"},
             "integrations": [{"agent": "claude-code", "status": "protected"}]});
-        let (rows, totals) = summarize(&[device(report, 1_000)], None, 1_000, 600);
+        let (rows, totals) = summarize(&[device(report, 1_000)], &|_| None, 1_000, 600);
         assert_eq!(rows[0]["profile"], "managed");
         assert_eq!(rows[0]["guarantees"]["degraded"], json!(["protected_state"]));
         assert_eq!(rows[0]["guarantees"]["unverified"], json!(["controlled_upgrades"]));
@@ -223,7 +235,7 @@ mod tests {
         let earlier = json!({"version": "0.0.9", "holds": 0, "authorizations": 0,
             "policy": {"state": "local", "mode": "enforce"},
             "integrations": [{"agent": "claude-code", "status": "protected"}]});
-        let (rows, totals) = summarize(&[device(earlier, 1_000)], None, 1_000, 600);
+        let (rows, totals) = summarize(&[device(earlier, 1_000)], &|_| None, 1_000, 600);
         assert_eq!(rows[0]["profile"], "individual");
         assert_eq!(rows[0]["issues"], json!([]));
         assert_eq!(rows[0]["health"]["failed"], json!([]));
@@ -236,7 +248,7 @@ mod tests {
             "health_failed": ["abandoned_claims", "state_integrity"],
             "policy": {"state": "local", "mode": "enforce"},
             "integrations": [{"agent": "claude-code", "status": "protected"}]});
-        let (rows, totals) = summarize(&[device(report, 1_000)], None, 1_000, 600);
+        let (rows, totals) = summarize(&[device(report, 1_000)], &|_| None, 1_000, 600);
         assert_eq!(
             rows[0]["health"]["failed"],
             json!(["abandoned_claims", "state_integrity"])
