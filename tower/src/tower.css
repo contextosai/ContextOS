@@ -316,3 +316,7 @@ details > summary { cursor: pointer; }
 @media (max-width: 760px) {
   .proof-alert { grid-template-columns: 1fr; gap: 6px; }
 }
+
+/* Draft version diffs. */
+.diff-add { background: var(--ok-soft); color: var(--ok); }
+.diff-del { background: var(--bad-soft); color: var(--bad); }

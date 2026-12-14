@@ -7,11 +7,13 @@
 //! | `POST /api/endpoints/enrollments` | operator | issue an enrollment token (shown once) |
 //! | `POST /api/endpoints/enroll` | the enrollment token, in a body signed by the device key | register a device |
 //! | `POST /api/endpoints/report` | a body signed by an enrolled device key | report coverage, policy and health; answered with the assigned bundle when not yet applied |
-//! | `PUT /api/endpoints/policy` | operator | assign a signed policy bundle to every endpoint |
+//! | `PUT /api/endpoints/policy` | operator | upload a signed policy bundle and publish it to the fleet in one step |
 //! | `GET /api/endpoints/{id}` | viewer | one device as listed, with each agent integration's status from its latest report |
 //! | `POST /api/endpoints/{id}/revoke` | operator | refuse a device's reports from now on |
 //!
-//! The registry (enrollment tokens, devices, the assigned bundle) is the `endpoints`
+//! Drafts, releases and per-device assignment are in `endpoint_policies`.
+//!
+//! The registry (enrollment tokens, devices, releases, assignments) is the `endpoints`
 //! record collection, so every enrollment, assignment and revocation is journaled.
 //! Reports are telemetry: each device's latest is a status document, written by
 //! compare-and-swap on its sequence number, and only the state changes they reveal
@@ -36,7 +38,7 @@ use crate::api::{ApiError, ApiResult, Shared, body, caller, ok};
 use crate::collector::wall_clock;
 use crate::records::{RecordError, new_id, object};
 
-const COLLECTION: &str = "endpoints";
+pub(crate) const COLLECTION: &str = "endpoints";
 /// How long an enrollment token is valid by default, and at most.
 const TOKEN_HOURS: u64 = 24;
 const TOKEN_HOURS_MAX: u64 = 24 * 30;
@@ -72,7 +74,7 @@ fn token_digest(token: &str) -> String {
     contextos_contract::canonical::sha256_text(token)
 }
 
-async fn registry<S: DocumentStore, L: AppendLog>(t: &crate::Tower<S, L>) -> Result<Value, ApiError> {
+pub(crate) async fn registry<S: DocumentStore, L: AppendLog>(t: &crate::Tower<S, L>) -> Result<Value, ApiError> {
     let items = t.records.load(COLLECTION).await?;
     Ok(if items.is_object() { items } else { json!({}) })
 }
@@ -93,15 +95,17 @@ fn enrollments(items: &mut Value) -> &mut serde_json::Map<String, Value> {
     o["enrollments"].as_object_mut().expect("just set")
 }
 
-fn assigned(items: &Value) -> Option<(String, Bundle)> {
-    let p = &items["policy"];
+/// The bundle `device_id` should apply: a release assigned to it, or the fleet's.
+pub(crate) fn assigned_for(items: &Value, device_id: &str) -> Option<(String, Bundle)> {
+    let own = items["device_policies"][device_id].as_str();
+    let p = own.map_or(&items["policy"], |digest| &items["releases"][digest]);
     let bundle = serde_json::from_value(p["bundle"].clone()).ok()?;
     Some((p["digest"].as_str()?.to_owned(), bundle))
 }
 
 /// Tower's answer: the assigned bundle unless the device already applied it.
 fn answer<S, L>(t: &crate::Tower<S, L>, items: &Value, device_id: &str, applied: Option<&str>) -> Value {
-    let policy = assigned(items).filter(|(digest, _)| applied != Some(digest.as_str()));
+    let policy = assigned_for(items, device_id).filter(|(digest, _)| applied != Some(digest.as_str()));
     json!({"device_id": device_id, "policy": policy.map(|(_, b)| b), "policy_keys": t.config.endpoints.policy_keys})
 }
 
@@ -120,11 +124,10 @@ async fn one<S: DocumentStore, L: AppendLog>(
     let integrations = latest
         .as_ref()
         .map_or_else(|| json!([]), |l| l["report"]["integrations"].clone());
-    let assigned_digest = assigned(&items).map(|(d, _)| d);
     let stale_after = t.config.endpoints.stale_after_minutes.saturating_mul(60);
     let (rows, _) = summarize(
         &[Device::new(id, record, latest)],
-        assigned_digest.as_deref(),
+        &|d| assigned_for(&items, d).map(|(digest, _)| digest),
         unix_now(),
         stale_after,
     );
@@ -135,14 +138,18 @@ async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, hea
     caller(&t, &headers, "viewer")?;
     let mut items = registry(&t).await?;
     let now = unix_now();
-    let assigned_digest = assigned(&items).map(|(d, _)| d);
     let mut rows = Vec::new();
     for (id, record) in devices(&mut items).clone() {
         let latest = t.records.status(&format!("endpoint/{id}")).await?.map(|(_, b)| b);
         rows.push(Device::new(id, record, latest));
     }
     let stale_after = t.config.endpoints.stale_after_minutes.saturating_mul(60);
-    let (devices, totals) = summarize(&rows, assigned_digest.as_deref(), now, stale_after);
+    let (devices, totals) = summarize(
+        &rows,
+        &|d| assigned_for(&items, d).map(|(digest, _)| digest),
+        now,
+        stale_after,
+    );
     let open: Vec<Value> = enrollments(&mut items)
         .iter()
         .filter(|(_, e)| e["expires_at_secs"].as_u64().is_some_and(|x| x > now) && e["uses_left"].as_u64() > Some(0))
@@ -331,7 +338,7 @@ async fn record_changes<S: DocumentStore, L: AppendLog>(
     if device["coverage"] == json!(coverage) && device["applied_bundle"] == json!(applied) {
         return Ok(());
     }
-    let acknowledged = assigned(items).is_some_and(|(d, _)| applied.as_deref() == Some(d.as_str()));
+    let acknowledged = assigned_for(items, &r.device_id).is_some_and(|(d, _)| applied.as_deref() == Some(d.as_str()));
     let payload = json!({"device_id": r.device_id, "coverage": coverage, "applied_bundle": applied,
         "acknowledged": acknowledged, "policy_state": r.policy.state, "mode": r.policy.mode});
     let (id, now) = (r.device_id.clone(), wall_clock());
@@ -362,19 +369,7 @@ async fn assign<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     let c = caller(&t, &headers, "operator")?;
     let bundle: Bundle = body(&bytes)?;
-    let keys = &t.config.endpoints.policy_keys;
-    if keys.is_empty() {
-        return Err(ApiError::new(
-            StatusCode::CONFLICT,
-            "no_policy_keys",
-            "Configure [endpoints] policy_keys: Tower assigns only bundles signed by them.",
-        ));
-    }
-    bundle.verify(keys).map_err(ApiError::bad)?;
-    if bundle.valid_until <= unix_now() {
-        return Err(ApiError::bad("the bundle's valid_until has passed; sign a new one"));
-    }
-    let digest = bundle.signing_digest();
+    let digest = super::endpoint_policies::admit(&t, &bundle)?;
     let now = wall_clock();
     let journaled = json!({"digest": digest, "policy_id": bundle.policy.id, "policy_digest": bundle.policy_digest,
         "issuer": bundle.issuer, "kid": bundle.kid, "valid_until": bundle.valid_until, "suspended": bundle.suspended,
@@ -382,6 +377,15 @@ async fn assign<S: DocumentStore, L: AppendLog>(
     let stored = json!({"bundle": bundle, "digest": digest, "assigned_by": c.principal_id, "assigned_at": now});
     t.records
         .change(COLLECTION, "endpoint_policy_assigned", journaled, &now, |items| {
+            super::endpoint_policies::remember(items, &bundle, &digest, &c.principal_id, &now);
+            super::endpoint_policies::published(
+                items,
+                &digest,
+                &c.principal_id,
+                &now,
+                &json!("fleet"),
+                "uploaded and published in one step",
+            );
             object(items).insert("policy".into(), stored.clone());
             Ok(())
         })
