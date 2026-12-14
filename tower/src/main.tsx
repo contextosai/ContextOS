@@ -28,6 +28,8 @@ import { NotFound } from "./pages/NotFound";
 import { Endpoints } from "./pages/Endpoints";
 import { EndpointDevice } from "./pages/EndpointDevice";
 import { EndpointActivity } from "./pages/EndpointActivity";
+import { EndpointFindings } from "./pages/EndpointFindings";
+import { EndpointFindingPage } from "./pages/EndpointFindingPage";
 
 const client = new QueryClient({
   defaultOptions: {
@@ -66,6 +68,8 @@ const router = createBrowserRouter(
         { path: "fleet", element: <Fleet /> },
         { path: "endpoints", element: <Endpoints /> },
         { path: "endpoints/activity", element: <EndpointActivity /> },
+        { path: "endpoints/findings", element: <EndpointFindings /> },
+        { path: "endpoints/findings/:id", element: <EndpointFindingPage /> },
         { path: "endpoints/:id", element: <EndpointDevice /> },
         { path: "revocations", element: <Revocations /> },
         { path: "journal", element: <Journal /> },

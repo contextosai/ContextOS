@@ -265,3 +265,70 @@ export function describeEvent(e: HealthEvent): string {
       return `Passing again: ${[list(e.checks), list(e.guarantees)].filter(Boolean).join("; ")}`;
   }
 }
+
+export type FindingSeverity = "low" | "medium" | "high" | "critical";
+export type FindingStatus = "open" | "acknowledged" | "resolved" | "false_positive";
+
+export interface EndpointFindingRow {
+  id: string;
+  category: string;
+  severity: FindingSeverity;
+  status: FindingStatus;
+  title: string;
+  device_id: string;
+  hostname: string;
+  session_id: string;
+  agent: string;
+  first_at: string;
+  last_at?: string;
+  count?: number;
+}
+
+export interface EndpointFinding extends EndpointFindingRow {
+  evidence: (Omit<ActivityEvent, "device_id" | "hostname" | "log_sequence" | "session_id" | "agent">)[];
+  codes: string[];
+  suggested_policy: { toml: string; why: string };
+  history: { at: string; by: string; from: FindingStatus | null; to: FindingStatus; note?: string }[];
+  analysis?: { text: string; model: string; at: string; by: string };
+}
+
+export interface FindingList {
+  findings: EndpointFindingRow[];
+  total: number;
+  by_category: { category: string; open: number; worst: FindingSeverity; devices: string[] }[];
+}
+
+/** Category names as a reviewer reads them. */
+export const CATEGORY_LABEL: Record<string, string> = {
+  secret_exposure: "Secret exposure",
+  data_exfiltration: "Data exfiltration",
+  destructive_action: "Destructive action",
+  privilege_escalation: "Privilege escalation",
+  prompt_injection: "Prompt injection",
+  policy_evasion: "Policy evasion",
+  repository_integrity: "Repository integrity",
+  production_change: "Production change",
+  supply_chain: "Supply chain",
+  other: "Other",
+};
+
+export const STATUS_LABEL: Record<FindingStatus, string> = {
+  open: "Open",
+  acknowledged: "Acknowledged",
+  resolved: "Resolved",
+  false_positive: "False positive",
+};
+
+const SEVERITY_ORDER: FindingSeverity[] = ["critical", "high", "medium", "low"];
+
+/** Worst first, then most recent. */
+export function bySeverity(rows: EndpointFindingRow[]): EndpointFindingRow[] {
+  return [...rows].sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity) || (b.last_at ?? b.first_at).localeCompare(a.last_at ?? a.first_at));
+}
+
+export function findingsQuery(p: { status?: string; severity?: string; category?: string; device?: string }): string {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(p)) if (v) params.set(k, v);
+  params.set("limit", "500");
+  return `/api/endpoints/findings?${params}`;
+}

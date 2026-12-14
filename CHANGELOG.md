@@ -5,6 +5,19 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Coding-agent risk findings: Tower groups refused, flagged and workaround activity
+  per device, session and category (secret exposure, data exfiltration, destructive
+  action, privilege escalation, prompt injection, policy evasion, repository
+  integrity, production change, supply chain) with a severity (raised when shadow
+  mode let the call run, lowered when a person was asked), an evidence timeline, a
+  suggested endpoint policy change (checked to parse), a status history (open,
+  acknowledged, resolved with a reason, false positive; reopened by new activity) and,
+  with intelligence on, an AI-drafted analysis that changes nothing. Every opening,
+  escalation and status change is journaled. `GET /api/endpoints/findings` also
+  reports per category the open count, worst severity and affected devices;
+  `?format=markdown` exports one finding as a report. Console: Coding agents →
+  Findings.
+
 - Workarounds after a refusal: a session remembers the calls it refused (denied or
   sent for approval) for fifteen minutes, and journals a `workaround` event with its
   signals when a later call skips git hooks, runs code built at run time, acts on the

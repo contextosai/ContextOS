@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest";
-import { activityQuery, byAttention, connection, describe, describeEvent, eventTone, filterDevices, type ActivityEvent, type EndpointRow, type HealthEvent } from "./endpoints";
+import { activityQuery, byAttention, bySeverity, findingsQuery, type EndpointFindingRow, connection, describe, describeEvent, eventTone, filterDevices, type ActivityEvent, type EndpointRow, type HealthEvent } from "./endpoints";
 
 const row = (over: Partial<EndpointRow>): EndpointRow => ({
   id: "dev_1",
@@ -66,5 +66,14 @@ group("endpoints", () => {
     expect(describeEvent(ev({ event: "health_degraded", checks: ["state_integrity"], guarantees: [] }))).toBe("Started failing: state_integrity");
     expect(eventTone("repair_failed")).toBe("bad");
     expect(eventTone("protection_restored")).toBe("ok");
+  });
+
+  it("orders findings worst first, then most recent, and builds their query", () => {
+    const f = (id: string, severity: EndpointFindingRow["severity"], last_at: string): EndpointFindingRow => ({
+      id, severity, last_at, category: "other", status: "open", title: id, device_id: "d", hostname: "h", session_id: "s", agent: "codex", first_at: last_at,
+    });
+    const rows = [f("a", "medium", "2026-12-14T10:00:00Z"), f("b", "critical", "2026-12-13T10:00:00Z"), f("c", "medium", "2026-12-14T11:00:00Z")];
+    expect(bySeverity(rows).map((r) => r.id)).toEqual(["b", "c", "a"]);
+    expect(findingsQuery({ status: "open", category: "" })).toBe("/api/endpoints/findings?status=open&limit=500");
   });
 });

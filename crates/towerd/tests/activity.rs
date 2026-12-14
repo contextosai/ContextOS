@@ -192,4 +192,87 @@ async fn activity_is_ingested_counted_and_queried() {
     assert_eq!(one["integrations"], json!([]));
     let (status, _) = call(&base, "GET", "/api/endpoints/dev_unknown", "viewer", None).await;
     assert_eq!(status, 404);
+
+    // Risk findings: the blocked secret egress opened one, grouped per session and
+    // category, with its evidence and a suggested policy.
+    let (status, list) = call(
+        &base,
+        "GET",
+        "/api/endpoints/findings?category=secret_exposure",
+        "viewer",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{list}");
+    let found = &list["findings"][0];
+    assert_eq!(
+        (found["severity"].as_str(), found["status"].as_str()),
+        (Some("high"), Some("open"))
+    );
+    assert_eq!(list["by_category"][0]["devices"], json!(["laptop-7"]));
+    let id = found["id"].as_str().unwrap().to_owned();
+    let (_, f) = call(&base, "GET", &format!("/api/endpoints/findings/{id}"), "viewer", None).await;
+    assert_eq!(f["evidence"][0]["reasons"], json!(["secret_egress"]));
+    assert!(
+        f["suggested_policy"]["toml"]
+            .as_str()
+            .unwrap()
+            .contains("secret_egress = \"deny\"")
+    );
+    let path = format!("/api/endpoints/findings/{id}/status");
+    let (status, _) = call(
+        &base,
+        "POST",
+        &path,
+        "viewer",
+        Some(json!({"status": "resolved", "note": "rotated the key"})),
+    )
+    .await;
+    assert_eq!(status, 403);
+    let (status, _) = call(&base, "POST", &path, "oncall-a", Some(json!({"status": "resolved"}))).await;
+    assert_eq!(status, 422, "resolving says why");
+    let (status, f) = call(
+        &base,
+        "POST",
+        &path,
+        "oncall-a",
+        Some(json!({"status": "resolved", "note": "rotated the key"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{f}");
+    assert_eq!(f["history"].as_array().unwrap().len(), 2);
+    let (_, journal) = call(&base, "GET", "/api/journal?limit=200", "viewer", None).await;
+    let kinds: Vec<&str> = journal["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["kind"].as_str())
+        .collect();
+    assert!(
+        kinds.contains(&"endpoint_finding_opened") && kinds.contains(&"endpoint_finding_status"),
+        "{kinds:?}"
+    );
+    // New activity in the same session and category reopens a resolved finding.
+    let mut later = event("s1", 9, "tool_call", Some(Status::Blocked), Some("Bash"));
+    later.at = now();
+    let (status, answer) = call(
+        &base,
+        "POST",
+        "/api/endpoints/activity",
+        "",
+        Some(batch(&key, 4, vec![later])),
+    )
+    .await;
+    assert_eq!(status, 200, "{answer}");
+    let (_, f) = call(&base, "GET", &format!("/api/endpoints/findings/{id}"), "viewer", None).await;
+    assert_eq!((f["status"].as_str(), f["count"].as_u64()), (Some("open"), Some(2)));
+    let (_, report) = call(
+        &base,
+        "GET",
+        &format!("/api/endpoints/findings/{id}?format=markdown"),
+        "viewer",
+        None,
+    )
+    .await;
+    let _ = report;
 }
