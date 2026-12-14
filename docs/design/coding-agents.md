@@ -210,13 +210,24 @@ is a reference evaluator that judges guidelines with Claude.
 
 ## Recovery
 
+**Resource limits** (`[executor.limits]`) bound what a command the executor runs may
+use: `max_cpu_seconds` (the kernel's CPU-time limit for each process), `cpu_priority`
+(a nice value, for a smaller share of a busy CPU), and `max_processes` and
+`max_memory_mb`, which cover the command and everything it starts, found by parent
+process so a new session is still counted. The executor measures those two every
+quarter second and kills the whole tree when one is exceeded. `[[executor.limits.tools]]`
+gives a program (`cargo`, `npm`, named as the command's first word) its own limits.
+A burst shorter than the measuring interval can pass; the timeout still bounds the
+run. Limits apply to commands the executor runs, so route shell commands through it
+(`route = "shell"`) for them to apply to every command.
+
 Recovery semantics are per operation, not per shell command. Operations marked
 consequential (Git pushes, uploads, remote shells, cloud changes, publishing) are
 claimed in an endpoint-wide **operation ledger** before they can take effect: by the
 hook when it allows the call, and by the executor before dispatch (with its process
 as the lease and a deadline). A claim is settled when the outcome is reported. One
 that reported `interrupted`, failed (an exit code does not prove nothing changed),
-was killed by the executor's timeout, or passed its deadline with no outcome becomes
+was killed by the executor's timeout or its resource limits, or passed its deadline with no outcome becomes
 a **hold**; the hold is written before the claim is removed, so a storage failure
 leaves the claim to be held later rather than dropping it. Any session's next
 decision, `ctx endpoint status`, `holds` and `recover` sweep the ledger, so an

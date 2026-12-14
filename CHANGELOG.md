@@ -5,6 +5,12 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Execution limits: `[executor.limits]` caps what a command the executor runs may
+  use: `max_processes` and `max_memory_mb` for the command and all it starts
+  (measured every 250 ms; the tree is killed when over, and the outcome is unknown
+  like a timeout), `max_cpu_seconds` (the kernel's limit) and `cpu_priority` (nice),
+  with `[[executor.limits.tools]]` overrides per program. A policy without them
+  keeps its digest.
 - Risk alerts: `[[endpoints.alerts]]` webhooks receive a signed CloudEvent when a
   coding-agent risk finding at or above `min_severity` (default `high`) opens,
   escalates or reopens, delivered at least once from Tower's journal with a cursor

@@ -119,6 +119,9 @@ pub struct ExecutorConfig {
     /// every other one is hidden from confined commands.
     #[serde(default)]
     pub readable: Vec<String>,
+    /// Processes, memory and CPU a command may use (see [`crate::limits`]).
+    #[serde(default, skip_serializing_if = "crate::limits::Limits::is_default")]
+    pub limits: crate::limits::Limits,
 }
 
 impl Default for ExecutorConfig {
@@ -132,6 +135,7 @@ impl Default for ExecutorConfig {
             env_allow: default_env_allow(),
             credentials: Vec::new(),
             readable: Vec::new(),
+            limits: crate::limits::Limits::default(),
         }
     }
 }
@@ -165,6 +169,7 @@ impl ExecutorConfig {
         if self.timeout_secs == 0 || self.ticket_ttl_secs == 0 {
             return Err("executor: timeout_secs and ticket_ttl_secs must be positive".into());
         }
+        self.limits.validate()?;
         for c in &self.credentials {
             if c.from_env.is_some() == c.from_file.is_some() {
                 return Err(format!(
@@ -319,7 +324,9 @@ pub fn run_with(
     home: Option<&Path>,
     credentials: &[(String, String)],
 ) -> (Outcome, Vec<u8>, Vec<u8>) {
-    let mut argv: Vec<String> = config.wrapper.clone();
+    let limit = config.limits.for_command(&ticket.command);
+    let mut argv: Vec<String> = limit.nice_prefix();
+    argv.extend(config.wrapper.iter().cloned());
     let profile;
     let hidden = crate::confine::hidden(config, home);
     match config.effective_confinement() {
@@ -346,7 +353,7 @@ pub fn run_with(
         }
         Confinement::None | Confinement::Auto => {}
     }
-    argv.extend(["/bin/sh".into(), "-c".into(), ticket.command.clone()]);
+    argv.extend(["/bin/sh".into(), "-c".into(), limit.script(&ticket.command)]);
     let mut command = Command::new(&argv[0]);
     command
         .args(&argv[1..])
@@ -391,7 +398,21 @@ pub fn run_with(
             .stderr(Stdio::null())
             .status();
     };
+    let mut sampled = Instant::now();
+    let mut exceeded = None;
     let status = loop {
+        if limit.measured() && sampled.elapsed() >= Duration::from_millis(250) {
+            sampled = Instant::now();
+            let tree = crate::limits::tree(pid);
+            if let Some(reason) = limit.exceeded(&tree) {
+                crate::limits::kill(&tree);
+                kill_group();
+                let _ = child.kill();
+                let _ = child.wait();
+                exceeded = Some(reason);
+                break None;
+            }
+        }
         match child.try_wait() {
             Ok(Some(status)) => {
                 kill_group();
@@ -416,7 +437,10 @@ pub fn run_with(
             reason: "ended by a signal".into(),
         },
         None => Outcome::Unknown {
-            reason: format!("killed at the {} s timeout", config.timeout_secs),
+            reason: exceeded.map_or_else(
+                || format!("killed at the {} s timeout", config.timeout_secs),
+                |r| format!("killed for using {r}"),
+            ),
         },
     };
     (outcome, stdout, stderr)

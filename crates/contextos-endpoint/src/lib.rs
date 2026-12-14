@@ -44,6 +44,7 @@ mod issue;
 pub mod ledger;
 #[cfg(test)]
 mod ledger_edge_tests;
+pub mod limits;
 pub mod mcp;
 pub mod obligation;
 pub mod observation;
