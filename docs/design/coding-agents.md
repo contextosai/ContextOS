@@ -183,7 +183,9 @@ state directory and hook settings.
 **Which agents** (`[agents]`): an organization that approved some coding agents lists
 them, `allowed = [...]` (only these) or `blocked = [...]` (all but these). Every call
 from an agent the policy does not allow is denied as `agent_not_allowed`, reads
-included. It governs the agents whose hooks ask; an agent with no hook installed is
+included. `[agents.platforms.<os>]` (`macos`, `linux`, `windows`) gives a platform
+its own `allowed` or `blocked` list in place of the general one, for an agent
+approved on some operating systems only. It governs the agents whose hooks ask; an agent with no hook installed is
 not stopped by it, which the coverage report and the AI inventory show.
 
 The **contextual evaluator** (`[evaluator]`) is a security model the organization

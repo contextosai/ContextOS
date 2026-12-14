@@ -6,6 +6,18 @@
 //! agent is not to work here at all. The agent is the one whose hook asked, so this
 //! governs the agents ContextOS integrates with; an agent with no hook installed is
 //! not stopped by it, and the inventory and coverage reports show it.
+//!
+//! `[agents.platforms.<os>]` (`macos`, `linux`, `windows`) gives one platform its
+//! own `allowed` or `blocked` list, which replaces the general lists there:
+//!
+//! ```toml
+//! [agents]
+//! allowed = ["claude-code", "codex"]
+//! [agents.platforms.linux]
+//! allowed = ["claude-code", "codex", "cursor"]
+//! ```
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +33,39 @@ pub struct AgentsPolicy {
     /// These agents may not act.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocked: Vec<String>,
+    /// A platform's own lists, in place of the ones above.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub platforms: BTreeMap<String, PlatformAgents>,
+}
+
+/// One platform's `allowed` or `blocked` agents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PlatformAgents {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<String>,
+}
+
+/// The platforms a list may name, as Rust names the operating system.
+const PLATFORMS: [&str; 3] = ["macos", "linux", "windows"];
+
+fn check_lists(allowed: &[String], blocked: &[String], what: &str) -> Result<(), String> {
+    if let Some(a) = allowed
+        .iter()
+        .chain(blocked)
+        .find(|a| !crate::hook::AGENTS.contains(&a.as_str()))
+    {
+        return Err(format!(
+            "{what}: unknown agent {a:?}; one of {}",
+            crate::hook::AGENTS.join(", ")
+        ));
+    }
+    if !allowed.is_empty() && !blocked.is_empty() {
+        return Err(format!("{what}: list allowed or blocked, not both"));
+    }
+    Ok(())
 }
 
 impl AgentsPolicy {
@@ -30,19 +75,15 @@ impl AgentsPolicy {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if let Some(a) = self
-            .allowed
-            .iter()
-            .chain(&self.blocked)
-            .find(|a| !crate::hook::AGENTS.contains(&a.as_str()))
-        {
-            return Err(format!(
-                "agents: unknown agent {a:?}; one of {}",
-                crate::hook::AGENTS.join(", ")
-            ));
-        }
-        if !self.allowed.is_empty() && !self.blocked.is_empty() {
-            return Err("agents: list allowed or blocked, not both".into());
+        check_lists(&self.allowed, &self.blocked, "agents")?;
+        for (os, lists) in &self.platforms {
+            if !PLATFORMS.contains(&os.as_str()) {
+                return Err(format!(
+                    "agents.platforms: unknown platform {os:?}; one of {}",
+                    PLATFORMS.join(", ")
+                ));
+            }
+            check_lists(&lists.allowed, &lists.blocked, &format!("agents.platforms.{os}"))?;
         }
         Ok(())
     }
@@ -50,7 +91,17 @@ impl AgentsPolicy {
     /// Whether `agent` may act here.
     #[must_use]
     pub fn permits(&self, agent: &str) -> bool {
-        !self.blocked.iter().any(|a| a == agent) && (self.allowed.is_empty() || self.allowed.iter().any(|a| a == agent))
+        self.permits_on(agent, std::env::consts::OS)
+    }
+
+    /// Whether `agent` may act on the platform `os`.
+    #[must_use]
+    pub fn permits_on(&self, agent: &str, os: &str) -> bool {
+        let (allowed, blocked) = self
+            .platforms
+            .get(os)
+            .map_or((&self.allowed, &self.blocked), |p| (&p.allowed, &p.blocked));
+        !blocked.iter().any(|a| a == agent) && (allowed.is_empty() || allowed.iter().any(|a| a == agent))
     }
 
     /// Denies the call when its agent is not allowed.
@@ -99,5 +150,21 @@ mod tests {
         assert!(reason.contains("does not allow claude-code"), "{reason}");
         let h = Harness::new("agents-blocked", "[agents]\nblocked = [\"cursor\"]\n");
         assert_eq!(h.pre("Read", json!({"file_path": "README.md"})).0, "allow");
+    }
+
+    #[test]
+    fn a_platform_has_its_own_list() {
+        let p = crate::policy::Policy::parse(
+            "[agents]\nallowed = [\"claude-code\"]\n[agents.platforms.linux]\nblocked = [\"cursor\"]\n",
+        )
+        .unwrap()
+        .agents;
+        assert!(p.permits_on("claude-code", "macos") && !p.permits_on("codex", "macos"));
+        assert!(p.permits_on("codex", "linux") && !p.permits_on("cursor", "linux"));
+        assert!(crate::policy::Policy::parse("[agents.platforms.beos]\nallowed = [\"codex\"]").is_err());
+        assert!(
+            crate::policy::Policy::parse("[agents.platforms.linux]\nallowed = [\"codex\"]\nblocked = [\"cursor\"]")
+                .is_err()
+        );
     }
 }
