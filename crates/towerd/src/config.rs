@@ -350,6 +350,9 @@ pub struct EndpointsConfig {
     /// An endpoint not heard from for this long is listed as stale.
     #[serde(default = "default_stale_minutes")]
     pub stale_after_minutes: u64,
+    /// Webhooks told of risk findings (`[[endpoints.alerts]]`, see `endpoint_alerts`).
+    #[serde(default)]
+    pub alerts: Vec<crate::endpoint_alerts::AlertWebhook>,
 }
 
 impl Default for EndpointsConfig {
@@ -357,6 +360,7 @@ impl Default for EndpointsConfig {
         Self {
             policy_keys: Vec::new(),
             stale_after_minutes: default_stale_minutes(),
+            alerts: Vec::new(),
         }
     }
 }
@@ -408,6 +412,7 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), ConfigError> {
+        crate::endpoint_alerts::check(&self.endpoints.alerts, self.server.development).map_err(ConfigError::Invalid)?;
         let mut ids = std::collections::BTreeSet::new();
         for source in &self.sources {
             if !ids.insert(&source.id) {
