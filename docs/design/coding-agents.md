@@ -190,6 +190,18 @@ the deterministic decision did not deny, and only for consequential, egress or f
 actions unless `applies_to = "all"`. It never allows what the deterministic decision
 asks about or denies.
 
+**Guidelines in plain English.** `guidelines` lists up to 32 rules of up to 500
+characters each, written as a person would say them ("Never change CI workflows
+without a linked ticket"). The request carries them numbered, as `guidelines: [{"id":
+1, "text": …}]`, and asks the evaluator to cite each one an action breaks as the
+reason code `guideline:<id>`. The decision names the rule in words (`guideline:1
+"Never change CI workflows without a linked ticket"`). Guidelines come from the
+signed policy, so they are the organization's; the action, the repository and tool
+output stay data. They add judgment for rules no pattern can express, with the
+evaluator's limits: a model can miss a broken rule, so a rule that must always hold
+belongs in the deterministic policy. `examples/coding-agent/guidelines_evaluator.py`
+is a reference evaluator that judges guidelines with Claude.
+
 ## Recovery
 
 Recovery semantics are per operation, not per shell command. Operations marked
