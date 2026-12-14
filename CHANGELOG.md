@@ -5,6 +5,11 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Risk alerts: `[[endpoints.alerts]]` webhooks receive a signed CloudEvent when a
+  coding-agent risk finding at or above `min_severity` (default `high`) opens,
+  escalates or reopens, delivered at least once from Tower's journal with a cursor
+  per webhook. `examples/notify/relay.py` posts them to Slack and PagerDuty.
+
 - Policy suggestions from activity: `GET /api/endpoints/suggestions` reads the
   fleet's notable coding-agent activity of the last 1–90 days and proposes enforcing
   a shadow-mode policy (with what it would have interrupted per device and day, and

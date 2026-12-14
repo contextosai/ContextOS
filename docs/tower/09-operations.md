@@ -121,6 +121,26 @@ so map those). Keycloak: a group or realm-role mapper on the client.
 | `policy_keys` | `[]` | `[{kid, public_key}]`: keys endpoint policy bundles are signed with (`ctx endpoint policy key`). Tower assigns only a bundle that verifies under one of them, and gives them to a device at enrollment, which adopts them only if its own trust file is empty. Empty: no bundle can be assigned |
 | `stale_after_minutes` | `1440` | A device with no report for this long is listed with the `stale` issue |
 
+### `[[endpoints.alerts]]`
+
+Webhooks told when a coding-agent risk finding opens, escalates or reopens at or above
+a severity. Each request is a CloudEvent (`io.contextos.endpoint_finding.opened`,
+`.escalated`, `.reopened`) signed `ContextOS-Signature: t=…,v1=<HMAC-SHA256 of
+"<t>.<body>">`, the same as contextosd's escalation webhooks, so
+`examples/notify/relay.py` posts them to Slack or PagerDuty. The journal is the
+outbox: each webhook's cursor (`endpoint-alerts/<id>`) moves past an entry once it is
+delivered, so nothing is lost while attempts last and receivers drop duplicates by
+event `id`. A new webhook starts at the journal's head. At most 8.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `id` | required | Names the cursor and log lines |
+| `url` | required | HTTPS (HTTP on loopback only with `development = true`) |
+| `secret_env` | required | Environment variable holding the signing secret (32+ bytes); Tower refuses to start without it |
+| `min_severity` | `"high"` | `low`, `medium`, `high` or `critical` |
+| `link_template` | unset | Link to the finding with `{finding_id}` replaced, e.g. `https://tower.example.com/tower/endpoints/findings/{finding_id}` |
+| `max_attempts` | `12` | Attempts per alert (one every 5 seconds) before it is given up and logged |
+
 ### `[collector]`
 
 | Key | Default | Meaning |
