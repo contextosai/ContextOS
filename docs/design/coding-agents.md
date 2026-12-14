@@ -190,6 +190,18 @@ the deterministic decision did not deny, and only for consequential, egress or f
 actions unless `applies_to = "all"`. It never allows what the deterministic decision
 asks about or denies.
 
+**Guidelines in plain English.** `guidelines` lists up to 32 rules of up to 500
+characters each, written as a person would say them ("Never change CI workflows
+without a linked ticket"). The request carries them numbered, as `guidelines: [{"id":
+1, "text": …}]`, and asks the evaluator to cite each one an action breaks as the
+reason code `guideline:<id>`. The decision names the rule in words (`guideline:1
+"Never change CI workflows without a linked ticket"`). Guidelines come from the
+signed policy, so they are the organization's; the action, the repository and tool
+output stay data. They add judgment for rules no pattern can express, with the
+evaluator's limits: a model can miss a broken rule, so a rule that must always hold
+belongs in the deterministic policy. `examples/coding-agent/guidelines_evaluator.py`
+is a reference evaluator that judges guidelines with Claude.
+
 ## Recovery
 
 **Resource limits** (`[executor.limits]`) bound what a command the executor runs may
@@ -271,6 +283,14 @@ which then get it instead of the fleet's until an operator returns them to the f
 policy. Each release lists its publications and how many of the devices assigned it
 have applied it ("3 of 4 applied"). `PUT /api/endpoints/policy` uploads and publishes
 to the fleet in one step.
+
+Each report also lists the MCP servers the device's agents are configured with:
+Claude Code's (the user's and each project's), Cursor's and Codex's, by name, scope,
+transport, the program or host it uses, a package name when a launcher such as `npx`
+names one, the configuration fingerprint and its pin status. Arguments, environment
+and header values and project paths stay on the device. Tower groups them into the
+fleet's AI inventory, where a server configured differently on two machines, or
+drifted from its pin, stands out.
 
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.

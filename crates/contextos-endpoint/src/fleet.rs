@@ -106,6 +106,10 @@ pub struct Report {
     /// not be (see [`crate::drift`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub repairs: Vec<crate::drift::RepairReport>,
+    /// The MCP servers the device's agents are configured with (see
+    /// [`crate::inventory`]); absent when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_servers: Vec<crate::inventory::McpServer>,
 }
 
 /// A message and the base64 Ed25519 signature over its domain digest.
@@ -324,6 +328,7 @@ mod tests {
             unverified: Vec::new(),
             health_failed: Vec::new(),
             repairs: Vec::new(),
+            mcp_servers: Vec::new(),
         }
     }
 

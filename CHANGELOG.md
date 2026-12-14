@@ -15,6 +15,11 @@ minor versions may break APIs and every break is listed.
   coding-agent risk finding at or above `min_severity` (default `high`) opens,
   escalates or reopens, delivered at least once from Tower's journal with a cursor
   per webhook. `examples/notify/relay.py` posts them to Slack and PagerDuty.
+- AI inventory: endpoint reports list the MCP servers Claude Code, Cursor and Codex
+  are configured with (name, scope, transport, program or host, package, fingerprint,
+  pin status; never arguments, environment, headers or project paths), and
+  `GET /api/endpoints/inventory` groups them across the fleet, counting devices,
+  distinct configurations and pin states. Console: **Coding agents → Inventory**.
 
 - Policy suggestions from activity: `GET /api/endpoints/suggestions` reads the
   fleet's notable coding-agent activity of the last 1–90 days and proposes enforcing
@@ -51,6 +56,11 @@ minor versions may break APIs and every break is listed.
   fleet's (`/api/endpoints/policy-drafts`, `/api/endpoints/policies`). Each release
   lists its publications and how many assigned devices applied it. Console: **Coding
   agents → Policy**. Tower still never signs.
+- Plain-English guidelines: the endpoint's `[evaluator]` takes `guidelines`, up to 32
+  rules written as sentences. The request lists them numbered and asks the evaluator
+  to cite each one an action breaks as `guideline:<id>`; the decision quotes the rule.
+  `examples/coding-agent/guidelines_evaluator.py` judges them with Claude (threat
+  T126). The evaluator can only make a decision stricter.
 
 - Workarounds after a refusal: a session remembers the calls it refused (denied or
   sent for approval) for fifteen minutes, and journals a `workaround` event with its

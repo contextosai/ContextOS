@@ -38,6 +38,7 @@ pub mod hook;
 mod integrity_review_tests;
 #[cfg(test)]
 mod integrity_tests;
+pub mod inventory;
 mod issue;
 pub mod ledger;
 #[cfg(test)]
