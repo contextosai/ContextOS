@@ -101,6 +101,9 @@ drift = "deny"
 # ask_at = 0.5
 # deny_at = 0.9
 # on_unavailable = "ask"
+# Rules in plain English the evaluator judges each action against; it cites a
+# broken one as `guideline:<n>`. See guidelines_evaluator.py for a reference.
+# guidelines = ["Never change CI workflows without a linked ticket."]
 
 [executor]
 # "consequential": consequential and unresolved shell commands run through

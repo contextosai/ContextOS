@@ -34,6 +34,11 @@ minor versions may break APIs and every break is listed.
   fleet's (`/api/endpoints/policy-drafts`, `/api/endpoints/policies`). Each release
   lists its publications and how many assigned devices applied it. Console: **Coding
   agents → Policy**. Tower still never signs.
+- Plain-English guidelines: the endpoint's `[evaluator]` takes `guidelines`, up to 32
+  rules written as sentences. The request lists them numbered and asks the evaluator
+  to cite each one an action breaks as `guideline:<id>`; the decision quotes the rule.
+  `examples/coding-agent/guidelines_evaluator.py` judges them with Claude (threat
+  T126). The evaluator can only make a decision stricter.
 
 - Workarounds after a refusal: a session remembers the calls it refused (denied or
   sent for approval) for fifteen minutes, and journals a `workaround` event with its

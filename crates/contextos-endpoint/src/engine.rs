@@ -279,10 +279,10 @@ impl Endpoint {
             let approved = decision.reasons.iter().any(|r| r.code == "approved");
             let evaluation = match &policy.evaluator {
                 Some(config) if !approved && config.applies(&obs, decision.verdict) => {
-                    let req = request(&obs, &decision, authorization.as_ref(), &state.labels_json(), &state.evidence);
+                    let req = request(&obs, &decision, authorization.as_ref(), &state.labels_json(), &state.evidence, &config.guidelines);
                     let e = evaluate(config, &req, &*self.machine.env);
                     if e.verdict > decision.verdict {
-                        decision.add("evaluator", e.verdict, format!("{} flagged the action: {}", e.evaluator, e.reason_codes.join(", ")));
+                        decision.add("evaluator", e.verdict, format!("{} flagged the action: {}", e.evaluator, config.explain(&e.reason_codes)));
                     }
                     obs.provenance.evaluator = Some(e.evaluator.clone());
                     Some(e)
