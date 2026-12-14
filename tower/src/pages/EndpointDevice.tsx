@@ -47,6 +47,16 @@ export function EndpointDevice() {
                   ["Profile", d.profile ?? "—"],
                   ["Enrolled", `${time(d.enrolled_at ?? undefined)}${d.enrolled_by ? ` by ${d.enrolled_by}` : ""}`],
                   ["Policy", <>{d.policy.state ?? "—"} · {d.policy.mode ?? "—"} · <span className="mono">{short(d.policy.applied_bundle ?? undefined)}</span> {d.policy.acknowledged === false && <Badge tone="warn">assigned bundle not applied</Badge>}</>],
+                  [
+                    "Paused",
+                    d.paused ? (
+                      <>
+                        <Badge tone={d.paused.in_force ? "warn" : ""}>{d.paused.in_force ? "paused" : "ended"}</Badge> until {time(new Date(d.paused.until * 1000).toISOString())} by {d.paused.by}: {d.paused.reason}
+                      </>
+                    ) : (
+                      "no"
+                    ),
+                  ],
                   ["Revoked", d.revoked ? `${time(d.revoked.at)} by ${d.revoked.by ?? "—"}: ${d.revoked.reason ?? ""}` : "no"],
                 ]}
               />

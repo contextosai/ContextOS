@@ -221,11 +221,13 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
             contextos_endpoint::inventory::mcp_servers(home, codex, &contextos_endpoint::mcp::pins(dir))
         }),
         resources: contextos_endpoint::resources::collect(dir, now),
+        paused: contextos_endpoint::pause::active(dir, &endpoint.policy, &endpoint.source, now),
     };
     let summary = json!({"sequence": body.sequence, "policy": body.policy, "integrations": body.integrations,
         "profile": body.profile, "degraded": body.degraded, "unverified": body.unverified,
         "health_failed": body.health_failed, "repairs": body.repairs, "mcp_servers": body.mcp_servers.len(),
-        "resources": body.resources});
+        "resources": body.resources,
+        "paused": body.paused});
     // Best effort: the next report compares against what this one saw.
     let _ = drift::save(dir, &body.integrations);
     let signed = key.sign(REPORT_SCHEMA, body).map_err(Failure::Usage)?;

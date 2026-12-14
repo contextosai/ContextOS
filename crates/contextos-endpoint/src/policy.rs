@@ -398,6 +398,9 @@ pub struct Policy {
     /// Which coding agents may act here (see [`crate::agent_policy`]).
     #[serde(default, skip_serializing_if = "crate::agent_policy::AgentsPolicy::is_default")]
     pub agents: crate::agent_policy::AgentsPolicy,
+    /// Whether a developer may pause enforcement, and for how long (see [`crate::pause`]).
+    #[serde(default, skip_serializing_if = "crate::pause::PauseConfig::is_default")]
+    pub pause: crate::pause::PauseConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -442,6 +445,7 @@ impl Policy {
         }
         self.executor.validate()?;
         self.agents.validate()?;
+        self.pause.validate()?;
         let mut names: Vec<&str> = self.environments.iter().map(|e| e.name.as_str()).collect();
         names.sort_unstable();
         if names.windows(2).any(|w| w[0] == w[1]) {

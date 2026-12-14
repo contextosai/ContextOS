@@ -199,6 +199,16 @@ pub enum EndpointCommand {
     Holds,
     /// Hold every claimed operation past its deadline, from any session.
     Recover,
+    /// Stop enforcing for a while, if the organization's policy allows it
+    /// (`[pause]`): decisions are still journaled, and Tower sees the pause.
+    Pause {
+        #[arg(long)]
+        minutes: u32,
+        #[arg(long)]
+        reason: String,
+    },
+    /// End a pause.
+    Resume,
     /// Resolve a hold after checking what happened.
     Reconcile {
         hold: String,

@@ -296,6 +296,10 @@ impl Service {
             Verb::Approve => self.approve(peer, &request.body),
             Verb::Authorize => self.authorize(peer, &request.body),
             Verb::Reconcile => self.reconcile(peer, &request.body, now),
+            Verb::Pause => self.pause(peer, &request.body, now),
+            Verb::Resume => crate::pause::end(&self.dir, &self.read().policy, now)
+                .map(|ended| json!({"resumed": ended}))
+                .map_err(|e| Refusal::new("state_unwritable", e)),
         };
         match answer {
             Ok(body) => Response::ok(&request.id, body),
@@ -371,6 +375,18 @@ impl Service {
             .holds_checked()
             .map(|holds| json!({"holds": holds, "operations": store.operations()}))
             .map_err(|e| Refusal::new("state_unreadable", e))
+    }
+
+    fn pause(&self, peer: Peer, body: &Value, now: u64) -> Result<Value, Refusal> {
+        let minutes = body["minutes"]
+            .as_u64()
+            .and_then(|m| u32::try_from(m).ok())
+            .unwrap_or(0);
+        let reason = body["reason"].as_str().unwrap_or_default();
+        let by = format!("uid:{}", peer.uid);
+        crate::pause::start(&self.dir, &self.read().policy, minutes, reason, &by, now)
+            .map(|pause| json!({"paused": pause}))
+            .map_err(|e| Refusal::new("refused", e))
     }
 
     fn revoke(&self, peer: Peer, body: &Value, now: u64) -> Result<Value, Refusal> {

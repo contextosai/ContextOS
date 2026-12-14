@@ -32,6 +32,8 @@ export interface EndpointRow {
   health: { failed: string[] };
   stale: boolean;
   revoked: { at?: string; by?: string; reason?: string } | null;
+  /** A pause a developer started, as of the last report; `in_force` against Tower's clock. */
+  paused?: { at: number; until: number; reason: string; by: string; in_force: boolean } | null;
   issues: string[];
 }
 
@@ -141,6 +143,7 @@ export const ISSUE_LABEL: Record<string, string> = {
   suspended: "suspended",
   policy_not_acknowledged: "policy not applied",
   shadow_mode: "shadow mode",
+  protection_paused: "protection paused",
   open_holds: "open holds",
   guarantees_degraded: "profile guarantee failed",
   health_failed: "health check failed",
@@ -212,7 +215,9 @@ export type HealthEventName =
   | "repair_failed"
   | "protection_restored"
   | "health_degraded"
-  | "health_recovered";
+  | "health_recovered"
+  | "protection_paused"
+  | "protection_resumed";
 
 export interface HealthEvent {
   event: HealthEventName;
@@ -229,6 +234,9 @@ export interface HealthEvent {
   mode?: string;
   checks?: string[];
   guarantees?: string[];
+  until?: number;
+  reason?: string;
+  by?: string;
 }
 
 export interface HealthEventPage {
@@ -239,6 +247,7 @@ export interface HealthEventPage {
 
 export function eventTone(e: HealthEventName): "ok" | "warn" | "bad" | "" {
   if (e === "drift_detected" || e === "repair_failed" || e === "health_degraded") return "bad";
+  if (e === "protection_paused") return "warn";
   if (e === "repair_succeeded" || e === "protection_restored" || e === "health_recovered") return "ok";
   return "";
 }
@@ -263,6 +272,10 @@ export function describeEvent(e: HealthEvent): string {
       return `Started failing: ${[list(e.checks), list(e.guarantees)].filter(Boolean).join("; ")}`;
     case "health_recovered":
       return `Passing again: ${[list(e.checks), list(e.guarantees)].filter(Boolean).join("; ")}`;
+    case "protection_paused":
+      return `${e.by ?? "A developer"} paused protection until ${e.until ? new Date(e.until * 1000).toLocaleString() : "—"}: ${e.reason ?? ""}`;
+    case "protection_resumed":
+      return "Protection resumed";
   }
 }
 

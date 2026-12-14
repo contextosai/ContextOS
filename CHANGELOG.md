@@ -20,6 +20,11 @@ minor versions may break APIs and every break is listed.
   millicores, peak memory), Tower keeps a daily rollup per device, and
   `GET /api/endpoints/resources` with **Coding agents → Resource use** shows each
   device and the fleet's daily average.
+- Pausing protection: with `[pause] allowed = true` (and `max_minutes`, default 60)
+  in the organization's policy, `ctx endpoint pause --minutes N --reason "…"` runs
+  the policy in shadow mode until the pause ends or `ctx endpoint resume`; decisions
+  are still journaled. Reports carry the pause, Tower journals `protection_paused`
+  and `protection_resumed`, and the console shows the device as paused.
 - Risk alerts: `[[endpoints.alerts]]` webhooks receive a signed CloudEvent when a
   coding-agent risk finding at or above `min_severity` (default `high`) opens,
   escalates or reopens, delivered at least once from Tower's journal with a cursor

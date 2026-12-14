@@ -10,6 +10,7 @@
 //! | `repair_succeeded` / `repair_failed` | the endpoint reinstalled lost hooks (`[fleet] repair_hooks`), and whether they came back |
 //! | `protection_restored` | a drifted agent is hooked again without an endpoint repair |
 //! | `health_degraded` / `health_recovered` | health checks or profile guarantees started or stopped failing |
+//! | `protection_paused` / `protection_resumed` | a developer paused enforcement (`[pause]`), with `until`, `reason` and `by`; or the pause ended |
 //!
 //! Events go to the fleet's journal (`tower:endpoint-events`) and the device's
 //! (`tower:endpoint-events:device:{id}`), signed and hash-chained like every
@@ -112,6 +113,14 @@ pub(crate) fn between(previous: Option<&Value>, r: &Report) -> (Vec<Value>, Vec<
         } else if !lost(i.status) && hooked(i.status) && drifted.remove(&i.agent) {
             out.push(json!({"event": "protection_restored", "agent": i.agent, "status": i.status}));
         }
+    }
+    let paused_before = before.is_some_and(|b| b["paused"].is_object());
+    match &r.paused {
+        Some(p) if !paused_before || before.is_some_and(|b| b["paused"]["at"].as_u64() != Some(p.at)) => {
+            out.push(json!({"event": "protection_paused", "until": p.until, "reason": p.reason, "by": p.by}));
+        }
+        None if paused_before => out.push(json!({"event": "protection_resumed"})),
+        _ => {}
     }
     let health_before = before.map(|b| strings(&b["health_failed"])).unwrap_or_default();
     let guarantees_before = before.map(|b| strings(&b["degraded"])).unwrap_or_default();
@@ -263,6 +272,7 @@ mod tests {
             repairs: Vec::new(),
             mcp_servers: Vec::new(),
             resources: None,
+            paused: None,
         }
     }
 
@@ -326,5 +336,24 @@ mod tests {
         let (events, drifted) = between(Some(&stored(&installed, &[])), &failed);
         assert_eq!(names(&events), ["drift_detected", "repair_failed"]);
         assert_eq!(drifted, ["codex"]);
+    }
+
+    #[test]
+    fn a_pause_and_its_end_are_events_once() {
+        let plain = report(&[("codex", Status::PartiallyProtected)], None, &[]);
+        let mut paused = plain.clone();
+        paused.paused = Some(contextos_endpoint::pause::Pause {
+            at: 100,
+            until: 1900,
+            reason: "debugging the build".into(),
+            by: "ana".into(),
+        });
+        let (events, drifted) = between(Some(&stored(&plain, &[])), &paused);
+        assert_eq!(names(&events), ["protection_paused"]);
+        assert_eq!(events[0]["by"], "ana");
+        let (events, drifted) = between(Some(&stored(&paused, &drifted)), &paused);
+        assert_eq!(events.len(), 0);
+        let (events, _) = between(Some(&stored(&paused, &drifted)), &plain);
+        assert_eq!(names(&events), ["protection_resumed"]);
     }
 }

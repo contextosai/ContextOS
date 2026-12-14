@@ -191,6 +191,7 @@ impl Endpoint {
         machine: Machine,
         executor_command: String,
     ) -> Self {
+        let policy = crate::pause::apply(&dir, policy, &source);
         // A profile whose guarantees cannot hold as configured fails closed.
         if let Some(reason) = crate::guarantees::refusal(&policy)
             && !matches!(source, PolicySource::Invalid { .. })

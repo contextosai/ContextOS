@@ -78,7 +78,10 @@ fn issues(d: &Device, report: &Value, assigned: Option<&str>, stale: bool) -> Ve
     {
         out.push("policy_not_acknowledged");
     }
-    if report["policy"]["mode"] == "shadow" {
+    // A developer paused protection (the policy allowed it): shadow mode for a while.
+    if report["paused"].is_object() {
+        out.push("protection_paused");
+    } else if report["policy"]["mode"] == "shadow" {
         out.push("shadow_mode");
     }
     if report["holds"].as_u64().unwrap_or(0) > 0 {
@@ -163,6 +166,11 @@ pub fn summarize(
                 "unverified": report["unverified"].as_array().cloned().unwrap_or_default()},
             "health": {"failed": report["health_failed"].as_array().cloned().unwrap_or_default()},
             "stale": stale,
+            "paused": report["paused"].is_object().then(|| {
+                let mut p = report["paused"].clone();
+                p["in_force"] = json!(p["until"].as_u64().is_some_and(|u| u > now));
+                p
+            }),
             "revoked": d.record["revoked"],
             "issues": found,
         }));

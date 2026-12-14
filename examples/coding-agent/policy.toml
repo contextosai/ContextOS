@@ -153,6 +153,13 @@ env_allow = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDI
 # "redacted": inputs and prompts kept with secrets redacted; "metadata": digests only.
 capture = "redacted"
 
+# Whether a developer may pause enforcement (`ctx endpoint pause --minutes N
+# --reason "..."`), and for how long. While paused the policy runs in shadow mode:
+# decisions are journaled, not enforced, and Tower sees who paused, until when, why.
+# [pause]
+# allowed = true
+# max_minutes = 60
+
 [telemetry]
 # What an enrolled device sends Tower after each report: "metadata" (tool names,
 # verdicts, reason codes), "redacted" (also redacted previews) or "off".
