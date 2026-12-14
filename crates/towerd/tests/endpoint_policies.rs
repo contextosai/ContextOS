@@ -289,3 +289,94 @@ async fn drafts_are_signed_published_and_acknowledged() {
     assert_eq!(history["state"], "superseded");
     assert_eq!(history["publications"][0]["note"], "canary");
 }
+
+#[tokio::test]
+async fn an_enrollment_profile_counts_devices_assigns_its_release_and_can_be_revoked() {
+    let rt = runtime(&[]).await;
+    let extra = format!(
+        "[endpoints]\npolicy_keys = [{{ kid = \"platform-1\", public_key = \"{}\" }}]\n",
+        public_key(&SIGNER)
+    );
+    let (base, _) = tower(&rt, &extra).await;
+    let canary = Bundle::sign(
+        Policy::parse("id = \"canary\"").unwrap(),
+        "platform",
+        "platform-1",
+        &SIGNER,
+        now(),
+        3600,
+    );
+    call(
+        &base,
+        "POST",
+        "/api/endpoints/policies",
+        "oncall-a",
+        Some(json!(canary)),
+    )
+    .await;
+    let digest = canary.signing_digest();
+
+    let bad = json!({"note": "canary group", "agents": ["aider"]});
+    let (status, _) = call(&base, "POST", "/api/endpoints/enrollments", "oncall-a", Some(bad)).await;
+    assert_eq!(status, 422, "an agent ctx cannot install");
+    let body = json!({"note": "canary group", "uses": 3, "release": digest, "agents": ["claude-code", "codex"],
+        "tower_url": "https://tower.example.internal"});
+    let (status, issued) = call(&base, "POST", "/api/endpoints/enrollments", "oncall-a", Some(body)).await;
+    assert_eq!(status, 201, "{issued}");
+    let token = issued["token"].as_str().unwrap().to_owned();
+    let script = issued["installer"].as_str().unwrap();
+    assert!(
+        script.contains(&format!("CONTEXTOS_ENROLLMENT_TOKEN='{token}'")),
+        "{script}"
+    );
+    assert!(script.contains("ctx endpoint install codex"), "{script}");
+
+    // A device enrolled with the token gets the token's release, not the fleet's.
+    let key = DeviceKey::from_seed([7; 32]);
+    let (status, enrolled) = call(
+        &base,
+        "POST",
+        "/api/endpoints/enroll",
+        "",
+        Some(enrollment(&key, &token)),
+    )
+    .await;
+    assert_eq!(status, 201, "{enrolled}");
+    assert_eq!(enrolled["policy"], json!(canary));
+    let (_, list) = call(&base, "GET", "/api/endpoints/enrollments", "viewer", None).await;
+    let row = &list["enrollments"][0];
+    assert_eq!(
+        (row["state"].as_str(), row["enrolled"].as_u64(), row["uses"].as_u64()),
+        (Some("open"), Some(1), Some(3)),
+        "{list}"
+    );
+
+    // Revoked, it enrolls no one else, and is no longer listed as open.
+    let id = issued["id"].as_str().unwrap();
+    let path = format!("/api/endpoints/enrollments/{id}/revoke");
+    let (status, _) = call(&base, "POST", &path, "viewer", Some(json!({"reason": "group is full"}))).await;
+    assert_eq!(status, 403);
+    let (status, _) = call(
+        &base,
+        "POST",
+        &path,
+        "oncall-a",
+        Some(json!({"reason": "group is full"})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let other = DeviceKey::from_seed([8; 32]);
+    let (status, _) = call(
+        &base,
+        "POST",
+        "/api/endpoints/enroll",
+        "",
+        Some(enrollment(&other, &token)),
+    )
+    .await;
+    assert_eq!(status, 403);
+    let (_, list) = call(&base, "GET", "/api/endpoints/enrollments", "viewer", None).await;
+    assert_eq!(list["enrollments"][0]["state"], "revoked");
+    let (_, fleet) = call(&base, "GET", "/api/endpoints", "viewer", None).await;
+    assert_eq!(fleet["enrollments"], json!([]));
+}

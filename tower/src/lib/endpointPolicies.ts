@@ -109,3 +109,32 @@ export function lineDiff(before: string, after: string): DiffLine[] {
 export function deviceList(text: string): string[] {
   return [...new Set(text.split(/[\s,]+/).filter(Boolean))];
 }
+
+export type EnrollmentState = "open" | "used" | "expired" | "revoked";
+
+export interface Enrollment {
+  id: string;
+  note: string;
+  state: EnrollmentState;
+  issued_by: string;
+  issued_at: string;
+  expires_at: string;
+  uses: number;
+  uses_left: number;
+  enrolled: number;
+  revoked_devices: number;
+  release: string | null;
+  agents: string[] | null;
+  revoked: { at: string; by: string; reason: string } | null;
+}
+
+export interface Issued {
+  id: string;
+  token: string;
+  expires_at: string;
+  uses: number;
+  installer: string;
+}
+
+/** The agents an installer can hook, as `ctx endpoint install` names them. */
+export const INSTALLABLE = ["claude-code", "codex", "cursor"] as const;

@@ -14,6 +14,7 @@ pub mod break_glass;
 pub mod cases;
 pub mod compliance;
 pub mod dashboard;
+mod endpoint_enrollments;
 pub mod endpoint_events;
 mod endpoint_findings;
 mod endpoint_findings_rules;
@@ -49,6 +50,7 @@ where
         .merge(compliance::routes())
         .merge(dashboard::routes())
         .merge(endpoints::routes())
+        .merge(endpoint_enrollments::routes())
         .merge(endpoint_policies::routes())
         .merge(inbox::routes())
         .merge(incidents::routes())
