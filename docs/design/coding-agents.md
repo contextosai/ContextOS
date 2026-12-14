@@ -238,7 +238,11 @@ read is denied. A policy that cannot be parsed or verified fails closed: every a
 but a read is denied, and the session start tells the agent why.
 
 Tower distributes bundles to enrolled devices. A device enrolls with a single-use (or
-counted) token an operator issued and a key it generates; its reports, signed by that
+counted) token an operator issued and a key it generates. A token is a rollout
+profile: who it is for, how many devices it may enroll and has enrolled, the agents
+its installer hooks, and optionally a release each device it enrolls gets ahead of the
+fleet's policy. Tower answers the installer, which carries the token, only at issue,
+and an operator can revoke a token so it enrolls no one else; its reports, signed by that
 key and numbered, carry its coverage, the bundle it applied, its mode and open holds.
 Tower assigns only bundles signed under its configured `policy_keys` and never signs
 one itself; the device installs a bundle Tower hands out only if it verifies under the

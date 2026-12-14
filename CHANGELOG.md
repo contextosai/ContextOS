@@ -32,6 +32,12 @@ minor versions may break APIs and every break is listed.
   reports per category the open count, worst severity and affected devices;
   `?format=markdown` exports one finding as a report. Console: Coding agents →
   Findings.
+- Enrollment profiles: an enrollment token can name the agents to hook and a release
+  its devices get ahead of the fleet's policy, and is answered with an installer
+  script (shown once). `GET /api/endpoints/enrollments` lists every token with its
+  state and the devices it enrolled; `POST /api/endpoints/enrollments/{id}/revoke`
+  stops it. Console: **Coding agents → Enrollment**.
+
 - Coding-agent policy lifecycle in Tower: drafts are TOML that Tower validates and
   versions (with a line diff in the console); a bundle signed outside Tower is
   uploaded as a release and linked to the draft version it carries; publishing, with a
