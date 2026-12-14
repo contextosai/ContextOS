@@ -65,6 +65,7 @@ async fn enroll(base: &str, key: &DeviceKey) {
         os: "macos".into(),
         version: "0.1.0".into(),
         sent_at: now(),
+        user: None,
     };
     let signed = serde_json::to_value(key.sign(ENROLL_SCHEMA, body).unwrap()).unwrap();
     let (status, answer) = call(base, "POST", "/api/endpoints/enroll", "", Some(signed)).await;

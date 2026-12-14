@@ -22,6 +22,7 @@ import { Ask } from "./pages/Ask";
 import { Fleet } from "./pages/Fleet";
 import { Revocations } from "./pages/Revocations";
 import { Journal } from "./pages/Journal";
+import { Users } from "./pages/Users";
 import { Spend } from "./pages/Spend";
 import { Approvals } from "./pages/Approvals";
 import { NotFound } from "./pages/NotFound";
@@ -81,6 +82,7 @@ const router = createBrowserRouter(
         { path: "endpoints/:id", element: <EndpointDevice /> },
         { path: "revocations", element: <Revocations /> },
         { path: "journal", element: <Journal /> },
+        { path: "users", element: <Users /> },
         { path: "*", element: <NotFound /> },
       ],
     },

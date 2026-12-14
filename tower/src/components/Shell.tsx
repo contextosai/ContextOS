@@ -77,6 +77,7 @@ export function Shell() {
         { to: "/endpoints", label: "Coding agents", plane: "action" },
         { to: "/revocations", label: "Revocations", plane: "action", count: revoked },
         { to: "/journal", label: "Journal", plane: "trust" },
+        { to: "/users", label: "Users", plane: "trust" },
       ],
     ],
   ];
@@ -197,6 +198,7 @@ const PAGES: [string, string][] = [
   ["Ask Tower", "/ask"],
   ["Runtimes and kill switch", "/fleet"],
   ["Journal", "/journal"],
+  ["Users and roles", "/users"],
 ];
 
 function Palette({ onClose }: { onClose: () => void }) {

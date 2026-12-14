@@ -85,6 +85,10 @@ pub(crate) fn enroll(dir: &Path, tower: &str, token_env: &str) -> Result<Value, 
         token,
         public_key: key.public_key(),
         hostname: hostname(),
+        user: std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .ok()
+            .filter(|u| !u.is_empty()),
         os: std::env::consts::OS.into(),
         version: env!("CARGO_PKG_VERSION").into(),
         sent_at: now(),
