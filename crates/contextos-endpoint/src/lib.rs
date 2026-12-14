@@ -6,6 +6,10 @@
 //! ([`secrets`]) and decides it against the organization's policy.
 
 pub mod activity;
+pub mod agent_coverage;
+pub mod agents;
+#[cfg(test)]
+mod agents_tests;
 pub mod analyze;
 #[cfg(test)]
 mod analyzer_gaps_tests;

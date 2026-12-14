@@ -31,7 +31,7 @@ use crate::policy::Verdict;
 pub const AGENT: &str = "claude-code";
 
 /// What the hook process prints and exits with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HookAnswer {
     pub stdout: String,
     pub exit_code: i32,
@@ -90,6 +90,50 @@ pub fn answer(endpoint: &Endpoint, event: &Value, now: u64, decider: &str) -> Ho
         claude_code(endpoint, event, now)
     })
     .unwrap_or_else(|| claude_code(endpoint, event, now))
+}
+
+/// The agents with an integration.
+pub const AGENTS: &[&str] = &[AGENT, crate::agents::CODEX, crate::agents::CURSOR];
+
+/// Answers one hook event of `agent` (see [`AGENTS`]).
+#[must_use]
+pub fn answer_for(agent: &str, endpoint: &Endpoint, event: &Value, now: u64, decider: &str) -> HookAnswer {
+    match agent {
+        crate::agents::CODEX => crate::agents::codex(endpoint, event, now),
+        crate::agents::CURSOR => crate::agents::cursor(endpoint, event, now),
+        _ => answer(endpoint, event, now, decider),
+    }
+}
+
+/// A refusal of a tool call in `agent`'s own answer format.
+#[must_use]
+pub fn refusal(agent: &str, reason: &str) -> HookAnswer {
+    match agent {
+        crate::agents::CODEX => crate::agents::codex_refusal(reason),
+        crate::agents::CURSOR => crate::agents::cursor_refusal(reason),
+        _ => pre_tool_answer("deny", &format!("ContextOS: {reason}"), None),
+    }
+}
+
+/// The session an event of `agent` belongs to.
+#[must_use]
+pub fn session_of<'a>(agent: &str, event: &'a Value) -> &'a str {
+    let key = if agent == crate::agents::CURSOR {
+        "conversation_id"
+    } else {
+        "session_id"
+    };
+    str_field(event, key)
+}
+
+/// Whether `event` asks before a tool runs, in `agent`'s naming.
+#[must_use]
+pub fn is_pre_tool(agent: &str, event: &Value) -> bool {
+    let name = str_field(event, "hook_event_name");
+    match agent {
+        crate::agents::CURSOR => name.starts_with("before") && name != "beforeSubmitPrompt",
+        _ => name == "PreToolUse",
+    }
 }
 
 /// Answers one Claude Code hook event.

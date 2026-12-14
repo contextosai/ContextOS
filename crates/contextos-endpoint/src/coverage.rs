@@ -208,16 +208,7 @@ pub fn claude_code(files: &[(&'static str, Option<Value>)], env: &crate::posture
 }
 
 /// Coding agents ContextOS has no integration for yet, by executable name.
-const OTHER_AGENTS: &[&str] = &[
-    "codex",
-    "gemini",
-    "cursor-agent",
-    "aider",
-    "goose",
-    "opencode",
-    "amp",
-    "copilot",
-];
+const OTHER_AGENTS: &[&str] = &["gemini", "aider", "goose", "opencode", "amp", "copilot"];
 
 /// Agents on `PATH` without an integration.
 #[must_use]

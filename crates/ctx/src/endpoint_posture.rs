@@ -210,6 +210,7 @@ pub(crate) fn integrations(repo: Option<&Path>, endpoint: &Endpoint, service: &V
         &settings,
         &environment(endpoint, &settings, service),
     )];
+    integrations.extend(crate::endpoint_agents::integrations(repo, endpoint));
     integrations.extend(coverage::unsupported(std::env::var("PATH").ok().as_deref()));
     integrations
 }

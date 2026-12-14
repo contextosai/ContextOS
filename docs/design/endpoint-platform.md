@@ -49,7 +49,8 @@ or unavailable test is never reported as a pass.
 | Persistent endpoint service, local IPC | `contextos-endpoint` `service/` | Protocol v1 ([ADR-0009](../adr/0009-endpoint-service.md)) | `ctx endpoint serve`, `service`; hooks as clients | `service::tests` (parity, roles, replay, limits, restart, concurrency), `service_wire` fuzz target, `scripts/endpoint-crossuser.sh` (Linux) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | The hook is still the `ctx` process; administering the trusted files is done as the service's user directly; no Windows transport |
 | Protected endpoint state | `service::state`, `operator`, `service::verbs`, `store` | [ADR-0010](../adr/0010-protected-endpoint-state.md) | `ctx endpoint serve` under `managed`; executor and operator commands through the service | `protected_tests.rs`, `migration_tests.rs`, `scripts/endpoint-crossuser.sh` (Linux, across real users) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | Cross-user checks on Linux only (macOS single-user); not protected from root or the service's user; `individual` state stays the developer's |
 | Managed installation (services, pin, signed upgrades, MDM) | `system`, `system_files`, ctx `endpoint_system` | `contextos.endpoint.system.v1`, `contextos.endpoint.package-signature.v1`, `contextos.endpoint.install.v1` ([ADR-0012](../adr/0012-managed-installation.md)) | `ctx endpoint system install`, `upgrade`, `rollback`, `check`, `uninstall`, `sign-package` | `system_tests.rs`, `system_files_tests.rs`, `scripts/endpoint-managed-install.sh` (Linux, real users), `scripts/endpoint-managed-systemd.sh` (systemd in a container) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | launchd operation not exercised (a macOS LaunchDaemon needs an administrator); no MDM product tested; packages are the `ctx` executable signed by the organization, not the project's Sigstore bundles |
-| Codex, Cursor and other agent integrations | — | — | — | — | MISSING (reported as `unsupported`) | Integration contracts not yet assessed |
+| Codex and Cursor integrations | `agents`, `agent_coverage`, ctx `endpoint_agents` | Each agent's hook format ([guide](../integrations/codex-and-cursor.md)) | `ctx endpoint install codex\|cursor`, `hook codex\|cursor` | `agents_tests.rs`, `agent_coverage::tests`, service `the_service_answers_codex_and_cursor_in_their_own_format`, `examples/coding-agent/fleet.py` | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | Fixtures from published formats; no live run in CI; both agents fail open on hook errors; Cursor edits seen only afterwards |
+| Other agents (Gemini CLI, aider, …) | `coverage` | — | — | — | MISSING (reported as `unsupported`) | Integration contracts not yet assessed |
 
 ## Capability inventory (platform)
 
@@ -78,7 +79,9 @@ What each integration can do, as verified, not as hoped. `—` means not support
 |---|---|---|---|---|---|---|---|---|---|
 | Claude Code (2.1.295+, tested 2.1.337) | all tools, prompts, session start, failures | yes, fail-closed with `onFailure: block` | yes (`updatedInput`) | yes (PostToolUse) | shell via executor | outcome events | holds | fleet reports | hook tests, `live_claude.py` (opt-in) |
 | Claude Code before 2.1.295 | same | fails open on hook timeout | yes | yes | yes | yes | yes | yes | `posture` reports `partially_protected` |
-| Codex, Cursor, others | — | — | — | — | — | — | — | — | found on `PATH`, reported `unsupported` |
+| Codex (hooks) | tool calls (`Bash`, `apply_patch`, MCP, local tools), prompts, session start | deny only; fails open on hook error or timeout | `updatedInput` with allow | result withheld | shell via executor | outcome events | holds | fleet reports and activity | `agents_tests.rs`, `fleet.py` |
+| Cursor (hooks) | shell, MCP, file reads before; file edits after; prompts | deny with exit status 2; fails open otherwise | — | — | — | shell and MCP outcomes | holds | fleet reports and activity | `agents_tests.rs`, `fleet.py` |
+| Gemini CLI, others | — | — | — | — | — | — | — | — | found on `PATH`, reported `unsupported` |
 
 Each new integration enters this table only with captured-event fixtures, synthetic
 compatibility tests, an opt-in live test against a pinned version, and its failure and
@@ -172,6 +175,11 @@ until it can be tested. Gate: install, upgrade, rollback and uninstall tests in 
 each platform.
 
 ### P1.4: integration framework and second agent
+
+Progress: Codex and Cursor integrations are implemented against their published hook
+formats, decided by the shared engine and reported per agent
+([guide](../integrations/codex-and-cursor.md)). Remaining: an opt-in live test
+against a pinned version of each, and the generated capability matrix.
 
 Extract a normalized integration contract from the Claude Code integration (session
 start and end, intent, pre and post tool events, failures and interrupts, subagents,

@@ -128,11 +128,31 @@ def run(base_dir: Path):
                       "tool_use_id": "toolu_fleet_1"}
         subprocess.run([str(BIN / "ctx"), "endpoint", "hook", "claude-code"], input=json.dumps(hook_event),
                        capture_output=True, text=True, env=env, check=False)
+        ctx("install", "codex")
+        ctx("install", "cursor")
+        codex_event = {"session_id": "codex-session", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                       "tool_input": {"command": "git push origin fix/checkout"}, "cwd": str(repo),
+                       "tool_use_id": "call_fleet_1", "turn_id": "turn_1", "model": "example"}
+        out = subprocess.run([str(BIN / "ctx"), "endpoint", "hook", "codex"], input=json.dumps(codex_event),
+                             capture_output=True, text=True, env=env, check=False)
+        rows.append(("codex hook: push denied in its own answer format",
+                     json.loads(out.stdout or "{}").get("hookSpecificOutput", {}).get("permissionDecision") == "deny"))
+        cursor_event = {"conversation_id": "cursor-conv", "hook_event_name": "beforeShellExecution",
+                        "command": "git push origin fix/checkout", "cwd": str(repo), "workspace_roots": [str(repo)]}
+        out = subprocess.run([str(BIN / "ctx"), "endpoint", "hook", "cursor"], input=json.dumps(cursor_event),
+                             capture_output=True, text=True, env=env, check=False)
+        rows.append(("cursor hook: push denied with exit status 2",
+                     out.returncode == 2 and json.loads(out.stdout or "{}").get("permission") == "deny"))
+        agents = {i["agent"]: i["status"] for i in ctx("status", "--cwd", str(repo))["integrations"]}
+        rows.append(("status reports codex and cursor as partially protected (their hooks fail open)",
+                     agents.get("codex") == "partially_protected" and agents.get("cursor") == "partially_protected"))
         sent = ctx("report")["activity"]
         rows.append(("the report sends the session's activity", sent.get("accepted", 0) >= 1 and "error" not in sent))
         blocked = api(base, "GET", "/api/endpoints/activity?status=blocked", CISO)["events"]
         rows.append(("tower lists the blocked push in the activity stream",
                      any(e["tool"] == "Bash" and e["status"] == "blocked" for e in blocked)))
+        rows.append(("activity names each agent",
+                     {"claude-code", "codex", "cursor"} <= {e["agent"] for e in blocked}))
         usage = api(base, "GET", "/api/endpoints/usage?days=1", CISO)
         rows.append(("usage counts the tool call", usage["totals"].get("tool_calls", 0) >= 1))
         rows.append(("a later report sends nothing new", ctx("report")["activity"].get("sent") == 0))

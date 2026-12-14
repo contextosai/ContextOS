@@ -350,7 +350,7 @@ impl Service {
     fn hook(&self, peer: Peer, body: &Value, now: u64) -> Result<Value, Refusal> {
         let body: HookBody =
             serde_json::from_value(body.clone()).map_err(|e| Refusal::new("malformed", e.to_string()))?;
-        if body.agent != "claude-code" {
+        if !crate::hook::AGENTS.contains(&body.agent.as_str()) {
             return Err(Refusal::new(
                 "unsupported_agent",
                 format!("no integration for {:?}", body.agent),
@@ -359,9 +359,9 @@ impl Service {
         if !body.event.is_object() {
             return Err(Refusal::new("malformed", "the event is not an object"));
         }
-        let session = body.event.get("session_id").and_then(Value::as_str).unwrap_or_default();
+        let session = crate::hook::session_of(&body.agent, &body.event);
         self.bind_session(session, peer.uid, now)?;
-        let answer = crate::hook::answer(&self.endpoint(body.env), &body.event, now, "service");
+        let answer = crate::hook::answer_for(&body.agent, &self.endpoint(body.env), &body.event, now, "service");
         Ok(json!({"stdout": answer.stdout, "exit_code": answer.exit_code}))
     }
 

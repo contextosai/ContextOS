@@ -158,7 +158,7 @@ impl Response {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HookBody {
-    /// The integration: `claude-code`.
+    /// The integration: `claude-code`, `codex` or `cursor`.
     pub agent: String,
     /// The event as the agent gave it to the hook.
     pub event: Value,

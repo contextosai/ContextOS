@@ -7,13 +7,28 @@ use clap::{Subcommand, ValueEnum};
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Agent {
     ClaudeCode,
+    Codex,
+    Cursor,
+}
+
+impl Agent {
+    /// The integration's name, as hooks and reports spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => contextos_endpoint::hook::AGENT,
+            Self::Codex => contextos_endpoint::agents::CODEX,
+            Self::Cursor => contextos_endpoint::agents::CURSOR,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Scope {
-    /// `~/.claude/settings.json`: this user, every project.
+    /// This user, every project (`~/.claude/settings.json`, `~/.codex/hooks.json`,
+    /// `~/.cursor/hooks.json`).
     User,
-    /// `.claude/settings.json` in the repository.
+    /// The repository's settings (`.claude/settings.json`, `.codex/hooks.json`,
+    /// `.cursor/hooks.json`).
     Project,
     /// Managed settings, which a user cannot override: printed for an administrator
     /// or MDM to install, never written.

@@ -165,8 +165,20 @@ pub fn hook<S: std::hash::BuildHasher>(
     now: u64,
     timeout: Duration,
 ) -> Result<crate::hook::HookAnswer, CallError> {
+    hook_as(crate::hook::AGENT, socket, event, env, now, timeout)
+}
+
+/// [`hook`] for the integration named `agent` (see [`crate::hook::AGENTS`]).
+pub fn hook_as<S: std::hash::BuildHasher>(
+    agent: &str,
+    socket: &Path,
+    event: Value,
+    env: std::collections::HashMap<String, String, S>,
+    now: u64,
+    timeout: Duration,
+) -> Result<crate::hook::HookAnswer, CallError> {
     let body = HookBody {
-        agent: "claude-code".into(),
+        agent: agent.into(),
         event,
         env: env.into_iter().collect(),
     };
@@ -194,6 +206,17 @@ pub fn without_service(
     event: &Value,
     error: &CallError,
 ) -> Option<crate::hook::HookAnswer> {
+    without_service_as(crate::hook::AGENT, endpoint, event, error)
+}
+
+/// [`without_service`] for the integration named `agent`.
+#[must_use]
+pub fn without_service_as(
+    agent: &str,
+    endpoint: &crate::engine::Endpoint,
+    event: &Value,
+    error: &CallError,
+) -> Option<crate::hook::HookAnswer> {
     let policy = &endpoint.policy;
     // The service's own refusal of this caller is a decision, not an outage.
     let decided = matches!(error, CallError::Refused(r) if r.code == "unauthorized" || r.code == "foreign_session");
@@ -206,6 +229,11 @@ pub fn without_service(
         return None;
     }
     let name = event.get("hook_event_name").and_then(Value::as_str);
+    if agent != crate::hook::AGENT {
+        let refused = crate::hook::is_pre_tool(agent, event)
+            .then(|| crate::hook::refusal(agent, &format!("{error}; tool calls are refused until it answers")));
+        return Some(refused.unwrap_or_default());
+    }
     // A result still has its credentials redacted, from the detectors alone.
     if name == Some("PostToolUse") {
         return Some(crate::hook::redacted_result(endpoint, event));

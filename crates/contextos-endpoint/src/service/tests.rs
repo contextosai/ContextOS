@@ -357,3 +357,35 @@ fn the_service_records_verification_evidence_for_every_agent_user() {
         .clone();
     assert_eq!(integration["level"], "unverified", "{integration}");
 }
+
+#[test]
+fn the_service_answers_codex_and_cursor_in_their_own_format() {
+    let h = Harness::new("svc-agents", POLICY);
+    let s = service(&h);
+    let push = json!({"hook_event_name": "PreToolUse", "session_id": "thr_9", "cwd": h.repo, "tool_name": "Bash",
+        "tool_input": {"command": "git push --force origin main"}, "tool_use_id": "c1"});
+    let codex = ask(
+        &s,
+        OWNER,
+        Verb::Hook,
+        json!({"agent": "codex", "event": push, "env": {"HOME": h.home}}),
+    );
+    let stdout = codex.body["stdout"].as_str().unwrap().to_owned();
+    assert!(stdout.contains("\"deny\""), "{stdout}");
+    let shell = json!({"hook_event_name": "beforeShellExecution", "conversation_id": "conv-9", "cwd": h.repo,
+        "command": "git push --force origin main", "workspace_roots": [h.repo]});
+    let cursor = ask(
+        &s,
+        OWNER,
+        Verb::Hook,
+        json!({"agent": "cursor", "event": shell, "env": {"HOME": h.home}}),
+    );
+    assert_eq!(cursor.body["exit_code"], 2);
+    let other = ask(
+        &s,
+        OWNER,
+        Verb::Hook,
+        json!({"agent": "gemini", "event": {"session_id": "x"}, "env": {}}),
+    );
+    assert_eq!(code(&other), "unsupported_agent");
+}
