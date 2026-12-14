@@ -167,7 +167,7 @@ pub fn observe(call: &ToolCall, policy: &Policy, machine: &Machine, detectors: &
             let patch = call
                 .input
                 .as_str()
-                .or_else(|| text(&call.input, &["input", "patch"]))
+                .or_else(|| text(&call.input, &["input", "patch", "command"]))
                 .unwrap_or_default();
             let paths = patch_paths(patch);
             if paths.is_empty() {

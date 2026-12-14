@@ -102,7 +102,7 @@ pub(crate) fn user() -> String {
 /// Runs `ctx endpoint …`; `hook` and `exec` print their own output.
 pub(crate) fn main(command: EndpointCommand) -> ExitCode {
     match command {
-        EndpointCommand::Hook { agent: _, wait } => crate::endpoint_service::hook(wait),
+        EndpointCommand::Hook { agent, wait } => crate::endpoint_service::hook(agent.name(), wait),
         EndpointCommand::Serve { socket } => crate::endpoint_service::serve(socket),
         EndpointCommand::Exec { ticket } => exec(&ticket),
         other => match run(other) {
@@ -227,6 +227,21 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
                 timeout: std::time::Duration::from_secs(timeout),
             });
             endpoint_verify::verify(&endpoint(), repo.as_deref(), live.as_ref())
+        }
+        EndpointCommand::Install {
+            agent,
+            scope,
+            cwd: dir_arg,
+            timeout,
+        } if !matches!(agent, crate::endpoint_args::Agent::ClaudeCode) => {
+            crate::endpoint_agents::install(agent.name(), scope, &cwd(dir_arg.as_ref())?, timeout)
+        }
+        EndpointCommand::Uninstall {
+            agent,
+            scope,
+            cwd: dir_arg,
+        } if !matches!(agent, crate::endpoint_args::Agent::ClaudeCode) => {
+            crate::endpoint_agents::uninstall(agent.name(), scope, &cwd(dir_arg.as_ref())?)
         }
         EndpointCommand::Install {
             agent: _,

@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use contextos_endpoint::engine::now;
-use contextos_endpoint::service::client::{self, CallError, socket_path, without_service};
+use contextos_endpoint::service::client::{self, CallError, socket_path};
 use contextos_endpoint::service::net::{Options, run};
 use contextos_endpoint::service::wire::{Request, Verb};
 use serde_json::{Value, json};
@@ -35,8 +35,8 @@ pub(crate) fn ipc_timeout() -> Duration {
     Duration::from_millis(ms)
 }
 
-/// Answers one Claude Code hook event read from standard input.
-pub(crate) fn hook(wait: Option<u64>) -> ExitCode {
+/// Answers one hook event of `agent` read from standard input.
+pub(crate) fn hook(agent: &str, wait: Option<u64>) -> ExitCode {
     let mut input = String::new();
     let event: Value = match std::io::stdin().take(16 * 1024 * 1024).read_to_string(&mut input) {
         Ok(_) => serde_json::from_str(&input).unwrap_or(Value::Null),
@@ -45,12 +45,12 @@ pub(crate) fn hook(wait: Option<u64>) -> ExitCode {
     let answer = if event.is_object() {
         let socket = socket_path(&state_dir());
         let env: std::collections::HashMap<String, String> = std::env::vars().collect();
-        match client::hook(&socket, event.clone(), env, now(), hook_timeout(wait)) {
+        match client::hook_as(agent, &socket, event.clone(), env, now(), hook_timeout(wait)) {
             Ok(answer) => answer,
-            Err(error) => without(&event, &error),
+            Err(error) => without(agent, &event, &error),
         }
     } else {
-        unreadable()
+        unreadable(agent)
     };
     if !answer.stdout.is_empty() {
         println!("{}", answer.stdout);
@@ -59,20 +59,29 @@ pub(crate) fn hook(wait: Option<u64>) -> ExitCode {
 }
 
 /// The answer when the service gave none.
-fn without(event: &Value, error: &CallError) -> contextos_endpoint::hook::HookAnswer {
+fn without(agent: &str, event: &Value, error: &CallError) -> contextos_endpoint::hook::HookAnswer {
     let endpoint = endpoint();
-    if let Some(refusal) = without_service(&endpoint, event, error) {
+    if let Some(refusal) = client::without_service_as(agent, &endpoint, event, error) {
         return refusal;
     }
     if *error != CallError::Absent {
         eprintln!("ContextOS: {error}; deciding in the hook instead");
     }
-    contextos_endpoint::hook::answer(&endpoint, event, now(), "hook")
+    contextos_endpoint::hook::answer_for(agent, &endpoint, event, now(), "hook")
 }
 
 /// An event that cannot be read cannot be decided: refuse it in enforce mode.
-fn unreadable() -> contextos_endpoint::hook::HookAnswer {
+fn unreadable(agent: &str) -> contextos_endpoint::hook::HookAnswer {
     let enforce = endpoint().policy.mode == contextos_endpoint::policy::Mode::Enforce;
+    if agent != contextos_endpoint::hook::AGENT {
+        // Codex and Cursor read a denial from their own answer (Cursor also from
+        // exit status 2); an event that cannot be read cannot be named, so refuse.
+        return if enforce {
+            contextos_endpoint::hook::refusal(agent, "the hook event could not be read")
+        } else {
+            contextos_endpoint::hook::HookAnswer::default()
+        };
+    }
     contextos_endpoint::hook::HookAnswer {
         stdout: if enforce {
             json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",

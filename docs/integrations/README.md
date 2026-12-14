@@ -28,7 +28,8 @@ Coding agents on a developer's machine are a different route: they run shell
 commands, edits and MCP calls with the developer's credentials rather than calling
 typed capabilities. [claude-code.md](claude-code.md) installs ContextOS as Claude Code
 hooks that decide each proposed call locally, with an optional executor that runs the
-decided command itself ([design](../design/coding-agents.md)).
+decided command itself ([design](../design/coding-agents.md)). [codex-and-cursor.md](codex-and-cursor.md) does
+the same for Codex and Cursor through their own hooks.
 
 Identity providers: [keycloak.md](keycloak.md) configures Keycloak as the issuer of
 agent and delegated user tokens, and binds each run to the user its agent acts for.

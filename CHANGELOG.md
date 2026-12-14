@@ -5,6 +5,15 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Codex and Cursor integrations: `ctx endpoint install codex|cursor` writes their
+  hooks (user, project, or printed for managed deployment), and `ctx endpoint hook
+  codex|cursor` decides their tool calls with the same engine, policy and journal as
+  Claude Code, answering in each agent's format. Neither agent can ask a person from
+  a hook, so actions that need approval are denied with the approval command; both
+  run a tool when their hook fails, so `status` never reports them better than
+  `partially_protected` (threat T123). `codex` and `cursor-agent` are no longer listed
+  as unsupported. Guide: `docs/integrations/codex-and-cursor.md`.
+
 - Coding-agent activity across the fleet: after each report an enrolled endpoint sends
   Tower signed batches of what its session journals recorded (sessions, prompts, tool
   calls with verdict and status, outcomes, holds), under a new `[telemetry] activity`

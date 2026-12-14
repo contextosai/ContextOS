@@ -247,6 +247,9 @@ impl Endpoint {
         let in_flight = store.in_flight(&op_id, &call.session_id)?;
         let holds = store.holds_checked()?;
         store.with_session(&call.session_id, now, |state, journal| {
+            if state.agent.is_empty() {
+                state.agent.clone_from(&call.agent);
+            }
             if let Err(e) = &migrated {
                 journal.record(json!({"kind": "migration_failed", "error": e}));
             }
