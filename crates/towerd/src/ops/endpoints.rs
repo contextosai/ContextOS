@@ -4,14 +4,14 @@
 //! | Route | Role | Purpose |
 //! |---|---|---|
 //! | `GET /api/endpoints` | viewer | every enrolled endpoint with its coverage, policy acknowledgement and health, and fleet totals |
-//! | `POST /api/endpoints/enrollments` | operator | issue an enrollment token (shown once) |
 //! | `POST /api/endpoints/enroll` | the enrollment token, in a body signed by the device key | register a device |
 //! | `POST /api/endpoints/report` | a body signed by an enrolled device key | report coverage, policy and health; answered with the assigned bundle when not yet applied |
 //! | `PUT /api/endpoints/policy` | operator | upload a signed policy bundle and publish it to the fleet in one step |
 //! | `GET /api/endpoints/{id}` | viewer | one device as listed, with each agent integration's status from its latest report |
 //! | `POST /api/endpoints/{id}/revoke` | operator | refuse a device's reports from now on |
 //!
-//! Drafts, releases and per-device assignment are in `endpoint_policies`.
+//! Drafts, releases and per-device assignment are in `endpoint_policies`; issuing,
+//! listing and revoking enrollment tokens in `endpoint_enrollments`.
 //!
 //! The registry (enrollment tokens, devices, releases, assignments) is the `endpoints`
 //! record collection, so every enrollment, assignment and revocation is journaled.
@@ -36,14 +36,9 @@ use serde_json::{Value, json};
 use super::endpoints_view::{Device, coverage_of, summarize};
 use crate::api::{ApiError, ApiResult, Shared, body, caller, ok};
 use crate::collector::wall_clock;
-use crate::records::{RecordError, new_id, object};
+use crate::records::{RecordError, object};
 
 pub(crate) const COLLECTION: &str = "endpoints";
-/// How long an enrollment token is valid by default, and at most.
-const TOKEN_HOURS: u64 = 24;
-const TOKEN_HOURS_MAX: u64 = 24 * 30;
-/// Devices one token may enroll, at most.
-const TOKEN_USES_MAX: u64 = 1000;
 
 pub fn routes<S, L>() -> Router<Shared<S, L>>
 where
@@ -52,7 +47,6 @@ where
 {
     Router::new()
         .route("/api/endpoints", get(list::<S, L>))
-        .route("/api/endpoints/enrollments", post(issue::<S, L>))
         .route("/api/endpoints/enroll", post(enroll::<S, L>))
         .route("/api/endpoints/report", post(report::<S, L>))
         .route("/api/endpoints/policy", put(assign::<S, L>))
@@ -70,7 +64,7 @@ fn unauthorized(message: &str) -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
 }
 
-fn token_digest(token: &str) -> String {
+pub(crate) fn token_digest(token: &str) -> String {
     contextos_contract::canonical::sha256_text(token)
 }
 
@@ -79,7 +73,7 @@ pub(crate) async fn registry<S: DocumentStore, L: AppendLog>(t: &crate::Tower<S,
     Ok(if items.is_object() { items } else { json!({}) })
 }
 
-fn devices(items: &mut Value) -> &mut serde_json::Map<String, Value> {
+pub(crate) fn devices(items: &mut Value) -> &mut serde_json::Map<String, Value> {
     let o = object(items);
     if !o.get("devices").is_some_and(Value::is_object) {
         o.insert("devices".into(), json!({}));
@@ -87,7 +81,7 @@ fn devices(items: &mut Value) -> &mut serde_json::Map<String, Value> {
     o["devices"].as_object_mut().expect("just set")
 }
 
-fn enrollments(items: &mut Value) -> &mut serde_json::Map<String, Value> {
+pub(crate) fn enrollments(items: &mut Value) -> &mut serde_json::Map<String, Value> {
     let o = object(items);
     if !o.get("enrollments").is_some_and(Value::is_object) {
         o.insert("enrollments".into(), json!({}));
@@ -152,7 +146,11 @@ async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, hea
     );
     let open: Vec<Value> = enrollments(&mut items)
         .iter()
-        .filter(|(_, e)| e["expires_at_secs"].as_u64().is_some_and(|x| x > now) && e["uses_left"].as_u64() > Some(0))
+        .filter(|(_, e)| {
+            e["expires_at_secs"].as_u64().is_some_and(|x| x > now)
+                && e["uses_left"].as_u64() > Some(0)
+                && !e["revoked"].is_object()
+        })
         .map(|(id, e)| {
             json!({"id": id, "note": e["note"], "issued_by": e["issued_by"], "expires_at": e["expires_at"],
                 "uses_left": e["uses_left"]})
@@ -168,63 +166,6 @@ async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, hea
         json!({"devices": devices, "totals": totals, "policy": policy, "enrollments": open,
         "policy_keys": t.config.endpoints.policy_keys.iter().map(|k| &k.kid).collect::<Vec<_>>()}),
     )
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct IssueBody {
-    /// Who or what the token is for, e.g. a team or an MDM rollout.
-    note: String,
-    #[serde(default)]
-    hours: Option<u64>,
-    #[serde(default)]
-    uses: Option<u64>,
-}
-
-async fn issue<S: DocumentStore, L: AppendLog>(
-    State(t): State<Shared<S, L>>,
-    headers: HeaderMap,
-    bytes: Bytes,
-) -> ApiResult {
-    let c = caller(&t, &headers, "operator")?;
-    let b: IssueBody = body(&bytes)?;
-    if b.note.trim().len() < 3 {
-        return Err(ApiError::bad(
-            "a note (at least 3 characters) says who the token is for",
-        ));
-    }
-    let hours = b.hours.unwrap_or(TOKEN_HOURS);
-    let uses = b.uses.unwrap_or(1);
-    if !(1..=TOKEN_HOURS_MAX).contains(&hours) || !(1..=TOKEN_USES_MAX).contains(&uses) {
-        return Err(ApiError::bad(format!(
-            "hours must be 1–{TOKEN_HOURS_MAX} and uses 1–{TOKEN_USES_MAX}"
-        )));
-    }
-    let random = fleet::random().map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", e))?;
-    let token = format!("cxe_{}", hex::encode(random));
-    let id = new_id();
-    let now = wall_clock();
-    let expires_secs = unix_now() + hours * 3600;
-    let expires_at = contextos_contract::validation::format_unix_micros(
-        i64::try_from(expires_secs)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(1_000_000),
-    );
-    let record = json!({"token_sha256": token_digest(&token), "note": b.note, "issued_by": c.principal_id,
-        "issued_at": now, "expires_at": expires_at, "expires_at_secs": expires_secs, "uses_left": uses});
-    let journaled =
-        json!({"enrollment_id": id, "note": b.note, "by": c.principal_id, "expires_at": expires_at, "uses": uses});
-    t.records
-        .change(COLLECTION, "endpoint_enrollment_issued", journaled, &now, |items| {
-            enrollments(items).insert(id.clone(), record.clone());
-            Ok(())
-        })
-        .await?;
-    Ok((
-        StatusCode::CREATED,
-        axum::Json(json!({"id": id, "token": token, "expires_at": expires_at, "uses": uses})),
-    )
-        .into_response())
 }
 
 async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, bytes: Bytes) -> ApiResult {
@@ -251,9 +192,15 @@ async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
                 .iter_mut()
                 .find(|(_, r)| r["token_sha256"] == digest.as_str())
                 .ok_or(RecordError::Forbidden("The enrollment token is not valid."))?;
-            if token["expires_at_secs"].as_u64().is_none_or(|x| x <= secs) || token["uses_left"].as_u64() == Some(0) {
-                return Err(RecordError::Forbidden("The enrollment token expired or was used."));
+            if token["expires_at_secs"].as_u64().is_none_or(|x| x <= secs)
+                || token["uses_left"].as_u64() == Some(0)
+                || token["revoked"].is_object()
+            {
+                return Err(RecordError::Forbidden(
+                    "The enrollment token expired, was used or was revoked.",
+                ));
             }
+            let release = token["release"].as_str().map(str::to_owned);
             token["uses_left"] = json!(token["uses_left"].as_u64().unwrap_or(1) - 1);
             let mut record = record.clone();
             record["enrollment_id"] = json!(token_id);
@@ -267,6 +214,14 @@ async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
                 return Err(RecordError::Conflict("this device key is already enrolled"));
             }
             devices(items).insert(device_id.clone(), record);
+            // The token's release, if it is still there, ahead of the fleet's.
+            if let Some(digest) = release.filter(|d| items["releases"][d].is_object()) {
+                let o = object(items);
+                if !o.get("device_policies").is_some_and(Value::is_object) {
+                    o.insert("device_policies".into(), json!({}));
+                }
+                o["device_policies"][&device_id] = json!(digest);
+            }
             Ok(items.clone())
         })
         .await?;
