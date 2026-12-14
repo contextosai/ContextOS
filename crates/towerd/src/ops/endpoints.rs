@@ -268,6 +268,7 @@ async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
         || r.paused
             .as_ref()
             .is_some_and(|p| p.reason.len() > 500 || p.by.len() > 128 || p.until <= p.at)
+        || !super::endpoint_inventory_extensions::valid(&r.plugins, &r.skills)
     {
         return Err(ApiError::bad(
             "too many integrations, guarantees, health checks or MCP servers, or a value too long or unknown",

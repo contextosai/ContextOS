@@ -40,6 +40,7 @@ mod integrity_review_tests;
 #[cfg(test)]
 mod integrity_tests;
 pub mod inventory;
+pub mod inventory_extensions;
 mod issue;
 pub mod ledger;
 #[cfg(test)]

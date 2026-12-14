@@ -28,6 +28,10 @@ minor versions may break APIs and every break is listed.
   the policy in shadow mode until the pause ends or `ctx endpoint resume`; decisions
   are still journaled. Reports carry the pause, Tower journals `protection_paused`
   and `protection_resumed`, and the console shows the device as paused.
+- AI inventory: plugins and skills. Reports list Claude Code's installed plugins
+  (name, marketplace, version, enabled) and the skills Claude Code, its plugins and
+  Codex can load, by name only; `GET /api/endpoints/inventory` adds `agents`,
+  `plugins` and `skills`, shown under **Coding agents → Inventory**.
 - Risk alerts: `[[endpoints.alerts]]` webhooks receive a signed CloudEvent when a
   coding-agent risk finding at or above `min_severity` (default `high`) opens,
   escalates or reopens, delivered at least once from Tower's journal with a cursor

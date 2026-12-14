@@ -298,7 +298,10 @@ transport, the program or host it uses, a package name when a launcher such as `
 names one, the configuration fingerprint and its pin status. Arguments, environment
 and header values and project paths stay on the device. Tower groups them into the
 fleet's AI inventory, where a server configured differently on two machines, or
-drifted from its pin, stands out.
+drifted from its pin, stands out. The same inventory lists Claude Code's installed
+plugins (name, marketplace, version, whether enabled) and the skills the agents can
+load: Claude Code's own and those its plugins ship, and Codex's. Only names are sent,
+never a path or a skill's text.
 
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.

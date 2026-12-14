@@ -196,6 +196,10 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
     let (integrations, repairs) = repair_drift(dir, endpoint, &service);
     let guarantees = crate::endpoint_posture::guarantees(endpoint, &integrations, &service, now);
     let health = crate::endpoint_posture::health(endpoint, &integrations, &service, now);
+    let codex_home = (endpoint.machine.env)("CODEX_HOME").map(std::path::PathBuf::from);
+    let (plugins, skills) = endpoint.machine.home.as_deref().map_or_else(Default::default, |home| {
+        contextos_endpoint::inventory_extensions::extensions(home, codex_home.clone())
+    });
     let body = Report {
         device_id: device.device_id.clone(),
         sequence: device.sequence,
@@ -217,17 +221,19 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
         health_failed: health.failed,
         repairs,
         mcp_servers: endpoint.machine.home.as_deref().map_or_else(Vec::new, |home| {
-            let codex = (endpoint.machine.env)("CODEX_HOME").map(std::path::PathBuf::from);
-            contextos_endpoint::inventory::mcp_servers(home, codex, &contextos_endpoint::mcp::pins(dir))
+            contextos_endpoint::inventory::mcp_servers(home, codex_home, &contextos_endpoint::mcp::pins(dir))
         }),
         resources: contextos_endpoint::resources::collect(dir, now),
         paused: contextos_endpoint::pause::active(dir, &endpoint.policy, &endpoint.source, now),
+        plugins,
+        skills,
     };
     let summary = json!({"sequence": body.sequence, "policy": body.policy, "integrations": body.integrations,
         "profile": body.profile, "degraded": body.degraded, "unverified": body.unverified,
         "health_failed": body.health_failed, "repairs": body.repairs, "mcp_servers": body.mcp_servers.len(),
         "resources": body.resources,
-        "paused": body.paused});
+        "paused": body.paused,
+        "plugins": body.plugins.len(), "skills": body.skills.len()});
     // Best effort: the next report compares against what this one saw.
     let _ = drift::save(dir, &body.integrations);
     let signed = key.sign(REPORT_SCHEMA, body).map_err(Failure::Usage)?;

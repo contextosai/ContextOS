@@ -1,9 +1,10 @@
-//! The fleet's AI inventory: the MCP servers coding agents are configured with, from
-//! each device's latest signed report.
+//! The fleet's AI inventory: the coding agents on each device, the MCP servers they
+//! are configured with, and the plugins and skills that extend them, from each
+//! device's latest signed report.
 //!
 //! | Route | Role | Purpose |
 //! |---|---|---|
-//! | `GET /api/endpoints/inventory` | viewer | each MCP server by agent and name: devices, configurations, pin status, transport, launcher or host, package |
+//! | `GET /api/endpoints/inventory` | viewer | `servers`: each MCP server by agent and name (devices, configurations, pin status, transport, launcher or host, package); `agents`: devices per agent by coverage status; `plugins`: by agent and name (devices, enabled, versions, marketplaces); `skills`: by agent, name and source (devices) |
 //!
 //! Reports carry no arguments, environment, headers or project paths (see
 //! `contextos_endpoint::inventory`). A server configured differently on two devices
@@ -20,6 +21,7 @@ use contextos_endpoint::inventory::{MAX_SERVERS, McpServer};
 use contextos_store::{AppendLog, DocumentStore};
 use serde_json::{Value, json};
 
+use super::endpoint_inventory_extensions::DeviceExtensions;
 use super::endpoints::registry;
 use crate::api::{ApiResult, Shared, caller, ok};
 
@@ -97,6 +99,7 @@ async fn inventory<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>
     caller(&t, &headers, "viewer")?;
     let items = registry(&t).await?;
     let mut devices = Vec::new();
+    let mut extensions = Vec::new();
     let mut reporting = 0;
     for (id, d) in items["devices"].as_object().into_iter().flatten() {
         if d["revoked"].is_object() {
@@ -106,8 +109,19 @@ async fn inventory<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>
             continue;
         };
         reporting += 1;
-        let servers: Vec<McpServer> =
-            serde_json::from_value(latest["report"]["mcp_servers"].clone()).unwrap_or_default();
+        let report = &latest["report"];
+        let servers: Vec<McpServer> = serde_json::from_value(report["mcp_servers"].clone()).unwrap_or_default();
+        extensions.push(DeviceExtensions {
+            id: id.clone(),
+            plugins: serde_json::from_value(report["plugins"].clone()).unwrap_or_default(),
+            skills: serde_json::from_value(report["skills"].clone()).unwrap_or_default(),
+            agents: report["integrations"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|i| Some((i["agent"].as_str()?.to_owned(), i["status"].as_str()?.to_owned())))
+                .collect(),
+        });
         devices.push((
             id.clone(),
             d["hostname"].as_str().unwrap_or_default().to_owned(),
@@ -116,7 +130,12 @@ async fn inventory<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>
     }
     let servers = aggregate(&devices);
     let with = devices.iter().filter(|(_, _, s)| !s.is_empty()).count();
-    ok(json!({"servers": servers, "devices_reporting": reporting, "devices_with_servers": with}))
+    ok(
+        json!({"servers": servers, "devices_reporting": reporting, "devices_with_servers": with,
+        "agents": super::endpoint_inventory_extensions::agents(&extensions),
+        "plugins": super::endpoint_inventory_extensions::plugins(&extensions),
+        "skills": super::endpoint_inventory_extensions::skills(&extensions)}),
+    )
 }
 
 #[cfg(test)]

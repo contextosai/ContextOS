@@ -19,6 +19,7 @@ pub mod endpoint_events;
 mod endpoint_findings;
 mod endpoint_findings_rules;
 mod endpoint_inventory;
+mod endpoint_inventory_extensions;
 mod endpoint_policies;
 mod endpoint_resources;
 mod endpoint_suggestions;
