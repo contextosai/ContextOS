@@ -37,6 +37,7 @@ pub(crate) fn ipc_timeout() -> Duration {
 
 /// Answers one hook event of `agent` read from standard input.
 pub(crate) fn hook(agent: &str, wait: Option<u64>) -> ExitCode {
+    let started = std::time::Instant::now();
     let mut input = String::new();
     let event: Value = match std::io::stdin().take(16 * 1024 * 1024).read_to_string(&mut input) {
         Ok(_) => serde_json::from_str(&input).unwrap_or(Value::Null),
@@ -55,6 +56,8 @@ pub(crate) fn hook(agent: &str, wait: Option<u64>) -> ExitCode {
     if !answer.stdout.is_empty() {
         println!("{}", answer.stdout);
     }
+    let wall_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    contextos_endpoint::resources::record_hook(&state_dir(), now(), wall_ms);
     ExitCode::from(u8::try_from(answer.exit_code).unwrap_or(1))
 }
 

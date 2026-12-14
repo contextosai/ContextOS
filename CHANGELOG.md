@@ -15,6 +15,11 @@ minor versions may break APIs and every break is listed.
   incoming webhook directly (URL from `url_env`), one message per alert or, with
   `digest_minutes`, one digest per window; digests also work for CloudEvents
   (`io.contextos.endpoint_finding.digest`).
+- ContextOS resource use: reports carry what ContextOS itself used since the last
+  one (hook calls and p95 latency, CPU of hooks and the endpoint service in
+  millicores, peak memory), Tower keeps a daily rollup per device, and
+  `GET /api/endpoints/resources` with **Coding agents → Resource use** shows each
+  device and the fleet's daily average.
 - Risk alerts: `[[endpoints.alerts]]` webhooks receive a signed CloudEvent when a
   coding-agent risk finding at or above `min_severity` (default `high`) opens,
   escalates or reopens, delivered at least once from Tower's journal with a cursor

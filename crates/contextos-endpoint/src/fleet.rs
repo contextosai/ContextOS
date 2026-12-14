@@ -114,6 +114,9 @@ pub struct Report {
     /// [`crate::inventory`]); absent when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_servers: Vec<crate::inventory::McpServer>,
+    /// What ContextOS itself used since the previous report (see [`crate::resources`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resources: Option<crate::resources::Resources>,
 }
 
 /// A message and the base64 Ed25519 signature over its domain digest.
@@ -333,6 +336,7 @@ mod tests {
             health_failed: Vec::new(),
             repairs: Vec::new(),
             mcp_servers: Vec::new(),
+            resources: None,
         }
     }
 

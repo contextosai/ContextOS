@@ -337,6 +337,19 @@ its own merits. Setting a hook manager's switch (`HUSKY=0`, `HUSKY_SKIP_HOOKS=1`
 `SKIP_SIMPLE_GIT_HOOKS=1`, `LEFTHOOK=0`) counts as skipping hooks, like
 `--no-verify`.
 
+### What ContextOS costs a machine
+
+Each report says what ContextOS itself used since the one before: hook calls and
+their 95th-percentile wall time, the CPU used by hooks and the endpoint service
+together (as millicores, 1000 being one core averaged over the window) and the most
+memory either held. Each hook appends its wall time to `usage/hooks.log` in the state
+directory, with its CPU time and peak memory read from `/proc/self` on Linux; on
+macOS no such figure is available without unsafe system calls, so a hook's wall time
+stands in for its CPU time (reported as an upper bound, `cpu_estimated`). The
+service (`ctx endpoint serve`) is sampled with `ps`. Tower keeps a daily rollup per
+device and shows the fleet's average over time under **Coding agents → Resource
+use** (`GET /api/endpoints/resources`).
+
 ### Drift, repair and health events
 
 Tower compares each device's report with the one before and journals what changed:
