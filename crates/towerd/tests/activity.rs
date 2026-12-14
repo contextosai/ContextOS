@@ -176,4 +176,20 @@ async fn activity_is_ingested_counted_and_queried() {
     assert_eq!(prompts["events"].as_array().unwrap().len(), 1);
     let (status, _) = call(&base, "GET", "/api/endpoints/activity", "", None).await;
     assert_eq!(status, 401);
+
+    // One device, as the console's device page reads it.
+    let (status, one) = call(
+        &base,
+        "GET",
+        &format!("/api/endpoints/{}", key.device_id()),
+        "viewer",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{one}");
+    assert_eq!(one["device"]["hostname"], "laptop-7");
+    assert_eq!(one["device"]["issues"], json!(["never_reported"]));
+    assert_eq!(one["integrations"], json!([]));
+    let (status, _) = call(&base, "GET", "/api/endpoints/dev_unknown", "viewer", None).await;
+    assert_eq!(status, 404);
 }

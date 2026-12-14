@@ -5,6 +5,13 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Tower console: a **Coding agents** page under Fleet lists enrolled developer machines
+  with their protection, policy acknowledgement, tool calls and agents over 30 days
+  and what needs attention, filterable by state and issue; a device page shows each
+  agent integration, policy, health and the device's activity; and an activity page
+  searches sessions, prompts and tool calls across the fleet (blocked, asked, flagged).
+  `GET /api/endpoints/{id}` serves one device.
+
 - Codex and Cursor integrations: `ctx endpoint install codex|cursor` writes their
   hooks (user, project, or printed for managed deployment), and `ctx endpoint hook
   codex|cursor` decides their tool calls with the same engine, policy and journal as

@@ -1,0 +1,203 @@
+// Coding-agent endpoints: the fleet (GET /api/endpoints), one device
+// (GET /api/endpoints/{id}), usage (GET /api/endpoints/usage) and the activity
+// stream (GET /api/endpoints/activity). Counting and filtering of activity happen in
+// towerd; these helpers only shape what it returns.
+
+export type Coverage =
+  | "confined_execution_verified"
+  | "protected"
+  | "partially_protected"
+  | "observation_only"
+  | "degraded"
+  | "not_installed"
+  | "unknown";
+
+export interface EndpointRow {
+  id: string;
+  hostname: string;
+  os: string | null;
+  version: string | null;
+  enrolled_at: string | null;
+  enrolled_by: string | null;
+  last_seen: string | null;
+  coverage: Coverage;
+  unsupported_agents: string[];
+  policy: { state: string | null; mode: string | null; applied_bundle: string | null; acknowledged: boolean | null };
+  holds: number | null;
+  profile: string | null;
+  guarantees: { degraded: string[]; unverified: string[] };
+  health: { failed: string[] };
+  stale: boolean;
+  revoked: { at?: string; by?: string; reason?: string } | null;
+  issues: string[];
+}
+
+export interface EndpointsView {
+  devices: EndpointRow[];
+  totals: { devices: number; revoked: number; coverage: Record<string, number>; issues: Record<string, number>; open_holds: number };
+  policy: { digest: string; policy_id: string | null; issuer: string | null; suspended: boolean | null; expired: boolean; assigned_at: string } | null;
+}
+
+export interface UsagePoint {
+  date: string;
+  tool_calls: number;
+  prompts: number;
+  sessions: number;
+  blocked: number;
+  asked: number;
+  flagged: number;
+  workarounds: number;
+  devices: number;
+}
+
+export interface UsageDevice {
+  device_id: string;
+  hostname: string;
+  tool_calls?: number;
+  prompts?: number;
+  sessions?: number;
+  blocked?: number;
+  asked?: number;
+  flagged?: number;
+  workarounds?: number;
+  agents: string[];
+}
+
+export interface Usage {
+  days: number;
+  series: UsagePoint[];
+  totals: Partial<Record<keyof Omit<UsagePoint, "date" | "devices">, number>>;
+  active_devices: number;
+  daily_average: number;
+  devices: UsageDevice[];
+}
+
+export interface ActivityEvent {
+  session_id: string;
+  agent: string;
+  seq: number;
+  at: number;
+  kind: "session" | "prompt" | "tool_call" | "outcome" | "hold" | "workaround";
+  tool?: string;
+  status?: "allowed" | "flagged" | "asked" | "blocked";
+  enforced?: boolean;
+  reasons?: string[];
+  operations?: string[];
+  risk?: number;
+  failed?: boolean;
+  preview?: string;
+  device_id: string;
+  hostname: string;
+  log_sequence: number;
+}
+
+export interface ActivityPage {
+  events: ActivityEvent[];
+  next_before: number | null;
+  scanned: number;
+  complete: boolean;
+}
+
+export type Connection = "online" | "stale" | "revoked" | "never";
+
+/** Whether a device is reporting: `stale` past the fleet's threshold. */
+export function connection(d: EndpointRow): Connection {
+  if (d.revoked) return "revoked";
+  if (!d.last_seen) return "never";
+  return d.stale ? "stale" : "online";
+}
+
+/** Protection, best first, as an operator reads it. */
+export const COVERAGE_LABEL: Record<Coverage, string> = {
+  confined_execution_verified: "Confined",
+  protected: "Protected",
+  partially_protected: "Partial",
+  observation_only: "Shadow",
+  degraded: "Degraded",
+  not_installed: "Not installed",
+  unknown: "Unknown",
+};
+
+export function coverageTone(c: Coverage): "ok" | "warn" | "bad" | "" {
+  if (c === "protected" || c === "confined_execution_verified") return "ok";
+  if (c === "partially_protected" || c === "observation_only") return "warn";
+  if (c === "degraded" || c === "not_installed") return "bad";
+  return "";
+}
+
+/** Issues as a sentence fragment an operator acts on. */
+export const ISSUE_LABEL: Record<string, string> = {
+  revoked: "revoked",
+  never_reported: "never reported",
+  stale: "stopped reporting",
+  unprotected: "agent not hooked",
+  partial_coverage: "partial coverage",
+  unsupported_agents: "unsupported agent present",
+  policy_invalid: "policy invalid",
+  policy_expired: "policy expired",
+  suspended: "suspended",
+  policy_not_acknowledged: "policy not applied",
+  shadow_mode: "shadow mode",
+  open_holds: "open holds",
+  guarantees_degraded: "profile guarantee failed",
+  health_failed: "health check failed",
+};
+
+export interface DeviceFilter {
+  text: string;
+  connection: Connection | "all";
+  /** An issue code, `attention` (any issue), or `all`. */
+  issue: string;
+}
+
+export function filterDevices(rows: EndpointRow[], f: DeviceFilter): EndpointRow[] {
+  const q = f.text.trim().toLowerCase();
+  return rows.filter((d) => {
+    if (f.connection !== "all" && connection(d) !== f.connection) return false;
+    if (f.issue === "attention" && d.issues.length === 0) return false;
+    if (f.issue !== "all" && f.issue !== "attention" && !d.issues.includes(f.issue)) return false;
+    if (!q) return true;
+    return [d.hostname, d.id, d.os ?? "", d.version ?? ""].some((v) => v.toLowerCase().includes(q));
+  });
+}
+
+/** Devices needing attention first (most issues), then by host name. */
+export function byAttention(rows: EndpointRow[]): EndpointRow[] {
+  return [...rows].sort((a, b) => b.issues.length - a.issues.length || a.hostname.localeCompare(b.hostname));
+}
+
+/** The query string of an activity request. */
+export function activityQuery(p: { device?: string; status?: string; kind?: string; q?: string; before?: number | null; limit?: number }): string {
+  const params = new URLSearchParams();
+  if (p.device) params.set("device", p.device);
+  if (p.status) params.set("status", p.status);
+  if (p.kind) params.set("kind", p.kind);
+  if (p.q?.trim()) params.set("q", p.q.trim());
+  if (p.before) params.set("before", String(p.before));
+  params.set("limit", String(p.limit ?? 50));
+  return `/api/endpoints/activity?${params}`;
+}
+
+/** One line describing an event. */
+export function describe(e: ActivityEvent): string {
+  switch (e.kind) {
+    case "session":
+      return `${e.agent} session started`;
+    case "prompt":
+      return e.preview ? `Prompt: ${e.preview}` : "Prompt submitted";
+    case "tool_call":
+      return [e.tool ?? "tool", e.preview].filter(Boolean).join(" · ");
+    case "outcome":
+      return `${e.tool ?? "tool"} ${e.failed ? "failed or was interrupted" : "completed"}`;
+    case "hold":
+      return `Held: ${e.reasons?.[0] ?? "outcome unknown"}`;
+    case "workaround":
+      return `Possible workaround after a block: ${(e.reasons ?? []).join(", ")}`;
+  }
+}
+
+export function statusTone(s: ActivityEvent["status"]): "ok" | "warn" | "bad" | "" {
+  if (s === "blocked") return "bad";
+  if (s === "asked" || s === "flagged") return "warn";
+  return "";
+}
