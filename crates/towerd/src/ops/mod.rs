@@ -20,6 +20,7 @@ mod endpoint_findings;
 mod endpoint_findings_rules;
 mod endpoint_inventory;
 mod endpoint_policies;
+mod endpoint_resources;
 mod endpoint_suggestions;
 pub mod endpoints;
 mod endpoints_view;
@@ -55,6 +56,7 @@ where
         .merge(endpoint_enrollments::routes())
         .merge(endpoint_policies::routes())
         .merge(endpoint_inventory::routes())
+        .merge(endpoint_resources::routes())
         .merge(inbox::routes())
         .merge(incidents::routes())
         .merge(inventory::routes())

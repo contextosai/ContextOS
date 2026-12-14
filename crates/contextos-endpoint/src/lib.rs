@@ -55,6 +55,7 @@ pub mod policy;
 pub mod posture;
 #[cfg(test)]
 mod recovery_tests;
+pub mod resources;
 #[cfg(test)]
 mod route_tests;
 pub mod scope;
