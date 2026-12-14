@@ -697,6 +697,7 @@ reports are not.
 | Route | Who | Purpose |
 |---|---|---|
 | `GET /api/endpoints` | viewer | devices with coverage, deployment `profile` and the `guarantees` it does not keep (`degraded`, `unverified`), the `health` checks that failed (`health.failed`), policy acknowledgement, last report and `issues`; fleet `totals` (including devices per profile); the assigned bundle; open enrollment tokens |
+| `GET /api/endpoints/{id}` | viewer | one device as `GET /api/endpoints` lists it, with each agent `integrations` status from its latest report; 404 for an unknown id |
 | `POST /api/endpoints/enrollments` | operator | `{"note", "hours"?: 24, "uses"?: 1}` → `201 {"id", "token", "expires_at", "uses"}`; the token is shown once and stored as a hash |
 | `POST /api/endpoints/enroll` | enrollment token, in a body signed by the device key | `{"body": {"token", "public_key", "hostname", "os", "version", "sent_at"}, "signature"}` → `201 {"device_id", "policy", "policy_keys"}` |
 | `POST /api/endpoints/report` | a body signed by an enrolled device key | `{"body": {"device_id", "sequence", "sent_at", "version", "policy", "integrations", "holds", "authorizations", "profile"?, "degraded"?, "unverified"?, "health_failed"?}, "signature"}` (the last four absent when individual or empty) → `{"policy"}`: the assigned bundle while the device has not applied it |

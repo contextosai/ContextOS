@@ -25,6 +25,9 @@ import { Journal } from "./pages/Journal";
 import { Spend } from "./pages/Spend";
 import { Approvals } from "./pages/Approvals";
 import { NotFound } from "./pages/NotFound";
+import { Endpoints } from "./pages/Endpoints";
+import { EndpointDevice } from "./pages/EndpointDevice";
+import { EndpointActivity } from "./pages/EndpointActivity";
 
 const client = new QueryClient({
   defaultOptions: {
@@ -61,6 +64,9 @@ const router = createBrowserRouter(
         { path: "inbox", element: <Inbox /> },
         { path: "ask", element: <Ask /> },
         { path: "fleet", element: <Fleet /> },
+        { path: "endpoints", element: <Endpoints /> },
+        { path: "endpoints/activity", element: <EndpointActivity /> },
+        { path: "endpoints/:id", element: <EndpointDevice /> },
         { path: "revocations", element: <Revocations /> },
         { path: "journal", element: <Journal /> },
         { path: "*", element: <NotFound /> },

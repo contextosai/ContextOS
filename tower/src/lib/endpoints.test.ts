@@ -1,0 +1,59 @@
+import { describe as group, expect, it } from "vitest";
+import { activityQuery, byAttention, connection, describe, filterDevices, type ActivityEvent, type EndpointRow } from "./endpoints";
+
+const row = (over: Partial<EndpointRow>): EndpointRow => ({
+  id: "dev_1",
+  hostname: "laptop-1",
+  os: "macos",
+  version: "0.1.0",
+  enrolled_at: "2026-12-01T10:00:00Z",
+  enrolled_by: "oncall",
+  last_seen: "2026-12-14T10:00:00Z",
+  coverage: "protected",
+  unsupported_agents: [],
+  policy: { state: "active", mode: "enforce", applied_bundle: "sha256:aa", acknowledged: true },
+  holds: 0,
+  profile: "managed",
+  guarantees: { degraded: [], unverified: [] },
+  health: { failed: [] },
+  stale: false,
+  revoked: null,
+  issues: [],
+  ...over,
+});
+
+group("endpoints", () => {
+  it("names how a device is reporting", () => {
+    expect(connection(row({}))).toBe("online");
+    expect(connection(row({ stale: true }))).toBe("stale");
+    expect(connection(row({ last_seen: null }))).toBe("never");
+    expect(connection(row({ revoked: { at: "x" } }))).toBe("revoked");
+  });
+
+  it("filters by text, connection and issue, and sorts attention first", () => {
+    const rows = [
+      row({ id: "dev_a", hostname: "build-01" }),
+      row({ id: "dev_b", hostname: "laptop-2", issues: ["policy_not_acknowledged", "shadow_mode"] }),
+      row({ id: "dev_c", hostname: "laptop-3", stale: true, issues: ["stale"] }),
+    ];
+    expect(filterDevices(rows, { text: "LAPTOP", connection: "all", issue: "all" }).map((r) => r.id)).toEqual(["dev_b", "dev_c"]);
+    expect(filterDevices(rows, { text: "", connection: "stale", issue: "all" }).map((r) => r.id)).toEqual(["dev_c"]);
+    expect(filterDevices(rows, { text: "", connection: "all", issue: "attention" }).map((r) => r.id)).toEqual(["dev_b", "dev_c"]);
+    expect(filterDevices(rows, { text: "", connection: "all", issue: "shadow_mode" }).map((r) => r.id)).toEqual(["dev_b"]);
+    expect(byAttention(rows).map((r) => r.id)).toEqual(["dev_b", "dev_c", "dev_a"]);
+  });
+
+  it("builds activity queries towerd filters", () => {
+    expect(activityQuery({ status: "notable", q: "  push ", before: 40 })).toBe("/api/endpoints/activity?status=notable&q=push&before=40&limit=50");
+    expect(activityQuery({ device: "dev_1", before: null })).toBe("/api/endpoints/activity?device=dev_1&limit=50");
+  });
+
+  it("describes events without inventing text the device did not send", () => {
+    const base = { session_id: "s", agent: "codex", seq: 1, at: 0, device_id: "d", hostname: "h", log_sequence: 1 };
+    const e = (over: Partial<ActivityEvent>): ActivityEvent => ({ ...base, kind: "tool_call", ...over });
+    expect(describe(e({ tool: "Bash" }))).toBe("Bash");
+    expect(describe(e({ tool: "Bash", preview: "git push" }))).toBe("Bash · git push");
+    expect(describe(e({ kind: "prompt" }))).toBe("Prompt submitted");
+    expect(describe(e({ kind: "outcome", tool: "Bash", failed: true }))).toBe("Bash failed or was interrupted");
+  });
+});

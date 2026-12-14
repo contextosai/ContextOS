@@ -74,6 +74,7 @@ export function Shell() {
       "Fleet",
       [
         { to: "/fleet", label: "Runtimes", plane: "action", count: broken },
+        { to: "/endpoints", label: "Coding agents", plane: "action" },
         { to: "/revocations", label: "Revocations", plane: "action", count: revoked },
         { to: "/journal", label: "Journal", plane: "trust" },
       ],

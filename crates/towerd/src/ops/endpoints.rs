@@ -8,6 +8,7 @@
 //! | `POST /api/endpoints/enroll` | the enrollment token, in a body signed by the device key | register a device |
 //! | `POST /api/endpoints/report` | a body signed by an enrolled device key | report coverage, policy and health; answered with the assigned bundle when not yet applied |
 //! | `PUT /api/endpoints/policy` | operator | assign a signed policy bundle to every endpoint |
+//! | `GET /api/endpoints/{id}` | viewer | one device as listed, with each agent integration's status from its latest report |
 //! | `POST /api/endpoints/{id}/revoke` | operator | refuse a device's reports from now on |
 //!
 //! The registry (enrollment tokens, devices, the assigned bundle) is the `endpoints`
@@ -53,6 +54,7 @@ where
         .route("/api/endpoints/enroll", post(enroll::<S, L>))
         .route("/api/endpoints/report", post(report::<S, L>))
         .route("/api/endpoints/policy", put(assign::<S, L>))
+        .route("/api/endpoints/{id}", get(one::<S, L>))
         .route("/api/endpoints/{id}/revoke", post(revoke::<S, L>))
 }
 
@@ -101,6 +103,32 @@ fn assigned(items: &Value) -> Option<(String, Bundle)> {
 fn answer<S, L>(t: &crate::Tower<S, L>, items: &Value, device_id: &str, applied: Option<&str>) -> Value {
     let policy = assigned(items).filter(|(digest, _)| applied != Some(digest.as_str()));
     json!({"device_id": device_id, "policy": policy.map(|(_, b)| b), "policy_keys": t.config.endpoints.policy_keys})
+}
+
+async fn one<S: DocumentStore, L: AppendLog>(
+    State(t): State<Shared<S, L>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult {
+    caller(&t, &headers, "viewer")?;
+    let mut items = registry(&t).await?;
+    let record = devices(&mut items)
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "No device with this id."))?;
+    let latest = t.records.status(&format!("endpoint/{id}")).await?.map(|(_, b)| b);
+    let integrations = latest
+        .as_ref()
+        .map_or_else(|| json!([]), |l| l["report"]["integrations"].clone());
+    let assigned_digest = assigned(&items).map(|(d, _)| d);
+    let stale_after = t.config.endpoints.stale_after_minutes.saturating_mul(60);
+    let (rows, _) = summarize(
+        &[Device::new(id, record, latest)],
+        assigned_digest.as_deref(),
+        unix_now(),
+        stale_after,
+    );
+    ok(json!({"device": rows[0], "integrations": integrations}))
 }
 
 async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
