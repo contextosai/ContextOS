@@ -5,6 +5,16 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Policy suggestions from activity: `GET /api/endpoints/suggestions` reads the
+  fleet's notable coding-agent activity of the last 1–90 days and proposes enforcing
+  a shadow-mode policy (with what it would have interrupted per device and day, and
+  `"ask"` first for a rule behind most of it), relaxing a rule that sent many calls to
+  a person (for review, only when those approvals are routine), and a line for the
+  repositories' agent instructions where a rule refused calls in many sessions. Each
+  comes with its evidence; every suggested key is checked to parse. Tower changes no
+  policy. Console: Coding agents → Suggestions, which merges the selected changes into
+  one TOML block.
+
 - Coding-agent risk findings: Tower groups refused, flagged and workaround activity
   per device, session and category (secret exposure, data exfiltration, destructive
   action, privilege escalation, prompt injection, policy evasion, repository

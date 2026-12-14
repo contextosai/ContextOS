@@ -332,3 +332,38 @@ export function findingsQuery(p: { status?: string; severity?: string; category?
   params.set("limit", "500");
   return `/api/endpoints/findings?${params}`;
 }
+
+export interface Suggestion {
+  id: string;
+  kind: "enforce_readiness" | "friction" | "agent_guidance";
+  title: string;
+  why: string;
+  code?: string;
+  toml?: string;
+  text?: string;
+  evidence: { events: number; devices: number; sessions?: number; agents?: string[]; per_device_day?: string };
+  codes?: { code: string; would_interrupt: number; devices: number }[];
+}
+
+export const SUGGESTION_KIND: Record<Suggestion["kind"], string> = {
+  enforce_readiness: "Ready to enforce",
+  friction: "Approval friction",
+  agent_guidance: "Agent instructions",
+};
+
+/** The TOML of several suggestions, merged by table so it can be pasted at once. */
+export function mergeToml(parts: string[]): string {
+  const top: string[] = [];
+  const tables = new Map<string, string[]>();
+  for (const part of parts) {
+    let table = "";
+    for (const line of part.split("\n")) {
+      const header = /^\[(.+)\]$/.exec(line.trim());
+      if (header) table = header[1]!;
+      else if (line.trim()) (table ? tables.set(table, [...(tables.get(table) ?? []), line]) : top.push(line));
+    }
+  }
+  const out = [...new Set(top)];
+  for (const [table, lines] of tables) out.push("", `[${table}]`, ...new Set(lines));
+  return out.join("\n").trim();
+}

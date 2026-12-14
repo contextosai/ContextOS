@@ -30,6 +30,7 @@ import { EndpointDevice } from "./pages/EndpointDevice";
 import { EndpointActivity } from "./pages/EndpointActivity";
 import { EndpointFindings } from "./pages/EndpointFindings";
 import { EndpointFindingPage } from "./pages/EndpointFindingPage";
+import { EndpointSuggestions } from "./pages/EndpointSuggestions";
 
 const client = new QueryClient({
   defaultOptions: {
@@ -70,6 +71,7 @@ const router = createBrowserRouter(
         { path: "endpoints/activity", element: <EndpointActivity /> },
         { path: "endpoints/findings", element: <EndpointFindings /> },
         { path: "endpoints/findings/:id", element: <EndpointFindingPage /> },
+        { path: "endpoints/suggestions", element: <EndpointSuggestions /> },
         { path: "endpoints/:id", element: <EndpointDevice /> },
         { path: "revocations", element: <Revocations /> },
         { path: "journal", element: <Journal /> },

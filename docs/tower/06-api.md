@@ -710,6 +710,7 @@ reports are not.
 | `GET /api/endpoints/findings/{id}` | viewer | one finding with its `evidence` (at most 50 events), `codes`, `suggested_policy` (`toml`, `why`), `history` and `analysis`; `?format=markdown` downloads its report |
 | `POST /api/endpoints/findings/{id}/status` | operator | `{status: open\|acknowledged\|resolved\|false_positive, note}`; a note (≥5 characters) is required to resolve or dismiss; journaled as `endpoint_finding_status` |
 | `POST /api/endpoints/findings/{id}/analysis` | viewer | intelligence on: an AI draft of what happened and what to change, kept on the finding as `analysis`; journaled as `intelligence_used` |
+| `GET /api/endpoints/suggestions` | viewer | `?days=30` (1–90): policy suggestions from notable coding-agent activity (`enforce_readiness`, `friction`, `agent_guidance`), each with `title`, `why`, `toml` or `text`, and `evidence`; `scanned` and `complete` for the activity read (at most 20,000 events) |
 | `GET /api/endpoints/activity` | viewer | the activity stream, newest first: `?device=`, `status=` (`notable`, `blocked`, `asked`, `flagged`, `allowed`), `kind=` (`session`, `prompt`, `tool_call`, `outcome`, `hold`, `workaround`), `session=`, `q=` (text in tool, preview, reasons, session, host), `before=`, `limit=` (≤ 200) → `{"events", "next_before", "scanned", "complete"}`; a filtered page reads at most 5,000 entries, then answers with `next_before` to continue |
 
 Signatures are Ed25519 over the body's canonical JSON under the schema

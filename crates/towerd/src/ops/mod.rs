@@ -17,6 +17,7 @@ pub mod dashboard;
 pub mod endpoint_events;
 mod endpoint_findings;
 mod endpoint_findings_rules;
+mod endpoint_suggestions;
 pub mod endpoints;
 mod endpoints_view;
 pub mod inbox;
@@ -40,6 +41,7 @@ where
         .merge(activity::routes())
         .merge(endpoint_events::routes())
         .merge(endpoint_findings::routes())
+        .merge(endpoint_suggestions::routes())
         .merge(approvals::routes())
         .merge(break_glass::routes())
         .merge(cases::routes())
