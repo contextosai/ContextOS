@@ -32,6 +32,7 @@ pub(crate) mod source_refs;
 mod sources;
 pub mod spend;
 pub mod sso;
+mod users;
 
 /// The routes of every operational console module.
 pub fn routes<S, L>() -> Router<Shared<S, L>>
@@ -62,4 +63,5 @@ where
         .merge(sources::routes())
         .merge(spend::routes())
         .merge(sso::routes())
+        .merge(users::routes())
 }

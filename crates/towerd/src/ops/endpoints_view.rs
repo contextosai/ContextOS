@@ -144,6 +144,7 @@ pub fn summarize(
         rows.push(json!({
             "id": d.id,
             "hostname": d.record["hostname"],
+            "user": d.record["user"],
             "os": d.record["os"],
             "version": report["version"].as_str().map_or(d.record["version"].clone(), |v| json!(v)),
             "enrolled_at": d.record["enrolled_at"],

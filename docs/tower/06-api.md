@@ -74,6 +74,25 @@ already in flight, `503` before the issuer's metadata has loaded.
 
 `intelligence` is the model name when enabled.
 
+### `GET /api/users`
+
+Viewer. Who can use Tower and with which roles, and whose coding-agent devices are
+whose:
+
+```json
+{"roles": [{"role": "risk", "grants": "Viewer, plus …", "people": 2}],
+ "people": [{"principal_id": "maya", "roles": ["owner"], "teams": ["support-ai"], "via": ["key"], "last_seen": 1797000000}],
+ "sso": true, "sso_groups": [{"group": "ai-risk", "roles": ["risk"], "teams": []}],
+ "device_users": [{"user": "ana", "devices": [{"id": "dev_…", "hostname": "dev-laptop-3", "os": "linux", "revoked": false}]}]}
+```
+
+`people` lists every `[[api_keys]]` principal and everyone who signed in since this
+replica started; `via` says how (`key`, `sso`), and `last_seen` is kept in memory by
+each replica (`null` when not seen). Roles are granted by `[[api_keys]]` and
+`[[sso.groups]]` only; the page shows them. Key digests are never returned.
+`device_users` groups enrolled devices by the operating-system user who enrolled
+them (`null` for devices enrolled before this was recorded).
+
 ### `GET /api/posture`
 
 ```json
@@ -701,7 +720,7 @@ reports are not.
 | `POST /api/endpoints/enrollments` | operator | `{"note", "hours"?: 24, "uses"?: 1, "release"?, "agents"?: ["claude-code"], "tower_url"?}` → `201 {"id", "token", "expires_at", "uses", "installer"}`; the token and the installer (a shell script that enrolls, runs `ctx endpoint install` for each agent of `claude-code`, `codex`, `cursor`, and reports) are shown once, and the token is stored as a hash. With `release`, each device the token enrolls gets that release ahead of the fleet's policy |
 | `GET /api/endpoints/enrollments` | viewer | every token, newest first: `note`, `state` (`open`, `used`, `expired`, `revoked`), `uses`, `uses_left`, `enrolled`, `revoked_devices`, `release`, `agents`, `expires_at`, `revoked` |
 | `POST /api/endpoints/enrollments/{id}/revoke` | operator | `{"reason"}` (5+ characters): the token enrolls no further device; `409` when already revoked |
-| `POST /api/endpoints/enroll` | enrollment token, in a body signed by the device key | `{"body": {"token", "public_key", "hostname", "os", "version", "sent_at"}, "signature"}` → `201 {"device_id", "policy", "policy_keys"}` |
+| `POST /api/endpoints/enroll` | enrollment token, in a body signed by the device key | `{"body": {"token", "public_key", "hostname", "os", "version", "sent_at", "user"?}, "signature"}` (`user`: the operating-system user, at most 128 bytes) → `201 {"device_id", "policy", "policy_keys"}` |
 | `POST /api/endpoints/report` | a body signed by an enrolled device key | `{"body": {"device_id", "sequence", "sent_at", "version", "policy", "integrations", "holds", "authorizations", "profile"?, "degraded"?, "unverified"?, "health_failed"?, "repairs"?, "mcp_servers"?}, "signature"}` (the optional fields absent when individual or empty; at most 200 `mcp_servers`, each with known `agent`, `scope`, `transport` and `pin` values) → `{"policy"}`: the assigned bundle while the device has not applied it |
 | `PUT /api/endpoints/policy` | operator | a signed bundle (`ctx endpoint policy sign`) that must verify under `[endpoints] policy_keys` and not have expired; uploaded as a release and published to the fleet in one step |
 | `GET /api/endpoints/policy-drafts` | viewer | `{"drafts": [{"name", "latest", "versions"}]}`, newest first; each version has `version`, `text`, `policy_digest`, `policy_id`, `by`, `at`, `note` and `signed_as` (the releases carrying exactly that policy) |

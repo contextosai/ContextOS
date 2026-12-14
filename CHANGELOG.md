@@ -20,6 +20,11 @@ minor versions may break APIs and every break is listed.
   pin status; never arguments, environment, headers or project paths), and
   `GET /api/endpoints/inventory` groups them across the fleet, counting devices,
   distinct configurations and pin states. Console: **Coding agents → Inventory**.
+- Users and roles: `GET /api/users` and the console's **Users** page list each role
+  and what it grants, every principal with an API key or seen signing in (roles,
+  teams, how they sign in, when last seen), the identity-provider group mappings,
+  and enrolled coding-agent devices by the operating-system user who enrolled them
+  (`ctx endpoint enroll` now sends it; Tower must be upgraded first).
 
 - Policy suggestions from activity: `GET /api/endpoints/suggestions` reads the
   fleet's notable coding-agent activity of the last 1–90 days and proposes enforcing
