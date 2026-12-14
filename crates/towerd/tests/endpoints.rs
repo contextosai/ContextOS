@@ -61,6 +61,7 @@ fn report(key: &DeviceKey, sequence: u64, bundle: Option<&str>, status: Status) 
         health_failed: Vec::new(),
         repairs: Vec::new(),
         mcp_servers: Vec::new(),
+        resources: None,
     };
     serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap()
 }
@@ -364,4 +365,67 @@ async fn the_inventory_lists_mcp_servers_across_devices() {
     );
     assert_eq!(github["pins"], json!({"drifted": 1, "pinned": 1}));
     assert_eq!(inv["servers"][1]["name"], "db");
+}
+
+#[tokio::test]
+async fn what_contextos_uses_is_kept_per_device_and_averaged_daily() {
+    let rt = runtime(&[]).await;
+    let (base, _) = tower(&rt, "").await;
+    let key = DeviceKey::from_seed([31; 32]);
+    let (_, issued) = call(
+        &base,
+        "POST",
+        "/api/endpoints/enrollments",
+        "oncall-a",
+        Some(json!({"note": "laptops"})),
+    )
+    .await;
+    call(
+        &base,
+        "POST",
+        "/api/endpoints/enroll",
+        "",
+        Some(enrollment(&key, issued["token"].as_str().unwrap())),
+    )
+    .await;
+    let usage = |cpu: u64, rss: u64| contextos_endpoint::resources::Resources {
+        window_secs: 3600,
+        hook_calls: 120,
+        hook_p95_ms: Some(40),
+        cpu_millicores: cpu,
+        cpu_estimated: false,
+        rss_kb: Some(rss),
+        service_rss_kb: Some(rss),
+    };
+    for (sequence, cpu, rss) in [(1, 10, 30_000), (2, 30, 50_000)] {
+        let mut body: Report =
+            serde_json::from_value(report(&key, sequence, None, Status::Protected)["body"].clone()).unwrap();
+        body.resources = Some(usage(cpu, rss));
+        let signed = serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap();
+        let (status, answer) = call(&base, "POST", "/api/endpoints/report", "", Some(signed)).await;
+        assert_eq!(status, 200, "{answer}");
+    }
+    // Figures out of reason are refused.
+    let mut body: Report = serde_json::from_value(report(&key, 3, None, Status::Protected)["body"].clone()).unwrap();
+    body.resources = Some(usage(10_000_000, 1));
+    let signed = serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap();
+    assert_eq!(
+        call(&base, "POST", "/api/endpoints/report", "", Some(signed)).await.0,
+        422
+    );
+
+    let (status, view) = call(&base, "GET", "/api/endpoints/resources?days=7", "viewer", None).await;
+    assert_eq!(status, 200, "{view}");
+    let today = view["series"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(
+        (today["devices"].as_u64(), today["cpu_millicores"].as_u64()),
+        (Some(1), Some(20)),
+        "{view}"
+    );
+    assert_eq!(
+        (today["rss_kb"].as_u64(), today["hook_calls"].as_u64()),
+        (Some(50_000), Some(240))
+    );
+    assert_eq!(view["devices"][0]["cpu_millicores"], 30);
+    assert_eq!(view["series"].as_array().unwrap().len(), 7);
 }

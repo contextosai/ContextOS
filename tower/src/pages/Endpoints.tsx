@@ -54,6 +54,7 @@ export function Endpoints() {
             <Link to="/endpoints/policies">Policy →</Link>
             <Link to="/endpoints/inventory">Inventory →</Link>
             <Link to="/endpoints/activity">Activity →</Link>
+            <Link to="/endpoints/resources">Resource use →</Link>
           </div>
         }
       />

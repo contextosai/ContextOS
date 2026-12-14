@@ -262,6 +262,9 @@ async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
         || names.any(|n| n.len() > 64)
         || r.repairs.iter().any(|x| x.agent.len() > 64)
         || !super::endpoint_inventory::valid(&r.mcp_servers)
+        || r.resources
+            .as_ref()
+            .is_some_and(|x| !super::endpoint_resources::valid(x))
     {
         return Err(ApiError::bad(
             "too many integrations, guarantees, health checks or MCP servers, or a value too long or unknown",
@@ -283,6 +286,9 @@ async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
     super::endpoint_events::record(&t, &r.device_id, &device["hostname"], events, &received).await?;
     let latest = json!({"report": r, "received_at": received, "received_at_secs": now, "drifted": drifted});
     t.records.set_status(&id, previous.map(|(rev, _)| rev), &latest).await?;
+    if let Some(res) = &r.resources {
+        super::endpoint_resources::record(&t, &r.device_id, &device["hostname"], res, now).await?;
+    }
     record_changes(&t, &items, r).await?;
     ok(answer(&t, &items, &r.device_id, r.policy.bundle_digest.as_deref()))
 }

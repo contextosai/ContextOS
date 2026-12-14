@@ -61,6 +61,7 @@ fn report(key: &DeviceKey, sequence: u64, bundle: Option<&str>, status: Status) 
         health_failed: Vec::new(),
         repairs: Vec::new(),
         mcp_servers: Vec::new(),
+        resources: None,
     };
     serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap()
 }
