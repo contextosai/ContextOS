@@ -180,6 +180,12 @@ does not cover appeared. The endpoint's administrative commands (`authorize`, `a
 `reconcile`, `policy`, `mcp`) are denied to the agent, as are writes to the endpoint's
 state directory and hook settings.
 
+**Which agents** (`[agents]`): an organization that approved some coding agents lists
+them, `allowed = [...]` (only these) or `blocked = [...]` (all but these). Every call
+from an agent the policy does not allow is denied as `agent_not_allowed`, reads
+included. It governs the agents whose hooks ask; an agent with no hook installed is
+not stopped by it, which the coverage report and the AI inventory show.
+
 The **contextual evaluator** (`[evaluator]`) is a security model the organization
 runs, reached by a command or an HTTPS endpoint. It receives the observation, the
 deterministic decision, the task authorization and the session's evidence with its
