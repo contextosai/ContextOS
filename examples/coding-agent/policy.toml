@@ -91,6 +91,8 @@ unknown_outcome = "ask"
 # agent is denied, reads included.
 # [agents]
 # allowed = ["claude-code"]
+# [agents.platforms.linux]   # a platform's own list (macos, linux, windows)
+# allowed = ["claude-code", "codex"]
 
 [mcp]
 # Server names (globs) agents may call; empty allows any configured server.
