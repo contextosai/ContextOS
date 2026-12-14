@@ -249,6 +249,23 @@ enrollment, assignment, revocation and change of a device's coverage or applied 
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.
 
+### Drift, repair and health events
+
+Tower compares each device's report with the one before and journals what changed:
+a policy bundle applied, an agent's hooks gone (`drift_detected`) or back
+(`protection_restored`), and health checks or profile guarantees that started or
+stopped failing. With
+
+```toml
+[fleet]
+repair_hooks = true
+```
+
+the endpoint reinstalls user-scope hooks that disappeared since its last report,
+before reporting, and the report names each repair; Tower records the drift and
+`repair_succeeded` or `repair_failed`. Repair narrows the window to the report
+interval, it does not close it: managed hooks are what a user cannot remove.
+
 ### Activity across the fleet
 
 After each report an enrolled device sends Tower what its session journals recorded

@@ -116,7 +116,18 @@ pub(crate) fn integrations(repo: Option<&Path>, endpoint: &Endpoint) -> Vec<Inte
             .iter()
             .map(|(s, p)| (*s, read_json::<Value>(p).ok().flatten()))
             .collect();
-        let present = executables.iter().any(|e| on_path(e)) || files.iter().any(|(_, d)| d.is_some());
+        // The desktop app is rarely on PATH, but it keeps its folder in the home
+        // directory: that it exists still says the agent is used here once its
+        // hooks file is gone.
+        let config_dir = match agent {
+            CODEX => std::env::var_os("CODEX_HOME")
+                .map(std::path::PathBuf::from)
+                .or_else(|| home.as_ref().map(|h| h.join(".codex"))),
+            _ => home.as_ref().map(|h| h.join(".cursor")),
+        };
+        let present = executables.iter().any(|e| on_path(e))
+            || files.iter().any(|(_, d)| d.is_some())
+            || config_dir.is_some_and(|d| d.is_dir());
         if !present {
             continue;
         }
