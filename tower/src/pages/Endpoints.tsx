@@ -61,6 +61,7 @@ export function Endpoints() {
         <Kpi
           label="Blocked · asked · flagged"
           value={`${n(u?.totals.blocked)} · ${n(u?.totals.asked)} · ${n(u?.totals.flagged)}`}
+          hint={`${n(u?.totals.workarounds ?? 0)} possible workarounds`}
           plane="decision"
           to="/endpoints/activity?status=notable"
         />

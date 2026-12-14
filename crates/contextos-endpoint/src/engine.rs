@@ -352,6 +352,9 @@ impl Endpoint {
                 "policy_digest": obs.provenance.policy_digest,
                 "input": self.captured(&obs.input),
             }));
+            if let Some(event) = crate::workaround::observe(&mut state.refused, &obs, &decision, now) {
+                journal.record(event);
+            }
             Ok(PreResult { observation: obs.clone(), decision, evaluation, enforce, rewrite })
         })?
     }

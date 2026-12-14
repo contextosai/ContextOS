@@ -249,6 +249,19 @@ enrollment, assignment, revocation and change of a device's coverage or applied 
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.
 
+### Workarounds after a refusal
+
+A refused agent often tries again another way. A session remembers what it refused
+for fifteen minutes, and a later call that skips git hooks, runs code built at run
+time, touches the refused call's target, or does a distinctive refused operation (a
+force push, a recursive delete, a secret read) through another tool or in other words
+is journaled as a `workaround` with those signals. Ordinary operations are not
+compared: pushing its own branch after a refused force push to `main` is what the
+agent should do. The event is evidence for a reviewer; the call is still decided on
+its own merits. Setting a hook manager's switch (`HUSKY=0`, `HUSKY_SKIP_HOOKS=1`,
+`SKIP_SIMPLE_GIT_HOOKS=1`, `LEFTHOOK=0`) counts as skipping hooks, like
+`--no-verify`.
+
 ### Drift, repair and health events
 
 Tower compares each device's report with the one before and journals what changed:

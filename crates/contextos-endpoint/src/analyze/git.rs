@@ -222,11 +222,15 @@ pub(super) fn analyze(
     let root = repository_root(&dir);
     super::inject::git_transport(&sub.text, &rest, ctx, cwd, out, depth);
     match sub.text.as_str() {
-        "push" => push(&rest, ctx, root.as_deref(), out),
+        "push" => {
+            push(&rest, ctx, root.as_deref(), out);
+            inherited_hook_switch(simple, ctx, out);
+        }
         "commit" | "merge" | "rebase" | "am" | "cherry-pick" | "revert" => {
             if flag(&["--no-verify"]) || (sub.text == "commit" && rest.iter().any(|w| commit_skips_hooks(&w.text))) {
                 out.op(OpKind::GitSkipHooks, Some(sub.text.clone()), Evidence::Declared);
             }
+            inherited_hook_switch(simple, ctx, out);
         }
         "add" | "stage" => {
             for word in rest.iter().filter(|w| !w.text.starts_with('-')) {
@@ -375,6 +379,22 @@ fn apply(simple: &Simple, rest: &[&Word], ctx: &Context<'_>, dir: &Path, out: &m
 
 /// `git commit -n`, `-an`, `-anm msg`: `n` in a short cluster before an option that
 /// takes the rest of the cluster as its value.
+/// A hook manager switched off in the agent's own environment skips every commit's
+/// and push's hooks.
+fn inherited_hook_switch(simple: &Simple, ctx: &Context<'_>, out: &mut Analysis) {
+    for name in super::inject::HOOK_SWITCHES {
+        if let Some((value, Evidence::Observed)) = super::env_value(simple, ctx, name)
+            && super::inject::skips_hooks(name, &value)
+        {
+            out.op(
+                OpKind::GitSkipHooks,
+                Some(format!("{name}={value}")),
+                Evidence::Observed,
+            );
+        }
+    }
+}
+
 fn commit_skips_hooks(text: &str) -> bool {
     text.strip_prefix('-')
         .filter(|c| !c.starts_with('-'))

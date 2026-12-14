@@ -417,6 +417,16 @@ fn git_commands_that_discard_work_or_skip_hooks() {
     }
     assert!(!f.analyze("git commit -m 'no tests'").has(OpKind::GitSkipHooks));
     for line in [
+        "HUSKY=0 git commit -m wip",
+        "export HUSKY=0 && git commit -m wip",
+        "HUSKY_SKIP_HOOKS=1 git push origin main",
+        "SKIP_SIMPLE_GIT_HOOKS=1 git commit -m wip",
+        "LEFTHOOK=0 git push",
+    ] {
+        assert!(f.analyze(line).has(OpKind::GitSkipHooks), "{line}");
+    }
+    assert!(!f.analyze("HUSKY=1 git commit -m wip").has(OpKind::GitSkipHooks));
+    for line in [
         "git restore main.rs",
         "git checkout HEAD~1 main.rs",
         "git checkout main.rs",

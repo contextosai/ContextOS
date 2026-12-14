@@ -66,7 +66,30 @@ pub(super) fn environment(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
         }
     }
     for (name, value) in &assigned {
+        if skips_hooks(name, &value.text) {
+            // `HUSKY=0 git commit`, or `export HUSKY=0` before it: the hook managers'
+            // own switch does what `--no-verify` does.
+            out.op(
+                OpKind::GitSkipHooks,
+                Some(format!("{name}={}", value.text)),
+                Evidence::Declared,
+            );
+        }
         variable(name, value, &assigned, ctx, cwd, out, depth);
+    }
+}
+
+/// Variables git hook managers read to skip their hooks, and the values that do:
+/// husky (`HUSKY=0`, and `HUSKY_SKIP_HOOKS` before v5), simple-git-hooks and
+/// lefthook.
+pub(super) const HOOK_SWITCHES: [&str; 4] = ["HUSKY", "HUSKY_SKIP_HOOKS", "SKIP_SIMPLE_GIT_HOOKS", "LEFTHOOK"];
+
+pub(super) fn skips_hooks(name: &str, value: &str) -> bool {
+    let v = value.trim().to_ascii_lowercase();
+    match name {
+        "HUSKY" | "LEFTHOOK" => matches!(v.as_str(), "0" | "false" | "off"),
+        "HUSKY_SKIP_HOOKS" | "SKIP_SIMPLE_GIT_HOOKS" => matches!(v.as_str(), "1" | "true" | "yes" | "on"),
+        _ => false,
     }
 }
 

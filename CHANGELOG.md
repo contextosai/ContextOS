@@ -5,6 +5,17 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Workarounds after a refusal: a session remembers the calls it refused (denied or
+  sent for approval) for fifteen minutes, and journals a `workaround` event with its
+  signals when a later call skips git hooks, runs code built at run time, acts on the
+  refused call's target, or does a distinctive refused operation (a force push, a
+  recursive delete, a secret read) through another tool or in other words. Ordinary
+  operations such as pushing another branch or running the tests are not compared.
+  Tower counts and lists workarounds with the session's activity (threat T125). The
+  event does not change the decision. `HUSKY=0`, `HUSKY_SKIP_HOOKS=1`,
+  `SKIP_SIMPLE_GIT_HOOKS=1` and `LEFTHOOK=0`, set before a command, exported, or in
+  the agent's environment, now count as skipping git hooks, like `--no-verify`.
+
 - Drift and health events: Tower compares each endpoint report with the one before
   and journals `configuration_applied`, `drift_detected` (an agent's hooks went to
   `degraded` or `not_installed`), `protection_restored`, `repair_succeeded` /
