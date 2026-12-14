@@ -128,12 +128,18 @@ async fn connection(service: Arc<Service>, mut stream: UnixStream, limit: Durati
     let _ = tokio::time::timeout(limit, write_response(&mut stream, &response)).await;
 }
 
+/// More connections than can be open at once.
+const OPEN: u32 = 1 << 16;
+
 /// Serves until [`Service::request_stop`]; removes the socket on the way out.
 async fn serve(service: Arc<Service>, listener: UnixListener, socket: PathBuf) {
     let config = service.config();
     let slots = Arc::new(Semaphore::new(config.max_connections.max(1)));
     let limit = Duration::from_millis(config.request_timeout_ms.max(100));
     let mut ticker = tokio::time::interval(Duration::from_millis(250));
+    // Held by each connection until its answer is written; a decision's slot is
+    // released earlier, when the decision ends.
+    let open = Arc::new(Semaphore::new(OPEN as usize));
     loop {
         tokio::select! {
             accepted = listener.accept() => {
@@ -141,7 +147,11 @@ async fn serve(service: Arc<Service>, listener: UnixListener, socket: PathBuf) {
                 match Arc::clone(&slots).try_acquire_owned() {
                     Ok(permit) => {
                         let service = Arc::clone(&service);
-                        tokio::spawn(connection(service, stream, limit, permit));
+                        let Ok(writing) = Arc::clone(&open).try_acquire_owned() else { continue };
+                        tokio::spawn(async move {
+                            connection(service, stream, limit, permit).await;
+                            drop(writing);
+                        });
                     }
                     Err(_) => {
                         tokio::spawn(async move {
@@ -158,6 +168,9 @@ async fn serve(service: Arc<Service>, listener: UnixListener, socket: PathBuf) {
             }
         }
     }
+    // Let connections in flight write their answer (a shutdown's own reply among
+    // them) before the runtime, and with it their tasks, is dropped.
+    let _ = tokio::time::timeout(limit, open.acquire_many(OPEN)).await;
     let _ = std::fs::remove_file(&socket);
 }
 
