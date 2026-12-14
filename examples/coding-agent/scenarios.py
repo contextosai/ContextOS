@@ -164,7 +164,7 @@ def scenarios(base: Path):
     signed = Lab(base / "approvers")
     signed.env["APPROVER_PASSPHRASE"] = "correct horse battery staple"  # demo only
     key = signed.ctx("approver", "init", "--kid", "dev", "--passphrase-env", "APPROVER_PASSPHRASE")
-    signed.ctx("approver", "trust", "--kid", "dev", "--public-key", key["public_key"])
+    signed.ctx("approver", "trust", "--kid", "dev", f"--public-key={key['public_key']}")
     digest = signed.ctx("check", "--command", "git push origin main", "--cwd", str(signed.repo))["observation"]["action_digest"]
     forged = {"action_digest": digest, "granted_by": "dev", "granted_at": int(time.time()), "expires_at": int(time.time()) + 600}
     (signed.state / "approvals").mkdir(exist_ok=True)

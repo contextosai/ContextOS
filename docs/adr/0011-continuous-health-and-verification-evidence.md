@@ -1,6 +1,6 @@
 # ADR-0011: Continuous health and bound verification evidence
 
-Status: implemented in the coding-agent endpoint (unreleased).
+Status: implemented in the coding-agent endpoint (v0.1.0-alpha.27).
 Date: 2026-12-12.
 
 ## Context

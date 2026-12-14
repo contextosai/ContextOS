@@ -30,7 +30,7 @@ def submit(tmp, judge, signer, result, completed):
                  "--report", report, "--archive", archive, env=signer["env"])[1]
     assert "private observations" not in json.dumps(signed)
     receipt = judge.request("POST", "/v1/agent-releases/evaluations", signed)
-    flags = ["evaluation-verify", *refs, "--public-key", signer["public_key"],
+    flags = ["evaluation-verify", *refs, f"--public-key={signer['public_key']}",
              "--statement-sha256", receipt["statement_sha256"], "--bundle"]
     verified = ctx(*flags, archive)[1]
     assert verified["verified"] and verified["outcome"] == result["outcome"]

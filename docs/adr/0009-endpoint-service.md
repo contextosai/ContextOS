@@ -1,6 +1,6 @@
 # ADR-0009: The endpoint service and its local protocol
 
-Status: implemented in the coding-agent endpoint (unreleased).
+Status: implemented in the coding-agent endpoint (v0.1.0-alpha.27).
 Date: 2026-12-06.
 
 ## Context
