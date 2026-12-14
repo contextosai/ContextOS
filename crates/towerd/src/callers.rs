@@ -1,7 +1,8 @@
 //! Who is calling Tower: a person or service holding a configured key, or, with
 //! `[sso]`, a person signed in with the organization's identity provider.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use sha2::{Digest, Sha256};
 
@@ -25,13 +26,31 @@ pub struct Callers {
     keys: Vec<([u8; 32], Caller)>,
     /// ID tokens from the organization's identity provider, besides keys.
     sso: Option<Arc<crate::sso::Sso>>,
+    /// Who this replica has authenticated, and when last (see [`Callers::seen`]).
+    seen: Arc<Mutex<HashMap<String, Seen>>>,
 }
+
+/// A principal this replica authenticated: when it was last seen and how.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct Seen {
+    pub principal_id: String,
+    pub roles: Vec<String>,
+    pub teams: Vec<String>,
+    /// `key` or `sso`.
+    pub via: &'static str,
+    /// Seconds since the Unix epoch.
+    pub last_seen: u64,
+}
+
+/// The most principals remembered; the longest unseen is forgotten first.
+const MAX_SEEN: usize = 10_000;
 
 impl std::fmt::Debug for Callers {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Callers")
             .field("keys", &self.keys.len())
             .field("sso", &self.sso.is_some())
+            .field("seen", &self.seen.lock().map_or(0, |m| m.len()))
             .finish()
     }
 }
@@ -55,7 +74,49 @@ impl Callers {
                 ))
             })
             .collect();
-        Self { keys, sso }
+        Self {
+            keys,
+            sso,
+            seen: Arc::default(),
+        }
+    }
+
+    /// The principals this replica authenticated since it started, most recent first.
+    #[must_use]
+    pub fn seen(&self) -> Vec<Seen> {
+        let mut seen: Vec<Seen> = self
+            .seen
+            .lock()
+            .map(|m| m.values().cloned().collect())
+            .unwrap_or_default();
+        seen.sort_by(|a, b| b.last_seen.cmp(&a.last_seen).then(a.principal_id.cmp(&b.principal_id)));
+        seen
+    }
+
+    fn remember(&self, caller: &Caller, via: &'static str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let Ok(mut seen) = self.seen.lock() else { return };
+        if seen.len() >= MAX_SEEN && !seen.contains_key(&caller.principal_id) {
+            let oldest = seen
+                .values()
+                .min_by_key(|s| s.last_seen)
+                .map(|s| s.principal_id.clone());
+            if let Some(oldest) = oldest {
+                seen.remove(&oldest);
+            }
+        }
+        seen.insert(
+            caller.principal_id.clone(),
+            Seen {
+                principal_id: caller.principal_id.clone(),
+                roles: caller.roles.clone(),
+                teams: caller.teams.clone(),
+                via,
+                last_seen: now,
+            },
+        );
     }
 
     pub(crate) fn authenticate(&self, header: Option<&str>) -> Option<Caller> {
@@ -65,7 +126,11 @@ impl Callers {
             && token.len() <= 16 * 1024
             && token.split('.').count() == 3
         {
-            return sso.authenticate(token);
+            let caller = sso.authenticate(token);
+            if let Some(c) = &caller {
+                self.remember(c, "sso");
+            }
+            return caller;
         }
         if token.is_empty() || token.len() > 512 {
             return None;
@@ -82,6 +147,9 @@ impl Callers {
             {
                 found = Some(caller.clone());
             }
+        }
+        if let Some(c) = &found {
+            self.remember(c, "key");
         }
         found
     }

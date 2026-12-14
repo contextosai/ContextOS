@@ -46,6 +46,10 @@ pub struct Enrollment {
     pub version: String,
     /// Seconds since the Unix epoch.
     pub sent_at: u64,
+    /// The operating-system user who enrolled the device, so Tower can say whose
+    /// machine it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
 }
 
 /// One agent integration's coverage, as the endpoint measured it.
