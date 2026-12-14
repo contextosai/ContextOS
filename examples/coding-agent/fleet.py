@@ -102,7 +102,7 @@ def run(base_dir: Path):
                      fleet["devices"][0]["coverage"] == "partially_protected"))
 
         policy = base_dir / "policy.toml"
-        policy.write_text('id = "developers-2026-12"\n')
+        policy.write_text('id = "developers-2026-12"\n[fleet]\nrepair_hooks = true\n')
         bundle = ctx("policy", "sign", str(policy), "--issuer", "platform", "--kid", "platform-1")
         api(base, "PUT", "/api/endpoints/policy", ONCALL, bundle)
         fleet = api(base, "GET", "/api/endpoints", CISO)
@@ -156,6 +156,19 @@ def run(base_dir: Path):
         usage = api(base, "GET", "/api/endpoints/usage?days=1", CISO)
         rows.append(("usage counts the tool call", usage["totals"].get("tool_calls", 0) >= 1))
         rows.append(("a later report sends nothing new", ctx("report")["activity"].get("sent") == 0))
+
+        events = api(base, "GET", "/api/endpoints/events", CISO)["events"]
+        rows.append(("tower records each applied configuration",
+                     sum(e["event"] == "configuration_applied" for e in events) >= 2))
+        (home / ".cursor" / "hooks.json").unlink()
+        repairs = ctx("report")["reported"]["repairs"]
+        rows.append(("deleted cursor hooks are reinstalled by the next report",
+                     [r["agent"] for r in repairs] == ["cursor"] and (home / ".cursor" / "hooks.json").exists()))
+        device_id = enrolled["device_id"]
+        events = api(base, "GET", f"/api/endpoints/events?device={device_id}", CISO)["events"]
+        rows.append(("tower records the drift and the repair",
+                     [e["event"] for e in events[:2]] == ["repair_succeeded", "drift_detected"]
+                     and events[1]["detected_by"] == "endpoint"))
 
         journal = api(base, "GET", "/api/journal?limit=200", CISO)
         kinds = {e["kind"] for e in journal["entries"]}

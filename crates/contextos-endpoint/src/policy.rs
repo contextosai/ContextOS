@@ -392,6 +392,9 @@ pub struct Policy {
     /// What the device exports to Tower (see [`crate::activity`]).
     #[serde(default, skip_serializing_if = "crate::activity::TelemetryConfig::is_default")]
     pub telemetry: crate::activity::TelemetryConfig,
+    /// What the endpoint does about its own configuration between fleet reports.
+    #[serde(default, skip_serializing_if = "crate::drift::FleetConfig::is_default")]
+    pub fleet: crate::drift::FleetConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]

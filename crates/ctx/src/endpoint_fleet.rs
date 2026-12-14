@@ -10,6 +10,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use contextos_endpoint::coverage::Status;
+use contextos_endpoint::drift::{self, RepairReport};
 use contextos_endpoint::engine::{Endpoint, PolicySource, Trust, now};
 use contextos_endpoint::fleet::{
     self, Answer, Device, DeviceKey, ENROLL_SCHEMA, Enrollment, IntegrationReport, PolicyReport, REPORT_SCHEMA, Report,
@@ -123,6 +125,59 @@ fn policy_report(endpoint: &Endpoint, now: u64) -> PolicyReport {
     }
 }
 
+/// The integrations as they stand, after reinstalling any user-scope hooks that
+/// disappeared since the last report when the policy asks for it.
+fn repair_drift(
+    dir: &Path,
+    endpoint: &Endpoint,
+    service: &Value,
+) -> (Vec<contextos_endpoint::coverage::Integration>, Vec<RepairReport>) {
+    let assess = || crate::endpoint_posture::integrations(None, endpoint, service);
+    let integrations = assess();
+    if !endpoint.policy.fleet.repair_hooks {
+        return (integrations, Vec::new());
+    }
+    let previous = drift::load(dir);
+    let reports = as_reports(&integrations);
+    let lost = drift::lost(&previous, &reports);
+    if lost.is_empty() {
+        return (integrations, Vec::new());
+    }
+    let exe = std::env::current_exe().unwrap_or_else(|_| "ctx".into());
+    for agent in &lost {
+        // The same command a developer runs: user scope, this user's files only.
+        let _ = std::process::Command::new(&exe)
+            .args(["endpoint", "install", agent])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+    let integrations = assess();
+    let after = as_reports(&integrations);
+    let repairs = lost
+        .into_iter()
+        .map(|agent| RepairReport {
+            from: previous[&agent],
+            to: after
+                .iter()
+                .find(|i| i.agent == agent)
+                .map_or(Status::NotInstalled, |i| i.status),
+            agent,
+        })
+        .collect();
+    (integrations, repairs)
+}
+
+fn as_reports(integrations: &[contextos_endpoint::coverage::Integration]) -> Vec<IntegrationReport> {
+    integrations
+        .iter()
+        .map(|i| IntegrationReport {
+            agent: i.agent.clone(),
+            status: i.status,
+        })
+        .collect()
+}
+
 pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failure> {
     let dir = &store.dir;
     let mut device = fleet::load_device(dir)
@@ -134,7 +189,7 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
     device.sequence += 1;
     fleet::save_device(dir, &device).map_err(Failure::Usage)?;
     let service = crate::endpoint_service::status(&endpoint.policy);
-    let integrations = crate::endpoint_posture::integrations(None, endpoint, &service);
+    let (integrations, repairs) = repair_drift(dir, endpoint, &service);
     let guarantees = crate::endpoint_posture::guarantees(endpoint, &integrations, &service, now);
     let health = crate::endpoint_posture::health(endpoint, &integrations, &service, now);
     let body = Report {
@@ -156,10 +211,13 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
         degraded: guarantees.degraded,
         unverified: guarantees.unverified,
         health_failed: health.failed,
+        repairs,
     };
     let summary = json!({"sequence": body.sequence, "policy": body.policy, "integrations": body.integrations,
         "profile": body.profile, "degraded": body.degraded, "unverified": body.unverified,
-        "health_failed": body.health_failed});
+        "health_failed": body.health_failed, "repairs": body.repairs});
+    // Best effort: the next report compares against what this one saw.
+    let _ = drift::save(dir, &body.integrations);
     let signed = key.sign(REPORT_SCHEMA, body).map_err(Failure::Usage)?;
     let value = serde_json::to_value(&signed).unwrap_or(Value::Null);
     let sent = fleet::post(&format!("{}/api/endpoints/report", device.tower), &value, TIMEOUT);

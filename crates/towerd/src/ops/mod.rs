@@ -14,6 +14,7 @@ pub mod break_glass;
 pub mod cases;
 pub mod compliance;
 pub mod dashboard;
+pub mod endpoint_events;
 pub mod endpoints;
 mod endpoints_view;
 pub mod inbox;
@@ -35,6 +36,7 @@ where
     Router::new()
         .merge(access_review::routes())
         .merge(activity::routes())
+        .merge(endpoint_events::routes())
         .merge(approvals::routes())
         .merge(break_glass::routes())
         .merge(cases::routes())

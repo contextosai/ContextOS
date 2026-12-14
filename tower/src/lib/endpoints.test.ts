@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest";
-import { activityQuery, byAttention, connection, describe, filterDevices, type ActivityEvent, type EndpointRow } from "./endpoints";
+import { activityQuery, byAttention, connection, describe, describeEvent, eventTone, filterDevices, type ActivityEvent, type EndpointRow, type HealthEvent } from "./endpoints";
 
 const row = (over: Partial<EndpointRow>): EndpointRow => ({
   id: "dev_1",
@@ -55,5 +55,16 @@ group("endpoints", () => {
     expect(describe(e({ tool: "Bash", preview: "git push" }))).toBe("Bash · git push");
     expect(describe(e({ kind: "prompt" }))).toBe("Prompt submitted");
     expect(describe(e({ kind: "outcome", tool: "Bash", failed: true }))).toBe("Bash failed or was interrupted");
+  });
+
+  it("describes health events in a sentence", () => {
+    const base = { device_id: "d", hostname: "h", at: "2026-12-14T10:00:00Z", log_sequence: 1 };
+    const ev = (over: Partial<HealthEvent>): HealthEvent => ({ ...base, event: "drift_detected", ...over });
+    expect(describeEvent(ev({ agent: "cursor", from: "partially_protected", to: "not_installed", detected_by: "endpoint" }))).toBe(
+      "cursor hooks went from partial to not installed, found by the endpoint",
+    );
+    expect(describeEvent(ev({ event: "health_degraded", checks: ["state_integrity"], guarantees: [] }))).toBe("Started failing: state_integrity");
+    expect(eventTone("repair_failed")).toBe("bad");
+    expect(eventTone("protection_restored")).toBe("ok");
   });
 });

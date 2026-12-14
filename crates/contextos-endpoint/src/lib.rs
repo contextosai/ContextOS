@@ -23,6 +23,7 @@ pub mod decide;
 pub mod dispatch;
 #[cfg(test)]
 mod dispatch_tests;
+pub mod drift;
 pub mod engine;
 pub mod evaluator;
 pub mod executor;

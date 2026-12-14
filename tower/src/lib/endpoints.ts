@@ -1,7 +1,10 @@
 // Coding-agent endpoints: the fleet (GET /api/endpoints), one device
 // (GET /api/endpoints/{id}), usage (GET /api/endpoints/usage) and the activity
 // stream (GET /api/endpoints/activity). Counting and filtering of activity happen in
-// towerd; these helpers only shape what it returns.
+// towerd; these helpers only shape what it returns. Health events
+// (GET /api/endpoints/events) are what changed between a device's reports.
+
+import { short } from "./format";
 
 export type Coverage =
   | "confined_execution_verified"
@@ -200,4 +203,65 @@ export function statusTone(s: ActivityEvent["status"]): "ok" | "warn" | "bad" | 
   if (s === "blocked") return "bad";
   if (s === "asked" || s === "flagged") return "warn";
   return "";
+}
+
+export type HealthEventName =
+  | "configuration_applied"
+  | "drift_detected"
+  | "repair_succeeded"
+  | "repair_failed"
+  | "protection_restored"
+  | "health_degraded"
+  | "health_recovered";
+
+export interface HealthEvent {
+  event: HealthEventName;
+  device_id: string;
+  hostname: string;
+  at: string;
+  log_sequence: number;
+  agent?: string;
+  from?: string;
+  to?: string;
+  status?: string;
+  detected_by?: "tower" | "endpoint";
+  bundle?: string;
+  mode?: string;
+  checks?: string[];
+  guarantees?: string[];
+}
+
+export interface HealthEventPage {
+  events: HealthEvent[];
+  next_before: number | null;
+  scanned: number;
+}
+
+export function eventTone(e: HealthEventName): "ok" | "warn" | "bad" | "" {
+  if (e === "drift_detected" || e === "repair_failed" || e === "health_degraded") return "bad";
+  if (e === "repair_succeeded" || e === "protection_restored" || e === "health_recovered") return "ok";
+  return "";
+}
+
+const COVERAGE_WORD = (s: string | undefined) => (s ? (COVERAGE_LABEL[s as Coverage] ?? s).toLowerCase() : "—");
+
+/** One sentence per health event. */
+export function describeEvent(e: HealthEvent): string {
+  const list = (xs?: string[]) => (xs ?? []).join(", ");
+  switch (e.event) {
+    case "configuration_applied":
+      return `Applied policy bundle ${short(e.bundle)}${e.mode === "shadow" ? " (shadow mode)" : ""}`;
+    case "drift_detected":
+      return `${e.agent} hooks went from ${COVERAGE_WORD(e.from)} to ${COVERAGE_WORD(e.to)}${e.detected_by === "endpoint" ? ", found by the endpoint" : ""}`;
+    case "repair_succeeded":
+      return `${e.agent} hooks reinstalled: ${COVERAGE_WORD(e.status)}`;
+    case "repair_failed":
+      return `${e.agent} hooks could not be reinstalled`;
+    case "protection_restored":
+      return `${e.agent} hooked again: ${COVERAGE_WORD(e.status)}`;
+    case "health_degraded":
+      return `Started failing: ${[list(e.checks), list(e.guarantees)].filter(Boolean).join("; ")}`;
+    case "health_recovered":
+      return `Passing again: ${[list(e.checks), list(e.guarantees)].filter(Boolean).join("; ")}`;
+  }
 }

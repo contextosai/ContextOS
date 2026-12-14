@@ -5,6 +5,7 @@ import { ago, n, short, time } from "../lib/format";
 import { connection, COVERAGE_LABEL, coverageTone, ISSUE_LABEL, type Coverage, type EndpointRow, type Usage } from "../lib/endpoints";
 import { Badge, Card, Empty, ErrorNote, Kpi, Kv, PageHead } from "../components/ui";
 import { ActivityStream } from "./EndpointActivity";
+import { HealthEvents } from "../components/HealthEvents";
 
 interface Integration {
   agent: string;
@@ -75,6 +76,7 @@ export function EndpointDevice() {
               />
             </Card>
           )}
+          <HealthEvents device={id} />
           <ActivityStream device={id} />
         </>
       )}

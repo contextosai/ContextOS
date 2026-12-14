@@ -102,6 +102,10 @@ pub struct Report {
     /// Health checks that failed (see [`crate::health`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub health_failed: Vec<String>,
+    /// Hooks that disappeared since the last report and were reinstalled, or could
+    /// not be (see [`crate::drift`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repairs: Vec<crate::drift::RepairReport>,
 }
 
 /// A message and the base64 Ed25519 signature over its domain digest.
@@ -319,6 +323,7 @@ mod tests {
             degraded: Vec::new(),
             unverified: Vec::new(),
             health_failed: Vec::new(),
+            repairs: Vec::new(),
         }
     }
 

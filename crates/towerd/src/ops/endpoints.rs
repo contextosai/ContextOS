@@ -291,7 +291,9 @@ async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
         || r.version.len() > 64
         || r.degraded.len() + r.unverified.len() > 32
         || r.health_failed.len() > 32
+        || r.repairs.len() > 8
         || names.any(|n| n.len() > 64)
+        || r.repairs.iter().any(|x| x.agent.len() > 64)
     {
         return Err(ApiError::bad(
             "too many integrations, guarantees or health checks, or a version or name too long",
@@ -308,7 +310,10 @@ async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
             "The report's sequence is not above the last one accepted.",
         ));
     }
-    let latest = json!({"report": r, "received_at": wall_clock(), "received_at_secs": now});
+    let (events, drifted) = super::endpoint_events::between(previous.as_ref().map(|(_, b)| b), r);
+    let received = wall_clock();
+    super::endpoint_events::record(&t, &r.device_id, &device["hostname"], events, &received).await?;
+    let latest = json!({"report": r, "received_at": received, "received_at_secs": now, "drifted": drifted});
     t.records.set_status(&id, previous.map(|(rev, _)| rev), &latest).await?;
     record_changes(&t, &items, r).await?;
     ok(answer(&t, &items, &r.device_id, r.policy.bundle_digest.as_deref()))

@@ -5,6 +5,16 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Drift and health events: Tower compares each endpoint report with the one before
+  and journals `configuration_applied`, `drift_detected` (an agent's hooks went to
+  `degraded` or `not_installed`), `protection_restored`, `repair_succeeded` /
+  `repair_failed`, and `health_degraded` / `health_recovered`; `GET
+  /api/endpoints/events` serves them and the console shows them per device and for
+  the fleet. With `[fleet] repair_hooks = true` in the endpoint policy, `ctx endpoint
+  report` reinstalls user-scope hooks that disappeared since the last report and
+  names each repair in the signed report (threat T124). Codex and Cursor are now
+  detected by their home folders too, since their desktop apps are rarely on `PATH`.
+
 - Tower console: a **Coding agents** page under Fleet lists enrolled developer machines
   with their protection, policy acknowledgement, tool calls and agents over 30 days
   and what needs attention, filterable by state and issue; a device page shows each

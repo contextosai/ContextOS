@@ -15,6 +15,7 @@ import {
   type Usage,
 } from "../lib/endpoints";
 import { Badge, Card, Empty, ErrorNote, Kpi, PageHead, Spark } from "../components/ui";
+import { HealthEvents } from "../components/HealthEvents";
 
 const CONNECTIONS: [Connection | "all", string][] = [
   ["all", "All devices"],
@@ -162,6 +163,7 @@ export function Endpoints() {
           </div>
         )}
       </Card>
+      <HealthEvents limit={10} />
     </div>
   );
 }
