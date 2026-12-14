@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { n } from "../lib/format";
-import { attention, type Inventory, runs } from "../lib/endpointInventory";
+import { attention, type Inventory, runs, skillSource } from "../lib/endpointInventory";
 import { Badge, Card, Empty, ErrorNote, Kpi, PageHead } from "../components/ui";
 
 /** Which MCP servers coding agents across the fleet are configured with, and which
@@ -24,7 +24,7 @@ export function EndpointInventory() {
     <div className="stack">
       <PageHead
         title="AI inventory"
-        sub="MCP servers coding agents are configured with, from each device's latest report. Arguments, environment, headers and project paths are never sent."
+        sub="The coding agents on each device, the MCP servers they are configured with, and the plugins and skills that extend them, from each device's latest report. Arguments, environment, headers, paths and skill text are never sent."
         crumbs={<Link to="/endpoints">Coding agents</Link>}
       />
       <ErrorNote error={view.error} />
@@ -32,7 +32,39 @@ export function EndpointInventory() {
         <Kpi label="MCP servers" value={n(all.length)} plane="action" />
         <Kpi label="Devices with servers" value={`${n(view.data?.devices_with_servers)} of ${n(view.data?.devices_reporting)}`} plane="action" />
         <Kpi label="Differ or drifted" value={n(flagged)} plane="decision" alert={flagged > 0} />
+        <Kpi label="Plugins" value={n(view.data?.plugins.length)} plane="action" />
+        <Kpi label="Skills" value={n(view.data?.skills.length)} plane="action" />
       </div>
+      <Card title="Agents" flush>
+        {(view.data?.agents ?? []).length === 0 ? (
+          <Empty title="No agent reported">Devices list their coding agents with each report.</Empty>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Agent</th>
+                  <th>Devices</th>
+                  <th>Coverage</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(view.data?.agents ?? []).map((a) => (
+                  <tr key={a.agent}>
+                    <td>{a.agent}</td>
+                    <td>{n(a.devices)}</td>
+                    <td className="small">
+                      {Object.entries(a.statuses)
+                        .map(([s, c]) => `${c} ${s.replace(/_/g, " ")}`)
+                        .join(" · ")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
       <Card
         title={`Servers (${n(rows.length)})`}
         actions={
@@ -97,6 +129,71 @@ export function EndpointInventory() {
           </div>
         )}
       </Card>
+      <div className="grid two">
+        <Card title={`Plugins (${n(view.data?.plugins.length)})`} flush>
+          {(view.data?.plugins ?? []).length === 0 ? (
+            <Empty title="No plugin installed">Claude Code plugins appear here once devices report them.</Empty>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Plugin</th>
+                    <th>Devices</th>
+                    <th>Versions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(view.data?.plugins ?? []).map((p) => (
+                    <tr key={`${p.agent}/${p.name}`}>
+                      <td>
+                        {p.name}
+                        <div className="muted small">
+                          {p.agent}
+                          {p.marketplaces.length > 0 && ` · ${p.marketplaces.join(", ")}`}
+                        </div>
+                      </td>
+                      <td>
+                        {n(p.devices)} <span className="muted small">({n(p.enabled)} enabled)</span>
+                      </td>
+                      <td className="mono small">{p.versions.join(", ") || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+        <Card title={`Skills (${n(view.data?.skills.length)})`} flush>
+          {(view.data?.skills ?? []).length === 0 ? (
+            <Empty title="No skill found">Claude Code and Codex skills appear here once devices report them.</Empty>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Skill</th>
+                    <th>From</th>
+                    <th>Devices</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(view.data?.skills ?? []).map((s) => (
+                    <tr key={`${s.agent}/${s.name}/${s.source}`}>
+                      <td>
+                        {s.name}
+                        <div className="muted small">{s.agent}</div>
+                      </td>
+                      <td className="small">{skillSource(s.source)}</td>
+                      <td>{n(s.devices)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }

@@ -63,6 +63,8 @@ fn report(key: &DeviceKey, sequence: u64, bundle: Option<&str>, status: Status) 
         mcp_servers: Vec::new(),
         resources: None,
         paused: None,
+        plugins: Vec::new(),
+        skills: Vec::new(),
     };
     serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap()
 }
@@ -342,6 +344,19 @@ async fn the_inventory_lists_mcp_servers_across_devices() {
         let mut body: Report =
             serde_json::from_value(report(&key, 1, None, Status::Protected)["body"].clone()).unwrap();
         body.mcp_servers = servers;
+        body.plugins = vec![contextos_endpoint::inventory_extensions::Plugin {
+            name: "review".into(),
+            marketplace: Some("tools".into()),
+            agent: "claude-code".into(),
+            version: Some(format!("1.{seed}")),
+            scope: "user".into(),
+            enabled: seed == 11,
+        }];
+        body.skills = vec![contextos_endpoint::inventory_extensions::Skill {
+            name: "triage".into(),
+            agent: "claude-code".into(),
+            source: "user".into(),
+        }];
         let signed = serde_json::to_value(key.sign(REPORT_SCHEMA, body).unwrap()).unwrap();
         let (status, answer) = call(&base, "POST", "/api/endpoints/report", "", Some(signed)).await;
         assert_eq!(status, 200, "{answer}");
@@ -366,6 +381,15 @@ async fn the_inventory_lists_mcp_servers_across_devices() {
     );
     assert_eq!(github["pins"], json!({"drifted": 1, "pinned": 1}));
     assert_eq!(inv["servers"][1]["name"], "db");
+    assert_eq!(
+        (
+            inv["plugins"][0]["devices"].as_u64(),
+            inv["plugins"][0]["enabled"].as_u64()
+        ),
+        (Some(2), Some(1))
+    );
+    assert_eq!(inv["skills"][0]["devices"], 2);
+    assert_eq!(inv["agents"][0]["agent"], "claude-code");
 }
 
 #[tokio::test]

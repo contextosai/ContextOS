@@ -120,6 +120,12 @@ pub struct Report {
     /// A pause in force: who paused protection, until when and why (see [`crate::pause`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<crate::pause::Pause>,
+    /// Plugins installed for the agents (see [`crate::inventory_extensions`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugins: Vec<crate::inventory_extensions::Plugin>,
+    /// Skills the agents can load.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skills: Vec<crate::inventory_extensions::Skill>,
 }
 
 /// A message and the base64 Ed25519 signature over its domain digest.
@@ -341,6 +347,8 @@ mod tests {
             mcp_servers: Vec::new(),
             resources: None,
             paused: None,
+            plugins: Vec::new(),
+            skills: Vec::new(),
         }
     }
 

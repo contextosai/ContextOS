@@ -15,10 +15,42 @@ export interface InventoryServer {
   hosts: string[];
 }
 
+export interface InventoryAgent {
+  agent: string;
+  devices: number;
+  /** Devices by coverage status (`protected`, `not_installed`, …). */
+  statuses: Record<string, number>;
+}
+
+export interface InventoryPlugin {
+  agent: string;
+  name: string;
+  devices: number;
+  enabled: number;
+  versions: string[];
+  marketplaces: string[];
+}
+
+export interface InventorySkill {
+  agent: string;
+  name: string;
+  /** `user`, or `plugin:<name>` for a skill a plugin ships. */
+  source: string;
+  devices: number;
+}
+
 export interface Inventory {
   servers: InventoryServer[];
   devices_reporting: number;
   devices_with_servers: number;
+  agents: InventoryAgent[];
+  plugins: InventoryPlugin[];
+  skills: InventorySkill[];
+}
+
+/** Where a skill comes from, in words. */
+export function skillSource(source: string): string {
+  return source.startsWith("plugin:") ? `plugin ${source.slice(7)}` : "the user's own";
 }
 
 /** What needs a look: configured differently across devices, or drifted from a pin. */

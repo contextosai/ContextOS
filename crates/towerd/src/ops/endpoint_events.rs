@@ -273,6 +273,8 @@ mod tests {
             mcp_servers: Vec::new(),
             resources: None,
             paused: None,
+            plugins: Vec::new(),
+            skills: Vec::new(),
         }
     }
 
