@@ -37,10 +37,10 @@ uuid.workspace = true
 reqwest.workspace = true
 jsonwebtoken.workspace = true
 async-trait.workspace = true
+ring.workspace = true
 
 [dev-dependencies]
 contextosd = { path = "../contextosd", default-features = false }
-ring.workspace = true
 
 [lints]
 workspace = true

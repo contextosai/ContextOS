@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Relays ContextOS escalation notifications to Slack and PagerDuty.
+"""Relays ContextOS escalation notifications and risk alerts to Slack and PagerDuty.
 
-Run it where contextosd's `[[notifications]]` webhook points:
+Run it where contextosd's `[[notifications]]` webhook or Tower's
+`[[endpoints.alerts]]` webhook points:
 
     CONTEXTOS_NOTIFY_SECRET=... SLACK_WEBHOOK_URL=https://hooks.slack.com/... \
     PAGERDUTY_ROUTING_KEY=... python3 relay.py --port 8787
@@ -40,7 +41,10 @@ def verify(secret: bytes, header: str, body: bytes, now: float) -> bool:
 
 def message(event: dict) -> str:
     data = event.get("data", {})
-    if event.get("type") == "io.contextos.escalation.opened":
+    if event.get("type", "").startswith("io.contextos.endpoint_finding."):
+        text = (f"{str(data.get('severity', '')).capitalize()} risk finding {data.get('change')}: "
+                f"{data.get('title')} ({data.get('category')}, {data.get('hostname')})")
+    elif event.get("type") == "io.contextos.escalation.opened":
         text = (f"Decision needed: {data.get('capability_id')} in run {data.get('run_id')} "
                 f"({', '.join(data.get('reason_codes') or [])})")
     else:
@@ -49,10 +53,12 @@ def message(event: dict) -> str:
 
 
 def pagerduty(event: dict, routing_key: str) -> dict:
-    opened = event.get("type") == "io.contextos.escalation.opened"
+    finding = event.get("type", "").startswith("io.contextos.endpoint_finding.")
+    opened = finding or event.get("type") == "io.contextos.escalation.opened"
+    severity = "critical" if event.get("data", {}).get("severity") == "critical" else ("error" if finding else "warning")
     return {"routing_key": routing_key, "dedup_key": event["subject"],
             "event_action": "trigger" if opened else "resolve",
-            "payload": {"summary": message(event), "source": "contextos", "severity": "warning"},
+            "payload": {"summary": message(event), "source": "contextos", "severity": severity},
             "links": [{"href": event["data"]["link"]}] if event.get("data", {}).get("link") else []}
 
 
