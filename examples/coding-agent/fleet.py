@@ -123,6 +123,20 @@ def run(base_dir: Path):
                    "--cwd", str(repo))
         rows.append(("reads still allowed while suspended", read["verdict"] == "allow"))
 
+        hook_event = {"session_id": "fleet-session", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                      "tool_input": {"command": "git push origin fix/checkout"}, "cwd": str(repo),
+                      "tool_use_id": "toolu_fleet_1"}
+        subprocess.run([str(BIN / "ctx"), "endpoint", "hook", "claude-code"], input=json.dumps(hook_event),
+                       capture_output=True, text=True, env=env, check=False)
+        sent = ctx("report")["activity"]
+        rows.append(("the report sends the session's activity", sent.get("accepted", 0) >= 1 and "error" not in sent))
+        blocked = api(base, "GET", "/api/endpoints/activity?status=blocked", CISO)["events"]
+        rows.append(("tower lists the blocked push in the activity stream",
+                     any(e["tool"] == "Bash" and e["status"] == "blocked" for e in blocked)))
+        usage = api(base, "GET", "/api/endpoints/usage?days=1", CISO)
+        rows.append(("usage counts the tool call", usage["totals"].get("tool_calls", 0) >= 1))
+        rows.append(("a later report sends nothing new", ctx("report")["activity"].get("sent") == 0))
+
         journal = api(base, "GET", "/api/journal?limit=200", CISO)
         kinds = {e["kind"] for e in journal["entries"]}
         rows.append(("enrollment, assignment and acknowledgement journaled",

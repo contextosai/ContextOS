@@ -249,6 +249,32 @@ enrollment, assignment, revocation and change of a device's coverage or applied 
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.
 
+### Activity across the fleet
+
+After each report an enrolled device sends Tower what its session journals recorded
+since the last batch Tower acknowledged: sessions, prompts, tool calls with their
+verdict, outcomes and holds. Batches are signed with the device key and numbered
+separately from reports; each event names its session and journal sequence and hash,
+so Tower skips what it has already seen and can cite the device's own evidence. The
+policy decides what leaves the device:
+
+```toml
+[telemetry]
+# "metadata" (default): tool names, verdicts, reason codes and operation kinds.
+# "redacted": also short previews of commands, paths and prompts, as the journal
+#             kept them (secrets already redacted; nothing when [privacy] capture
+#             is "metadata"). "off": nothing.
+activity = "metadata"
+```
+
+A tool call's status is `blocked` (denied and enforced), `asked` (sent to a person),
+`flagged` (a verdict shadow mode did not enforce, or the evaluator's suspicion at 50%
+or more) or `allowed`. Tower keeps the events in three signed journals (the fleet's,
+the device's, and one for everything not plainly allowed) and a rollup per day, so
+the console's counts never come from scanning events and its filtered views read the
+narrowest journal. Delivery is at least once: a crash after Tower appended a batch
+but before it recorded the sessions' marks can repeat events, never lose them.
+
 ## Coverage
 
 `ctx endpoint status` reports, per agent integration, its protection posture

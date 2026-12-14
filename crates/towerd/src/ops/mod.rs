@@ -7,6 +7,8 @@ use contextos_store::{AppendLog, DocumentStore};
 use crate::api::Shared;
 
 pub mod access_review;
+pub mod activity;
+mod activity_query;
 pub mod approvals;
 pub mod break_glass;
 pub mod cases;
@@ -32,6 +34,7 @@ where
 {
     Router::new()
         .merge(access_review::routes())
+        .merge(activity::routes())
         .merge(approvals::routes())
         .merge(break_glass::routes())
         .merge(cases::routes())

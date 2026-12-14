@@ -14,6 +14,7 @@ mod audit_verify;
 mod chargeback;
 mod coverage;
 mod endpoint;
+mod endpoint_activity;
 mod endpoint_approver;
 mod endpoint_args;
 mod endpoint_fleet;

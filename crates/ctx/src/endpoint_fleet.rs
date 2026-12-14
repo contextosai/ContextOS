@@ -171,7 +171,8 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
     );
     let reply = sent.map_err(Failure::Usage)?;
     let applied = apply(dir, &answer(reply)?)?;
-    Ok(json!({"reported": summary, "applied": applied}))
+    let activity = crate::endpoint_activity::push(dir, &device, &key, endpoint.policy.telemetry.activity, TIMEOUT);
+    Ok(json!({"reported": summary, "applied": applied, "activity": activity}))
 }
 
 #[cfg(test)]
