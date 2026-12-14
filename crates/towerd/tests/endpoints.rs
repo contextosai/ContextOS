@@ -30,6 +30,7 @@ fn enrollment(key: &DeviceKey, token: &str) -> Value {
         os: "macos".into(),
         version: "0.1.0".into(),
         sent_at: now(),
+        user: None,
     };
     serde_json::to_value(key.sign(ENROLL_SCHEMA, body).unwrap()).unwrap()
 }

@@ -176,13 +176,18 @@ async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
     if !fleet::fresh(e.sent_at, unix_now()) {
         return Err(unauthorized("enrollment: sent_at is outside the allowed clock skew"));
     }
-    if e.hostname.is_empty() || e.hostname.len() > 255 || e.os.len() > 64 || e.version.len() > 64 {
-        return Err(ApiError::bad("hostname, os or version is missing or too long"));
+    if e.hostname.is_empty()
+        || e.hostname.len() > 255
+        || e.os.len() > 64
+        || e.version.len() > 64
+        || e.user.as_ref().is_some_and(|u| u.is_empty() || u.len() > 128)
+    {
+        return Err(ApiError::bad("hostname, os, version or user is missing or too long"));
     }
     let device_id = fleet::device_id(&e.public_key);
     let digest = token_digest(&e.token);
     let (now, secs) = (wall_clock(), unix_now());
-    let record = json!({"public_key": e.public_key, "hostname": e.hostname, "os": e.os, "version": e.version,
+    let record = json!({"public_key": e.public_key, "hostname": e.hostname, "os": e.os, "version": e.version, "user": e.user,
         "enrolled_at": now});
     let journaled = json!({"device_id": device_id, "hostname": e.hostname, "os": e.os});
     let items = t
