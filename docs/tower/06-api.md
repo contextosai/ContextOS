@@ -702,9 +702,13 @@ reports are not.
 | `POST /api/endpoints/report` | a body signed by an enrolled device key | `{"body": {"device_id", "sequence", "sent_at", "version", "policy", "integrations", "holds", "authorizations", "profile"?, "degraded"?, "unverified"?, "health_failed"?}, "signature"}` (the last four absent when individual or empty) → `{"policy"}`: the assigned bundle while the device has not applied it |
 | `PUT /api/endpoints/policy` | operator | a signed bundle (`ctx endpoint policy sign`) that must verify under `[endpoints] policy_keys` and not have expired |
 | `POST /api/endpoints/{id}/revoke` | operator | `{"reason"}` (10+ characters); the device's reports are refused from then on |
+| `POST /api/endpoints/activity` | a body signed by an enrolled device key | `{"body": {"device_id", "sequence", "sent_at", "events": [...]}, "signature"}` under `contextos.endpoint.activity.v1`, at most 400 events → `{"accepted", "skipped"}`; events already seen (per session journal sequence) are skipped |
+| `GET /api/endpoints/usage` | viewer | `?days=30` (1–90): daily `series` and `totals` of `tool_calls`, `prompts`, `sessions`, `blocked`, `asked`, `flagged`, `workarounds`; `active_devices`; `daily_average`; per-device rows (`hostname`, counts, `agents`) by tool calls, at most 500 |
+| `GET /api/endpoints/activity` | viewer | the activity stream, newest first: `?device=`, `status=` (`notable`, `blocked`, `asked`, `flagged`, `allowed`), `kind=` (`session`, `prompt`, `tool_call`, `outcome`, `hold`, `workaround`), `session=`, `q=` (text in tool, preview, reasons, session, host), `before=`, `limit=` (≤ 200) → `{"events", "next_before", "scanned", "complete"}`; a filtered page reads at most 5,000 entries, then answers with `next_before` to continue |
 
 Signatures are Ed25519 over the body's canonical JSON under the schema
-`contextos.endpoint.enroll.v1` or `contextos.endpoint.report.v1`. Enrollment is refused
+`contextos.endpoint.enroll.v1`, `contextos.endpoint.report.v1` or
+`contextos.endpoint.activity.v1` (activity batches are numbered separately from reports). Enrollment is refused
 (`401`) unless the body is signed by the key it registers; a report is refused unless
 signed by the device's key (`401`), with `sent_at` within 300 seconds of Tower's clock
 (`401`) and `sequence` above the last accepted (`409 replayed`); a revoked device gets

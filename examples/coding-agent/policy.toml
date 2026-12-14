@@ -130,3 +130,8 @@ env_allow = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDI
 [privacy]
 # "redacted": inputs and prompts kept with secrets redacted; "metadata": digests only.
 capture = "redacted"
+
+[telemetry]
+# What an enrolled device sends Tower after each report: "metadata" (tool names,
+# verdicts, reason codes), "redacted" (also redacted previews) or "off".
+activity = "metadata"

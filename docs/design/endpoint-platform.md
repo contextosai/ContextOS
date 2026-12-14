@@ -44,6 +44,7 @@ or unavailable test is never reported as a pass.
 | Verification evidence (synthetic and live) | `verification`, ctx `endpoint_verify` | `contextos.endpoint.verification.v1` ([ADR-0011](../adr/0011-continuous-health-and-verification-evidence.md)) | `ctx endpoint verify [--live]` | `verification_tests.rs`, `scripts/endpoint-live-verify.sh` (scripted agent) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | Live verification against Claude Code itself not run in CI (needs an account); agent version and settings are read by the developer's account |
 | Continuous health | `health`, `service::monitor` | `contextos.endpoint.health.v1` | service timer, `health` verb, `ctx endpoint status`, fleet report `health_failed` | `health_tests.rs`, `protected_tests.rs`, `towerd/tests/endpoints.rs` | IMPLEMENTED_AND_VERIFIED | Lease liveness is a process id (a reused id delays the hold to the deadline); journals checked are the 200 most recent |
 | Fleet enrollment and reports | `fleet`, towerd `ops/endpoints_view` | Signed, numbered reports | `ctx endpoint enroll`, `report`; Tower `/api/endpoints` | `towerd/tests/endpoints.rs`, `examples/coding-agent/fleet.py` | IMPLEMENTED_AND_VERIFIED | Reports carry status, not each check |
+| Fleet activity | `activity`, ctx `endpoint_activity`, towerd `ops/activity`, `ops/activity_query` | `contextos.endpoint.activity.v1` signed batches; `[telemetry] activity` | `ctx endpoint report`; Tower `/api/endpoints/activity`, `/api/endpoints/usage` | `activity::tests`, `towerd/tests/activity.rs`, `examples/coding-agent/fleet.py` | IMPLEMENTED_AND_VERIFIED | At least once; the device's own account of its agent; no SIEM export of activity yet |
 | Scanner findings | ctx `scan_*` | SARIF 2.1.0, findings ledger | `ctx scan-findings` | ctx scan tests | IMPLEMENTED_AND_VERIFIED | Import only; no scanner orchestration |
 | Persistent endpoint service, local IPC | `contextos-endpoint` `service/` | Protocol v1 ([ADR-0009](../adr/0009-endpoint-service.md)) | `ctx endpoint serve`, `service`; hooks as clients | `service::tests` (parity, roles, replay, limits, restart, concurrency), `service_wire` fuzz target, `scripts/endpoint-crossuser.sh` (Linux) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | The hook is still the `ctx` process; administering the trusted files is done as the service's user directly; no Windows transport |
 | Protected endpoint state | `service::state`, `operator`, `service::verbs`, `store` | [ADR-0010](../adr/0010-protected-endpoint-state.md) | `ctx endpoint serve` under `managed`; executor and operator commands through the service | `protected_tests.rs`, `migration_tests.rs`, `scripts/endpoint-crossuser.sh` (Linux, across real users) | IMPLEMENTED_BUT_PARTIALLY_VERIFIED | Cross-user checks on Linux only (macOS single-user); not protected from root or the service's user; `individual` state stays the developer's |
@@ -179,6 +180,12 @@ the capability matrix generated from it. Add Codex next, against its current off
 hook contract, then Cursor. Gate per agent as in the matrix above.
 
 ### P1.5: Tower posture and endpoint telemetry
+
+Progress: activity export is implemented. Journal entries (sessions, prompts, tool
+calls with verdict and status, outcomes, holds) go to Tower in signed, numbered
+batches after each report, filtered by `[telemetry] activity`; Tower keeps signed
+fleet, device and notable journals and daily rollups. Remaining: every posture check
+in reports, the full event vocabulary (dispatched, reconciled), SIEM sinks.
 
 Reports carry every posture check, not just the status, so Tower can answer which
 controls were verified on which devices; coverage is never inferred for devices that

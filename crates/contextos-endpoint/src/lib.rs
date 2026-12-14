@@ -5,6 +5,7 @@
 //! means ([`observation`], [`analyze`]), finds the secrets it would move
 //! ([`secrets`]) and decides it against the organization's policy.
 
+pub mod activity;
 pub mod analyze;
 #[cfg(test)]
 mod analyzer_gaps_tests;

@@ -5,6 +5,13 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Coding-agent activity across the fleet: after each report an enrolled endpoint sends
+  Tower signed batches of what its session journals recorded (sessions, prompts, tool
+  calls with verdict and status, outcomes, holds), under a new `[telemetry] activity`
+  policy setting (`metadata` by default, `redacted`, `off`). Tower keeps them in
+  signed fleet, device and notable journals with daily rollups, and serves
+  `GET /api/endpoints/usage` and `GET /api/endpoints/activity` (threat T122).
+
 ## 0.1.0-alpha.27 - 2026-12-14
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.27.md) cover the release gate,

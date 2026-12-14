@@ -389,6 +389,9 @@ pub struct Policy {
     pub approvals: Approvals,
     #[serde(default, skip_serializing_if = "crate::service::ServiceConfig::is_default")]
     pub service: crate::service::ServiceConfig,
+    /// What the device exports to Tower (see [`crate::activity`]).
+    #[serde(default, skip_serializing_if = "crate::activity::TelemetryConfig::is_default")]
+    pub telemetry: crate::activity::TelemetryConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
