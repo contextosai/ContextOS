@@ -130,6 +130,19 @@ env_allow = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDI
 # operations = ["git_push"]
 # targets = ["origin/*"]
 
+# How much of the machine a command the executor runs may use. CPU time is the
+# kernel's limit per process and the priority a nice value (0-19); process count and
+# resident memory cover the command and all it starts, measured every 250 ms, and a
+# command over them is killed (its outcome unknown, like a timeout).
+# [executor.limits]
+# max_processes = 64
+# max_memory_mb = 4096
+# max_cpu_seconds = 600
+# cpu_priority = 10
+# [[executor.limits.tools]]   # a program's own limits, replacing those above
+# program = "cargo"
+# max_memory_mb = 16384
+
 [privacy]
 # "redacted": inputs and prompts kept with secrets redacted; "metadata": digests only.
 capture = "redacted"
