@@ -27,6 +27,13 @@ minor versions may break APIs and every break is listed.
   reports per category the open count, worst severity and affected devices;
   `?format=markdown` exports one finding as a report. Console: Coding agents →
   Findings.
+- Coding-agent policy lifecycle in Tower: drafts are TOML that Tower validates and
+  versions (with a line diff in the console); a bundle signed outside Tower is
+  uploaded as a release and linked to the draft version it carries; publishing, with a
+  note, makes a release the fleet's policy or assigns it to listed devices ahead of the
+  fleet's (`/api/endpoints/policy-drafts`, `/api/endpoints/policies`). Each release
+  lists its publications and how many assigned devices applied it. Console: **Coding
+  agents → Policy**. Tower still never signs.
 
 - Workarounds after a refusal: a session remembers the calls it refused (denied or
   sent for approval) for fifteen minutes, and journals a `workaround` event with its
