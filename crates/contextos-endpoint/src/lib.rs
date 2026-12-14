@@ -51,6 +51,7 @@ pub mod observation;
 pub mod observe;
 pub mod operator;
 pub mod paths;
+pub mod pause;
 pub mod policy;
 pub mod posture;
 #[cfg(test)]

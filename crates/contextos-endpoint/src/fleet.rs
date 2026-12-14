@@ -117,6 +117,9 @@ pub struct Report {
     /// What ContextOS itself used since the previous report (see [`crate::resources`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resources: Option<crate::resources::Resources>,
+    /// A pause in force: who paused protection, until when and why (see [`crate::pause`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused: Option<crate::pause::Pause>,
 }
 
 /// A message and the base64 Ed25519 signature over its domain digest.
@@ -337,6 +340,7 @@ mod tests {
             repairs: Vec::new(),
             mcp_servers: Vec::new(),
             resources: None,
+            paused: None,
         }
     }
 

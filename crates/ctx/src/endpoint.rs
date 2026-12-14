@@ -164,6 +164,8 @@ fn run(command: EndpointCommand) -> Result<Value, Failure> {
         | EndpointCommand::Approve { .. }
         | EndpointCommand::Holds
         | EndpointCommand::Recover
+        | EndpointCommand::Pause { .. }
+        | EndpointCommand::Resume
         | EndpointCommand::Reconcile { .. } => unreachable!("handled in endpoint_operator"),
         EndpointCommand::Check {
             command,

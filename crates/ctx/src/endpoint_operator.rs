@@ -1,4 +1,4 @@
-//! `ctx endpoint authorize|revoke|approve|holds|recover|reconcile`: what a person
+//! `ctx endpoint authorize|revoke|approve|holds|recover|reconcile|pause|resume`: what a person
 //! does to the endpoint's state.
 //!
 //! With the endpoint service running, each goes through it: the service owns the
@@ -99,6 +99,23 @@ pub(crate) fn run(command: EndpointCommand, store: &Store) -> Result<Result<Valu
             endpoint().migrate_legacy().map_err(Failure::Usage)?;
             let recovered = store.recover(now()).map_err(Failure::Usage)?;
             Ok(json!({"holds": store.holds(), "operations": store.operations(), "recovered": recovered}))
+        })(),
+        EndpointCommand::Pause { minutes, reason } => (|| {
+            if let Some(answer) = ask(Verb::Pause, json!({"minutes": minutes, "reason": reason}))? {
+                return Ok(answer);
+            }
+            let endpoint = endpoint();
+            contextos_endpoint::pause::start(&store.dir, &endpoint.policy, minutes, &reason, &user(), now())
+                .map(|pause| json!({"paused": pause}))
+                .map_err(Failure::Usage)
+        })(),
+        EndpointCommand::Resume => (|| {
+            if let Some(answer) = ask(Verb::Resume, Value::Null)? {
+                return Ok(answer);
+            }
+            contextos_endpoint::pause::end(&store.dir, &endpoint().policy, now())
+                .map(|ended| json!({"resumed": ended}))
+                .map_err(Failure::Usage)
         })(),
         EndpointCommand::Recover => (|| {
             if let Some(answer) = ask(Verb::Sweep, Value::Null)? {

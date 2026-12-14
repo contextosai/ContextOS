@@ -351,6 +351,27 @@ stands in for its CPU time (reported as an upper bound, `cpu_estimated`). The
 service (`ctx endpoint serve`) is sampled with `ps`. Tower keeps a daily rollup per
 device and shows the fleet's average over time under **Coding agents → Resource
 use** (`GET /api/endpoints/resources`).
+### Pausing protection
+
+An organization can let developers pause enforcement for a while, for an emergency
+or to unblock work the policy gets wrong, by publishing a policy with
+
+```toml
+[pause]
+allowed = true
+max_minutes = 60
+```
+
+`ctx endpoint pause --minutes 30 --reason "…"` (through the endpoint service when it
+runs; a service's `agent` users may call it) records the pause in the state
+directory, and `ctx endpoint resume` ends it. While a pause is in force the endpoint
+runs the policy in shadow mode: every decision is still made and journaled, nothing
+is enforced. A pause has no effect when the policy does not allow it, when it would
+outlast `max_minutes`, while Tower has suspended coding agents on the device, or when
+the policy is invalid. Each report carries the pause, so Tower journals
+`protection_paused` (with who, until when and why) and `protection_resumed`, and the
+device is listed as "protection paused". The setting is part of the signed policy, so
+it is changed by publishing a policy from Tower, like any other.
 
 ### Drift, repair and health events
 

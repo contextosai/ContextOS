@@ -45,6 +45,10 @@ pub enum Verb {
     Authorize,
     /// Releases a hold with what a person found.
     Reconcile,
+    /// Pauses enforcement, if the policy allows it (see [`crate::pause`]).
+    Pause,
+    /// Ends a pause.
+    Resume,
 }
 
 /// Who may call a verb. Roles are granted to operating-system users in
@@ -65,7 +69,7 @@ impl Verb {
     pub fn role(self) -> Role {
         match self {
             Self::Health => Role::Peer,
-            Self::Hook | Self::ExecBegin | Self::ExecEnd => Role::Agent,
+            Self::Hook | Self::ExecBegin | Self::ExecEnd | Self::Pause | Self::Resume => Role::Agent,
             Self::Revoke | Self::Reviews | Self::Approve | Self::Authorize => Role::Approver,
             Self::Holds | Self::Reconcile => Role::Reconciler,
             Self::Sweep | Self::Reload | Self::Shutdown => Role::Admin,
