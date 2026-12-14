@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest";
-import { activityQuery, byAttention, bySeverity, findingsQuery, type EndpointFindingRow, connection, describe, describeEvent, eventTone, filterDevices, type ActivityEvent, type EndpointRow, type HealthEvent } from "./endpoints";
+import { activityQuery, byAttention, bySeverity, findingsQuery, mergeToml, type EndpointFindingRow, connection, describe, describeEvent, eventTone, filterDevices, type ActivityEvent, type EndpointRow, type HealthEvent } from "./endpoints";
 
 const row = (over: Partial<EndpointRow>): EndpointRow => ({
   id: "dev_1",
@@ -75,5 +75,11 @@ group("endpoints", () => {
     const rows = [f("a", "medium", "2026-12-14T10:00:00Z"), f("b", "critical", "2026-12-13T10:00:00Z"), f("c", "medium", "2026-12-14T11:00:00Z")];
     expect(bySeverity(rows).map((r) => r.id)).toEqual(["b", "c", "a"]);
     expect(findingsQuery({ status: "open", category: "" })).toBe("/api/endpoints/findings?status=open&limit=500");
+  });
+
+  it("merges suggested TOML by table", () => {
+    expect(mergeToml(['mode = "enforce"', '[rules]\npublish = "ask"', '[git]\nskip_hooks = "deny"', '[rules]\ndynamic_code = "ask"'])).toBe(
+      'mode = "enforce"\n\n[rules]\npublish = "ask"\ndynamic_code = "ask"\n\n[git]\nskip_hooks = "deny"',
+    );
   });
 });

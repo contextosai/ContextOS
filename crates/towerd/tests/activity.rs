@@ -274,5 +274,13 @@ async fn activity_is_ingested_counted_and_queried() {
         None,
     )
     .await;
-    let _ = report;
+    assert!(report.to_string().contains("secret_egress"));
+
+    // Suggestions read the same activity.
+    let (status, s) = call(&base, "GET", "/api/endpoints/suggestions?days=7", "viewer", None).await;
+    assert_eq!(status, 200, "{s}");
+    assert!(
+        s["complete"].as_bool().unwrap() && s["scanned"].as_u64().unwrap() >= 1,
+        "{s}"
+    );
 }

@@ -249,6 +249,15 @@ enrollment, assignment, revocation and change of a device's coverage or applied 
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.
 
+### Policy suggestions
+
+Tower reads the fleet's notable activity and proposes changes with their evidence:
+enforce a shadow-mode policy (and what that would have interrupted per device and
+day), ask instead of refuse for a rule behind most of it, relax a rule that keeps
+sending calls to a person if those approvals are routine, and tell agents, in the
+repository's agent instructions, what keeps being refused. Nothing is applied: a
+person merges, signs and assigns the policy.
+
 ### Risk findings
 
 Tower turns refused, flagged and workaround activity into findings, one per device,
