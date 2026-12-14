@@ -261,6 +261,7 @@ mod tests {
             unverified: Vec::new(),
             health_failed: health.iter().map(|s| (*s).to_owned()).collect(),
             repairs: Vec::new(),
+            mcp_servers: Vec::new(),
         }
     }
 

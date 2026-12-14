@@ -28,6 +28,7 @@ import { NotFound } from "./pages/NotFound";
 import { Endpoints } from "./pages/Endpoints";
 import { EndpointDevice } from "./pages/EndpointDevice";
 import { EndpointActivity } from "./pages/EndpointActivity";
+import { EndpointInventory } from "./pages/EndpointInventory";
 import { EndpointFindings } from "./pages/EndpointFindings";
 import { EndpointFindingPage } from "./pages/EndpointFindingPage";
 import { EndpointSuggestions } from "./pages/EndpointSuggestions";
@@ -71,6 +72,7 @@ const router = createBrowserRouter(
         { path: "fleet", element: <Fleet /> },
         { path: "endpoints", element: <Endpoints /> },
         { path: "endpoints/activity", element: <EndpointActivity /> },
+        { path: "endpoints/inventory", element: <EndpointInventory /> },
         { path: "endpoints/findings", element: <EndpointFindings /> },
         { path: "endpoints/findings/:id", element: <EndpointFindingPage /> },
         { path: "endpoints/suggestions", element: <EndpointSuggestions /> },

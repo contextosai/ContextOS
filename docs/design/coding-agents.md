@@ -273,6 +273,14 @@ policy. Each release lists its publications and how many of the devices assigned
 have applied it ("3 of 4 applied"). `PUT /api/endpoints/policy` uploads and publishes
 to the fleet in one step.
 
+Each report also lists the MCP servers the device's agents are configured with:
+Claude Code's (the user's and each project's), Cursor's and Codex's, by name, scope,
+transport, the program or host it uses, a package name when a launcher such as `npx`
+names one, the configuration fingerprint and its pin status. Arguments, environment
+and header values and project paths stay on the device. Tower groups them into the
+fleet's AI inventory, where a server configured differently on two machines, or
+drifted from its pin, stands out.
+
 `mode = "shadow"` records every decision in the session journal without enforcing it:
 the first rollout step, to measure false blocks before enforcing.
 

@@ -9,6 +9,11 @@ minor versions may break APIs and every break is listed.
   coding-agent risk finding at or above `min_severity` (default `high`) opens,
   escalates or reopens, delivered at least once from Tower's journal with a cursor
   per webhook. `examples/notify/relay.py` posts them to Slack and PagerDuty.
+- AI inventory: endpoint reports list the MCP servers Claude Code, Cursor and Codex
+  are configured with (name, scope, transport, program or host, package, fingerprint,
+  pin status; never arguments, environment, headers or project paths), and
+  `GET /api/endpoints/inventory` groups them across the fleet, counting devices,
+  distinct configurations and pin states. Console: **Coding agents → Inventory**.
 
 - Policy suggestions from activity: `GET /api/endpoints/suggestions` reads the
   fleet's notable coding-agent activity of the last 1–90 days and proposes enforcing
