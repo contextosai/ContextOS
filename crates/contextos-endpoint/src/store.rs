@@ -202,6 +202,9 @@ pub struct SessionState {
     /// MCP configuration fingerprints seen at session start.
     #[serde(default)]
     pub mcp: Vec<(String, String)>,
+    /// Calls refused in the last minutes, to recognize a way around them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused: Vec<crate::workaround::Refused>,
 }
 
 impl SessionState {

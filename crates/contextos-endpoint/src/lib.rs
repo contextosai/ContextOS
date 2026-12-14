@@ -62,6 +62,7 @@ pub mod store;
 pub mod system;
 pub mod system_files;
 pub mod verification;
+pub mod workaround;
 
 /// The analyzer version recorded in every observation's provenance.
 pub const ANALYZER_VERSION: &str = concat!("contextos-endpoint/", env!("CARGO_PKG_VERSION"));
