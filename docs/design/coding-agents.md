@@ -320,7 +320,9 @@ resolved or dismissed it and why. New activity reopens a resolved finding. With
 Tower's intelligence on, Claude can draft an analysis of a finding; the draft
 changes nothing. `[[endpoints.alerts]]` webhooks are told, signed, when a finding at
 or above their severity opens, escalates or reopens, so a team hears of it in Slack
-or PagerDuty (through `examples/notify/relay.py`) without watching the console.
+(directly, with `format = "slack"`, as each arrives or as a digest every
+`digest_minutes`) or PagerDuty (through `examples/notify/relay.py`) without watching
+the console.
 
 ### Workarounds after a refusal
 
