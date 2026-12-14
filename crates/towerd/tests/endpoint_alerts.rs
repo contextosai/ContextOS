@@ -115,7 +115,7 @@ async fn a_high_finding_is_alerted_once_signed_and_retried() {
     );
     let (base, t) = tower(&rt, &extra).await;
     let secret = "s".repeat(32);
-    let alerts = Alerts::new(&t.config.endpoints.alerts, &|_| Some(secret.clone())).unwrap();
+    let alerts = Alerts::new(&t.config.endpoints.alerts, &|_| Some(secret.clone()), true).unwrap();
     let key = DeviceKey::from_seed([5; 32]);
     enroll(&base, &key).await;
     // The first tick starts the webhook at the journal's head: no history.
@@ -163,4 +163,51 @@ async fn a_high_finding_is_alerted_once_signed_and_retried() {
     let more = vec![event("s1", 2, "tool_call", Some(Status::Blocked), Some("Bash"))];
     call(&base, "POST", "/api/endpoints/activity", "", Some(batch(&key, 2, more))).await;
     assert_eq!(alerts.tick(&t).await, 0);
+}
+
+#[tokio::test]
+async fn slack_gets_one_digest_per_window_unsigned() {
+    let (url, received) = receiver().await;
+    let rt = runtime(&[]).await;
+    let extra = "[endpoints]\n[[endpoints.alerts]]\nid = \"slack\"\nformat = \"slack\"\nurl_env = \"SLACK_URL\"\nmin_severity = \"high\"\ndigest_minutes = 60\n";
+    let (base, t) = tower(&rt, extra).await;
+    let alerts = Alerts::new(&t.config.endpoints.alerts, &|_| Some(url.clone()), true).unwrap();
+    let key = DeviceKey::from_seed([6; 32]);
+    enroll(&base, &key).await;
+    assert_eq!(alerts.tick(&t).await, 0, "starts at the head");
+    let events = vec![
+        event("s1", 1, "tool_call", Some(Status::Blocked), Some("Bash")),
+        event("s2", 2, "tool_call", Some(Status::Blocked), Some("Bash")),
+    ];
+    let (status, _) = call(
+        &base,
+        "POST",
+        "/api/endpoints/activity",
+        "",
+        Some(batch(&key, 1, events)),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let sent = alerts.tick(&t).await;
+    assert!(sent >= 1, "one digest carrying the alerts");
+    // The next window has not begun: nothing more, even with new findings.
+    let more = vec![event("s3", 3, "tool_call", Some(Status::Blocked), Some("Bash"))];
+    call(&base, "POST", "/api/endpoints/activity", "", Some(batch(&key, 2, more))).await;
+    assert_eq!(alerts.tick(&t).await, 0);
+    let got = received.lock().unwrap().0.clone();
+    assert_eq!(got.len(), 1, "one message");
+    let (sig, body) = &got[0];
+    assert!(sig.is_empty(), "Slack is not signed");
+    let message: Value = serde_json::from_str(body).unwrap();
+    let text = message["text"].as_str().unwrap();
+    assert!(
+        text.contains("coding-agent risk") && text.contains("in the last 60 min"),
+        "{text}"
+    );
+    assert!(
+        message["blocks"][1]["text"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("`laptop-7`")
+    );
 }

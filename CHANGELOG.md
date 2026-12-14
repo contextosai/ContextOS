@@ -11,6 +11,10 @@ minor versions may break APIs and every break is listed.
   like a timeout), `max_cpu_seconds` (the kernel's limit) and `cpu_priority` (nice),
   with `[[executor.limits.tools]]` overrides per program. A policy without them
   keeps its digest.
+- Slack risk alerts: `[[endpoints.alerts]]` with `format = "slack"` posts to a Slack
+  incoming webhook directly (URL from `url_env`), one message per alert or, with
+  `digest_minutes`, one digest per window; digests also work for CloudEvents
+  (`io.contextos.endpoint_finding.digest`).
 - Risk alerts: `[[endpoints.alerts]]` webhooks receive a signed CloudEvent when a
   coding-agent risk finding at or above `min_severity` (default `high`) opens,
   escalates or reopens, delivered at least once from Tower's journal with a cursor

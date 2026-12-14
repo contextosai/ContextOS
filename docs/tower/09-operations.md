@@ -132,14 +132,35 @@ outbox: each webhook's cursor (`endpoint-alerts/<id>`) moves past an entry once 
 delivered, so nothing is lost while attempts last and receivers drop duplicates by
 event `id`. A new webhook starts at the journal's head. At most 8.
 
+With `format = "slack"` Tower posts to a Slack incoming webhook itself, no relay:
+one message per alert ("*Critical* risk opened on `dev-3`: … Open in Tower"), or with
+`digest_minutes` one message per window counting the alerts by severity and listing
+up to 20. A Slack webhook URL is its own secret, so it is read from `url_env`; Slack
+does not check signatures, so `secret_env` is refused there. `digest_minutes` also
+works with CloudEvents: one `io.contextos.endpoint_finding.digest` event whose
+`data.alerts` lists each alert.
+
+```toml
+[[endpoints.alerts]]
+id = "security-slack"
+format = "slack"
+url_env = "SLACK_RISK_WEBHOOK_URL"
+min_severity = "high"
+digest_minutes = 60
+link_template = "https://tower.example.com/tower/endpoints/findings/{finding_id}"
+```
+
 | Key | Default | Meaning |
 |---|---|---|
 | `id` | required | Names the cursor and log lines |
-| `url` | required | HTTPS (HTTP on loopback only with `development = true`) |
-| `secret_env` | required | Environment variable holding the signing secret (32+ bytes); Tower refuses to start without it |
+| `format` | `"cloudevents"` | `cloudevents` (signed) or `slack` (a Slack incoming webhook) |
+| `url` | one of `url`, `url_env` | HTTPS (HTTP on loopback only with `development = true`) |
+| `url_env` | one of `url`, `url_env` | Environment variable holding the HTTPS URL, for one that is itself a secret (Slack's) |
+| `secret_env` | required for `cloudevents` | Environment variable holding the signing secret (32+ bytes); Tower refuses to start without it. Not with `slack` |
+| `digest_minutes` | unset | Send the alerts of each window of this many minutes (1–1440) together |
 | `min_severity` | `"high"` | `low`, `medium`, `high` or `critical` |
 | `link_template` | unset | Link to the finding with `{finding_id}` replaced, e.g. `https://tower.example.com/tower/endpoints/findings/{finding_id}` |
-| `max_attempts` | `12` | Attempts per alert (one every 5 seconds) before it is given up and logged |
+| `max_attempts` | `12` | Attempts per alert or digest (one every 5 seconds) before it is given up and logged |
 
 ### `[collector]`
 
