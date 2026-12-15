@@ -5,6 +5,18 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+## 0.1.0-alpha.28 - 2026-12-15
+
+[Upgrade notes](docs/releases/v0.1.0-alpha.28.md) cover the upgrade order (Tower,
+then endpoints, then policies using the new sections), activity telemetry and
+Slack alerts.
+
+Coding-agent governance across a fleet: activity, findings, suggestions and the
+policy lifecycle in Tower; Codex and Cursor; agent allow lists, execution limits,
+pausing and an AI inventory on the endpoint.
+
+- Fixed: the endpoint service answers requests in flight, a shutdown's own reply
+  among them, before it stops; a caller could read a closed connection.
 - Per-platform agent lists: `[agents.platforms.<os>]` (`macos`, `linux`,
   `windows`) gives a platform its own `allowed` or `blocked` coding agents in place of
   the general `[agents]` lists.

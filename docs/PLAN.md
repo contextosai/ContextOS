@@ -184,6 +184,7 @@ Each slice lands with tests, docs and passing `cargo fmt --check`, `cargo clippy
 | 105 Provider coverage | done (alpha.27) — [provider reconciliation](COVERAGE.md) for tools and models with Markdown summaries and a CI exit code |
 | 106 Incident simulation | done (alpha.27) — [workload drill](../examples/evaluation-loop/README.md) with policy activation, report tampering, quarantine, recovery and duplicate-provider detection |
 | 107 Enterprise interoperability | done (alpha.27) — [live OPA and Envoy](../integrations/opa-envoy/README.md) in front of ContextOS preflight and governed dispatch |
+| 108 Coding-agent fleet governance | done (alpha.28) — [fleet activity, findings, suggestions and policy lifecycle](design/coding-agents.md) in Tower; Codex and Cursor; agent allow lists per platform, execution limits, bounded pausing, AI inventory and resource use on the endpoint; users page and Slack alerts |
 | Next | Shared limits at payment scale (balances from the system of record, ledger rollover, several guarantees per capability, HA and partition drills, compensation after a run ends) only once design partners confirm the need; see `research/design-partner-kit.md` |
 
 ## Non-negotiables carried from the spec
