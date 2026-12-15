@@ -47,11 +47,12 @@ export function Endpoints() {
         title="Coding agents"
         sub="Developer machines running coding agents under ContextOS: how they are protected, what their agents did in the last 30 days, and which need attention."
         actions={
-          <div className="row">
+          <div className="row wrap">
             <Link to="/endpoints/findings">Findings →</Link>
             <Link to="/endpoints/suggestions">Suggestions →</Link>
             <Link to="/endpoints/enrollment">Enrollment →</Link>
             <Link to="/endpoints/policies">Policy →</Link>
+            <Link to="/endpoints/rollouts">Rollouts →</Link>
             <Link to="/endpoints/inventory">Inventory →</Link>
             <Link to="/endpoints/activity">Activity →</Link>
             <Link to="/endpoints/resources">Resource use →</Link>

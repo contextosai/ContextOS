@@ -7,6 +7,7 @@ import { facets, recoverable, resolvable, urgency, waited } from "../lib/inbox";
 import type { Inbox as InboxData, InboxItem } from "../lib/types";
 import { openAction } from "../components/actions";
 import { RecoveryHistory } from "../components/RecoveryHistory";
+import { RolloutWork } from "../components/RolloutWork";
 import { releaseReason } from "../components/ReleaseRefusals";
 import { Badge, Card, Empty, ErrorNote, Id, JsonView, Kpi, PageHead } from "../components/ui";
 
@@ -119,6 +120,8 @@ export function Inbox() {
         sub="Review escalations and missing outcomes, oldest first. Only an independent operator can release a quarantined workload after a fresh measurement."
       />
       <ErrorNote error={error} />
+      {data?.rollout_unavailable && <div className="banner warn">Policy rollout status unavailable. Check the fleet registry.</div>}
+      {data?.rollout && <RolloutWork work={data.rollout} />}
       {failing.map((s) => (
         <div key={s.source} className="banner bad">
           <strong>{s.source}</strong>
@@ -134,7 +137,7 @@ export function Inbox() {
           </div>
         ))}
       <div className="grid kpis">
-        <Kpi label="Open" value={data?.open ?? "—"} plane="decision" />
+        <Kpi label="Open escalations" value={data?.open ?? "—"} plane="decision" />
         <Kpi label="Waiting over a day" value={overdue} plane="decision" alert={overdue > 0} />
         <Kpi label="Runtimes read" value={data ? `${data.sources.length - failing.length}/${data.sources.length}` : "—"} plane="trust" alert={failing.length > 0} />
       </div>
@@ -160,7 +163,7 @@ export function Inbox() {
       )}
       {list.length === 0 ? (
         <Card>
-          <Empty title={items.length ? "Nothing matches" : "Nothing is waiting on a person"}>
+          <Empty title={items.length ? "Nothing matches" : "No open runtime escalations"}>
             {items.length ? "Clear the filters to see every open escalation." : "Escalations appear here when policy hands a call to a human."}
           </Empty>
         </Card>

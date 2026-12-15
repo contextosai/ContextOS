@@ -64,7 +64,7 @@ export function Shell() {
       "Decide",
       [
         { to: "/guardrails", label: "Guardrails", plane: "context" },
-        { to: "/inbox", label: "Inbox", plane: "decision", count: inbox?.open },
+        { to: "/inbox", label: "Inbox", plane: "decision", count: (inbox?.open ?? 0) + (inbox?.rollout ? 1 : 0) },
         { to: "/approvals", label: "Approvals", plane: "decision" },
         { to: "/waivers", label: "Waivers", plane: "decision", count: pendingWaivers },
         { to: "/ask", label: "Ask Tower", plane: "intelligence" },
@@ -186,6 +186,7 @@ function ThemeToggle() {
 }
 
 const PAGES: [string, string][] = [
+  ["Coding-agent policy rollouts", "/endpoints/rollouts"],
   ["Posture", "/"],
   ["Agents", "/agents"],
   ["Inventory: agents, tools, models, owners", "/inventory"],

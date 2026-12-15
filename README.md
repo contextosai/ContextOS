@@ -145,6 +145,10 @@ This check is advisory and reserves no capacity.
    each agent, review approvals and spending, and stop new actions during an
    [incident](docs/INCIDENT.md). Compare signed records with [provider activity](docs/COVERAGE.md)
    to find gaps in coverage.
+5. **Change coding-agent policies safely.** [Pilot a signed release](docs/tower/10-policy-rollouts.md)
+   on selected developer machines, require independent review, and check
+   device health before publishing to the fleet. Try a failed pilot and
+   rollback locally with `cargo run -p towerd --example rollout_drill`.
 
 ## Reference
 

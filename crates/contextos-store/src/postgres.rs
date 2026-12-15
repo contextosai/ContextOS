@@ -6,7 +6,7 @@ use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::{PgPool, PgPoolOptions};
 
-use crate::{DocKey, DocumentStore, StoreError, Versioned, decode, encode};
+use crate::{DocKey, DocumentStore, Encoded, StoreError, Versioned, decode};
 
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_documents.sql"),
@@ -130,7 +130,7 @@ impl DocumentStore for PostgresStore {
     }
 
     async fn create(&self, key: &DocKey, body: &Value) -> Result<Versioned, StoreError> {
-        let (text, digest) = encode(body)?;
+        let Encoded { text, digest } = Encoded::document(key, body)?;
         let inserted = sqlx::query(
             "INSERT INTO contextos_documents (tenant_id, kind, id, revision, body, digest) VALUES ($1, $2, $3, 1, $4, $5) \
              ON CONFLICT (tenant_id, kind, id) DO NOTHING RETURNING revision",
@@ -162,7 +162,7 @@ impl DocumentStore for PostgresStore {
         expected_revision: u64,
         body: &Value,
     ) -> Result<Versioned, StoreError> {
-        let encoded = crate::Encoded::of(body)?;
+        let encoded = Encoded::document(key, body)?;
         let digest = encoded.digest.clone();
         let revision = self
             .compare_and_swap_encoded(key, expected_revision, body.clone(), encoded)
@@ -215,7 +215,7 @@ impl DocumentStore for PostgresStore {
         first: (&DocKey, u64),
         second: Option<(&DocKey, u64)>,
     ) -> Result<u64, StoreError> {
-        let (text, digest) = encode(body)?;
+        let Encoded { text, digest } = Encoded::document(key, body)?;
         let (guard, guard_revision) = first;
         let (policy, policy_revision) = second.unwrap_or(first);
         // Hold the guard row against concurrent updates through this statement.

@@ -2,7 +2,7 @@
 // the reason Tower signs into its journal, and makes the person type the target for
 // wide or irreversible actions. towerd checks the role and separation of duties again.
 
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, can, useMe } from "../lib/api";
 
@@ -110,6 +110,15 @@ function ActionDialog({ spec }: { spec: ActionSpec }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const allowed = can(me, spec.role);
+  const dialog = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const previous = document.activeElement;
+    dialog.current?.querySelector<HTMLElement>("input, textarea, select, button:not([hidden])")?.focus();
+    return () => {
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && closeAction();
@@ -142,7 +151,16 @@ function ActionDialog({ spec }: { spec: ActionSpec }) {
 
   return (
     <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && closeAction()}>
-      <div className={`dialog ${spec.wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={spec.title}>
+      <div ref={dialog} className={`dialog ${spec.wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={spec.title}
+        onKeyDown={(e) => {
+          if (e.key !== "Tab") return;
+          const controls = e.currentTarget.querySelectorAll<HTMLElement>("input, textarea, select, button:not([hidden]):enabled");
+          const first = controls[0], last = controls[controls.length - 1];
+          if (e.target === (e.shiftKey ? first : last)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first)?.focus();
+          }
+        }}>
         <div className="dialog-head">
           <h2>{spec.title}</h2>
         </div>

@@ -350,6 +350,15 @@ pub struct EndpointsConfig {
     /// An endpoint not heard from for this long is listed as stale.
     #[serde(default = "default_stale_minutes")]
     pub stale_after_minutes: u64,
+    /// Restrict assignment to reviewed fleet rollouts.
+    #[serde(default)]
+    pub require_rollout: bool,
+    /// Minimum span of healthy pilot reports before promotion.
+    #[serde(default = "default_observation")]
+    pub rollout_observation_seconds: u64,
+    /// Require protected integrations and no unverified guarantees for pilots.
+    #[serde(default)]
+    pub rollout_require_protected: bool,
     /// Webhooks told of risk findings (`[[endpoints.alerts]]`, see `endpoint_alerts`).
     #[serde(default)]
     pub alerts: Vec<crate::endpoint_alerts::AlertWebhook>,
@@ -360,6 +369,9 @@ impl Default for EndpointsConfig {
         Self {
             policy_keys: Vec::new(),
             stale_after_minutes: default_stale_minutes(),
+            require_rollout: false,
+            rollout_observation_seconds: default_observation(),
+            rollout_require_protected: false,
             alerts: Vec::new(),
         }
     }
@@ -367,6 +379,10 @@ impl Default for EndpointsConfig {
 
 fn default_stale_minutes() -> u64 {
     24 * 60
+}
+
+fn default_observation() -> u64 {
+    1800
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -412,6 +428,11 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), ConfigError> {
+        if self.endpoints.rollout_observation_seconds > 604_800 {
+            return Err(ConfigError::Invalid(
+                "rollout_observation_seconds exceeds 7 days".into(),
+            ));
+        }
         crate::endpoint_alerts::check(&self.endpoints.alerts, self.server.development).map_err(ConfigError::Invalid)?;
         let mut ids = std::collections::BTreeSet::new();
         for source in &self.sources {

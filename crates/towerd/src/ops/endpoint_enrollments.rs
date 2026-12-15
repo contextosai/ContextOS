@@ -130,6 +130,7 @@ async fn issue<S: DocumentStore, L: AppendLog>(
         .unwrap_or_else(|| "https://tower.example.internal".into());
     check_url(&tower)?;
     if let Some(digest) = &b.release {
+        super::endpoint_rollouts::direct_allowed(&t.config.endpoints)?;
         let items = registry(&t).await?;
         let r = &items["releases"][digest];
         if !r.is_object() {
@@ -156,6 +157,9 @@ async fn issue<S: DocumentStore, L: AppendLog>(
         "uses": uses, "release": b.release, "agents": agents});
     t.records
         .change(COLLECTION, "endpoint_enrollment_issued", journaled, &now, |items| {
+            if b.release.is_some() {
+                super::endpoint_rollouts::idle(items)?;
+            }
             enrollments(items).insert(id.clone(), record.clone());
             Ok(())
         })

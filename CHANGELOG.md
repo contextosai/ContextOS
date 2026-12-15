@@ -5,6 +5,19 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+- Tower now supports [reviewed endpoint policy rollouts](docs/tower/10-policy-rollouts.md).
+  Preview the signed changes, link a ticket, get an independent risk decision,
+  observe a pilot, promote to the fleet or roll back, and download the change
+  record. The Inbox routes reviews and delivery checks by role. During a
+  rollout, enrollment tokens can only enroll devices into the fleet default.
+  Set `[endpoints] require_rollout = true` on every replica to require
+  this workflow. Migrate device pins and release-specific enrollment tokens
+  before enabling it. Direct publishing remains available by default.
+- Tower shows endpoint registry usage and warns at 80% of either limit.
+  Its storage budget is now 16 MiB and 500,000 JSON values. Upgrade all
+  replicas together. Older versions cannot write registries above 1 MiB
+  or 10,000 values. Individual signed records keep their existing limits.
+
 ## 0.1.0-alpha.28 - 2026-12-15
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.28.md) cover the upgrade order (Tower,

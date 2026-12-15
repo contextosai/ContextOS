@@ -16,6 +16,7 @@ use contextos_contract::canonical::{CanonicalError, canonicalize, sha256_text};
 use contextos_kernel::TransitionResult;
 use serde_json::Value;
 
+mod document;
 pub mod memory;
 #[cfg(feature = "postgres")]
 pub mod postgres;

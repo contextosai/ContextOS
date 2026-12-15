@@ -357,6 +357,8 @@ export interface WorkloadRecovery {
 }
 
 export interface Inbox {
+  rollout?: import("./endpointRollouts").Work | null;
+  rollout_unavailable?: boolean;
   recoveries?: WorkloadRecovery[];
   open: number;
   items: InboxItem[];

@@ -157,7 +157,13 @@ async fn list<S: DocumentStore, L: AppendLog>(
     drop(fleet);
     inbox::sort(&mut items);
     recoveries.sort_by(|a, b| b["released_at"].as_str().cmp(&a["released_at"].as_str()));
-    ok(json!({"open": items.len(), "items": items, "sources": states, "at": now, "recoveries": recoveries}))
+    // Governance follow-ups are independent of runtime escalations. Preserve
+    // those listings if endpoint records are temporarily unavailable.
+    let rollout = super::endpoint_rollouts::work::next(&t, &c, &filter).await;
+    ok(
+        json!({"open": items.len(), "items": items, "sources": states, "at": now, "recoveries": recoveries,
+        "rollout_unavailable":rollout.is_err(),"rollout":rollout.ok().flatten()}),
+    )
 }
 
 /// Reads every source concurrently, results in the sources' order.

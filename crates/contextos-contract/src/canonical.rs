@@ -33,6 +33,9 @@ pub const MAX_DEPTH: usize = 64;
 pub const MAX_VALUES: usize = 10_000;
 /// Maximum UTF-8 output size of [`canonicalize`], and maximum UTF-16 length of any string.
 pub const MAX_BYTES: usize = 1_048_576;
+/// Storage limits for aggregates of separately bounded records.
+pub const COLLECTION_MAX_VALUES: usize = 500_000;
+pub const COLLECTION_MAX_BYTES: usize = 16 * MAX_BYTES;
 
 /// Object keys `serde_json` reserves for its own tokens; [`canonicalize`] refuses
 /// them as [`CanonicalError::InvalidJson`].
@@ -56,30 +59,40 @@ pub enum CanonicalError {
 
 /// RFC 8785 canonical encoding of a JSON value.
 pub fn canonicalize(value: &Value) -> Result<String, CanonicalError> {
-    let mut writer = JcsWriter {
-        out: String::new(),
-        values: 0,
-    };
-    writer.visit(value, 0)?;
-    Ok(writer.out)
+    JcsWriter::<MAX_VALUES, MAX_BYTES>::encode(value)
+}
+
+/// Storage only. A registry aggregates many independently validated records.
+/// Keep the same JCS bytes, depth and individual string limits while allowing
+/// up to 500,000 values and 16 MiB in the stored collection. Execution
+/// contracts, signatures, evidence and digests must use [`canonicalize`].
+pub fn canonicalize_storage_collection(value: &Value) -> Result<String, CanonicalError> {
+    JcsWriter::<COLLECTION_MAX_VALUES, COLLECTION_MAX_BYTES>::encode(value)
+}
+
+/// Canonical (bytes, values) for storage capacity monitoring, without allocating the text.
+pub fn storage_collection_size(value: &Value) -> Result<(usize, usize), CanonicalError> {
+    let mut counter = LimitCounter::<COLLECTION_MAX_VALUES, COLLECTION_MAX_BYTES> { bytes: 0, values: 0 };
+    counter.visit(value, 0)?;
+    Ok((counter.bytes, counter.values))
 }
 
 /// Checks that `value` canonicalizes within the resource limits, without producing
 /// the text. Equivalent to `canonicalize(value).map(|_| ())`, but allocation-free.
 pub fn check_canonical(value: &Value) -> Result<(), CanonicalError> {
-    let mut counter = LimitCounter { bytes: 0, values: 0 };
+    let mut counter = LimitCounter::<MAX_VALUES, MAX_BYTES> { bytes: 0, values: 0 };
     counter.visit(value, 0)
 }
 
-struct LimitCounter {
+struct LimitCounter<const VALUES: usize, const BYTES: usize> {
     bytes: usize,
     values: usize,
 }
 
-impl LimitCounter {
+impl<const VALUES: usize, const BYTES: usize> LimitCounter<VALUES, BYTES> {
     fn add(&mut self, n: usize) -> Result<(), CanonicalError> {
         self.bytes += n;
-        if self.bytes > MAX_BYTES {
+        if self.bytes > BYTES {
             Err(CanonicalError::ResourceLimit)
         } else {
             Ok(())
@@ -88,7 +101,7 @@ impl LimitCounter {
 
     fn visit(&mut self, value: &Value, depth: usize) -> Result<(), CanonicalError> {
         self.values += 1;
-        if depth > MAX_DEPTH || self.values > MAX_VALUES {
+        if depth > MAX_DEPTH || self.values > VALUES {
             return Err(CanonicalError::ResourceLimit);
         }
         match value {
@@ -104,14 +117,14 @@ impl LimitCounter {
                 self.add(quoted_len(s))
             }
             Value::Array(items) => {
-                if items.len() > MAX_VALUES - self.values {
+                if items.len() > VALUES - self.values {
                     return Err(CanonicalError::ResourceLimit);
                 }
                 self.add(2 + items.len().saturating_sub(1))?;
                 items.iter().try_for_each(|item| self.visit(item, depth + 1))
             }
             Value::Object(map) => {
-                if map.len() > MAX_VALUES - self.values {
+                if map.len() > VALUES - self.values {
                     return Err(CanonicalError::ResourceLimit);
                 }
                 self.add(2 + map.len().saturating_sub(1))?;
@@ -203,14 +216,23 @@ pub fn is_sha256_digest(value: &str) -> bool {
         .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
-struct JcsWriter {
+struct JcsWriter<const VALUES: usize, const BYTES: usize> {
     out: String,
     values: usize,
 }
 
-impl JcsWriter {
+impl<const VALUES: usize, const BYTES: usize> JcsWriter<VALUES, BYTES> {
+    fn encode(value: &Value) -> Result<String, CanonicalError> {
+        let mut writer = Self {
+            out: String::new(),
+            values: 0,
+        };
+        writer.visit(value, 0)?;
+        Ok(writer.out)
+    }
+
     fn reserve(&self, n: usize) -> Result<(), CanonicalError> {
-        if self.out.len() + n > MAX_BYTES {
+        if self.out.len() + n > BYTES {
             Err(CanonicalError::ResourceLimit)
         } else {
             Ok(())
@@ -238,7 +260,7 @@ impl JcsWriter {
 
     fn visit(&mut self, value: &Value, depth: usize) -> Result<(), CanonicalError> {
         self.values += 1;
-        if depth > MAX_DEPTH || self.values > MAX_VALUES {
+        if depth > MAX_DEPTH || self.values > VALUES {
             return Err(CanonicalError::ResourceLimit);
         }
         match value {
@@ -251,7 +273,7 @@ impl JcsWriter {
             }
             Value::String(s) => self.emit_quoted(s),
             Value::Array(items) => {
-                if items.len() > MAX_VALUES - self.values {
+                if items.len() > VALUES - self.values {
                     return Err(CanonicalError::ResourceLimit);
                 }
                 self.emit("[")?;
@@ -264,7 +286,7 @@ impl JcsWriter {
                 self.emit("]")
             }
             Value::Object(map) => {
-                if map.len() > MAX_VALUES - self.values {
+                if map.len() > VALUES - self.values {
                     return Err(CanonicalError::ResourceLimit);
                 }
                 let mut entries: Vec<(&String, &Value)> = map.iter().collect();

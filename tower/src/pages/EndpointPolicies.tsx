@@ -15,7 +15,7 @@ import {
 import { openAction } from "../components/actions";
 import { Badge, Card, Empty, ErrorNote, PageHead } from "../components/ui";
 
-const invalidate = [["endpoint-policies"], ["endpoint-drafts"], ["endpoints"]];
+const invalidate = [["endpoint-policies"], ["endpoint-drafts"], ["endpoints"], ["endpoint-rollouts"]];
 
 function stateTone(r: Release): "ok" | "warn" | "bad" | "" {
   if (r.expired || r.suspended) return "bad";
@@ -32,7 +32,7 @@ export function EndpointPolicies() {
   const drafts = useQuery({ queryKey: ["endpoint-drafts"], queryFn: () => api<{ drafts: Draft[] }>("/api/endpoints/policy-drafts") });
   const releases = useQuery({
     queryKey: ["endpoint-policies"],
-    queryFn: () => api<{ releases: Release[]; fleet: string | null }>("/api/endpoints/policies"),
+    queryFn: () => api<{ releases: Release[]; fleet: string | null; require_rollout: boolean; open_rollout: string | null }>("/api/endpoints/policies"),
     refetchInterval: 30_000,
   });
   const [open, setOpen] = useState<string | null>(null);
@@ -105,23 +105,30 @@ export function EndpointPolicies() {
     });
 
   const rows = releases.data?.releases ?? [];
+  const direct = releases.data && !releases.data.require_rollout && !releases.data.open_rollout;
   return (
     <div className="stack">
       <PageHead
         title="Coding-agent policy"
         sub="Drafts, signed releases, and which devices have applied what. Tower never signs a policy."
-        crumbs={<Link to="/endpoints">Coding agents</Link>}
+        crumbs={<><Link to="/endpoints">Coding agents</Link> · <Link to="/endpoints/rollouts">Policy rollouts</Link></>}
         actions={
           operator && (
-            <div className="row">
+            <div className="row wrap">
               <button onClick={() => saveDraft()}>New draft</button>
               <button onClick={upload}>Upload signed bundle</button>
-              <button onClick={followFleet}>Return devices to fleet</button>
+              {direct && <button onClick={followFleet}>Return devices to fleet</button>}
             </div>
           )
         }
       />
       <ErrorNote error={drafts.error ?? releases.error} />
+      {(releases.data?.require_rollout || releases.data?.open_rollout) && (
+        <div className="row wrap">
+          <Badge tone="info">{releases.data.open_rollout ? "Change in progress" : "Review required"}</Badge>
+          <Link to="/endpoints/rollouts">Open policy rollouts →</Link>
+        </div>
+      )}
       <Card title={`Releases (${n(rows.length)})`} flush>
         {rows.length === 0 ? (
           <Empty title="No signed release">Sign a draft with `ctx endpoint policy sign` and upload the bundle.</Empty>
@@ -167,9 +174,11 @@ export function EndpointPolicies() {
                     </td>
                     {operator && (
                       <td>
-                        <div className="row">
-                          {!r.fleet && !r.expired && <button onClick={() => publish(r, false)}>Publish to fleet</button>}
-                          {!r.expired && <button onClick={() => publish(r, true)}>Assign to devices</button>}
+                        <div className="row wrap">
+                          {!r.fleet && !r.expired && !releases.data?.open_rollout &&
+                            <Link to={`/endpoints/rollouts?release=${enc(r.digest)}`}>Plan rollout</Link>}
+                          {direct && !r.fleet && !r.expired && <button onClick={() => publish(r, false)}>Publish to fleet</button>}
+                          {direct && !r.expired && <button onClick={() => publish(r, true)}>Assign to devices</button>}
                         </div>
                       </td>
                     )}

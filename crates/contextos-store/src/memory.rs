@@ -103,7 +103,7 @@ impl DocumentStore for MemoryStore {
 
     fn create(&self, key: &DocKey, body: &Value) -> impl Future<Output = Result<Versioned, StoreError>> + Send {
         deferred(move || {
-            let Encoded { text, digest } = Encoded::of(body)?;
+            let Encoded { text, digest } = Encoded::document(key, body)?;
             // Store the decoded canonical form so reads match what Postgres would return.
             let canonical: Value = serde_json::from_str(&text).map_err(|_| StoreError::Integrity)?;
             let mut docs = self.docs.write().map_err(|_| Self::poisoned())?;
@@ -128,7 +128,7 @@ impl DocumentStore for MemoryStore {
         expected_revision: u64,
         body: &Value,
     ) -> Result<Versioned, StoreError> {
-        let encoded = Encoded::of(body)?;
+        let encoded = Encoded::document(key, body)?;
         let digest = encoded.digest.clone();
         let revision = self
             .compare_and_swap_encoded(key, expected_revision, body.clone(), encoded)
@@ -162,7 +162,7 @@ impl DocumentStore for MemoryStore {
             key,
             expected_revision,
             body.clone(),
-            Encoded::of(body)?,
+            Encoded::document(key, body)?,
             [Some(first), second],
         )
         .await

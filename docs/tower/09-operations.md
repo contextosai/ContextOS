@@ -120,6 +120,9 @@ so map those). Keycloak: a group or realm-role mapper on the client.
 |---|---|---|
 | `policy_keys` | `[]` | `[{kid, public_key}]`: keys endpoint policy bundles are signed with (`ctx endpoint policy key`). Tower assigns only a bundle that verifies under one of them, and gives them to a device at enrollment, which adopts them only if its own trust file is empty. Empty: no bundle can be assigned |
 | `stale_after_minutes` | `1440` | A device with no report for this long is listed with the `stale` issue |
+| `require_rollout` | `false` | Require [independently reviewed rollouts](10-policy-rollouts.md) for endpoint assignment changes. Replace tokens tied to a release before enabling on every replica. |
+| `rollout_observation_seconds` | `1800` | Healthy pilot reports must span this interval, up to 604800 seconds. Zero permits a single healthy report. The maximum reporting gap is the smaller of one hour and the stale interval. |
+| `rollout_require_protected` | `false` | Require all reported integrations to be protected or verified for confined execution and all profile guarantees verified. Partial integrations and shadow hooks cannot qualify under this setting. |
 
 ### `[[endpoints.alerts]]`
 
