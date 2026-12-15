@@ -51,7 +51,7 @@ where
         .route("/api/endpoints/policies/{digest}/publish", post(publish::<S, L>))
 }
 
-fn map<'a>(items: &'a mut Value, key: &str) -> &'a mut serde_json::Map<String, Value> {
+pub(super) fn map<'a>(items: &'a mut Value, key: &str) -> &'a mut serde_json::Map<String, Value> {
     let o = object(items);
     if !o.get(key).is_some_and(Value::is_object) {
         o.insert(key.into(), json!({}));
@@ -242,6 +242,7 @@ async fn publish<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     let c = caller(&t, &headers, "operator")?;
     let b: PublishBody = body(&bytes)?;
+    super::endpoint_rollouts::direct_allowed(&t.config.endpoints)?;
     if b.note.trim().len() < 5 {
         return Err(ApiError::bad("a note (at least 5 characters) saying why is required"));
     }
@@ -264,6 +265,7 @@ async fn publish<S: DocumentStore, L: AppendLog>(
     let journaled = json!({"digest": digest, "policy_id": bundle.policy.id, "target": target, "note": b.note, "by": c.principal_id});
     t.records
         .change(COLLECTION, "endpoint_policy_published", journaled, &now, |items| {
+            super::endpoint_rollouts::idle(items)?;
             match &b.devices {
                 None => {
                     object(items).insert(
@@ -299,6 +301,7 @@ async fn follow_fleet<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     let c = caller(&t, &headers, "operator")?;
     let b: FollowBody = body(&bytes)?;
+    super::endpoint_rollouts::direct_allowed(&t.config.endpoints)?;
     if b.note.trim().len() < 5 {
         return Err(ApiError::bad("a note (at least 5 characters) saying why is required"));
     }
@@ -306,6 +309,7 @@ async fn follow_fleet<S: DocumentStore, L: AppendLog>(
     let journaled = json!({"devices": b.devices, "note": b.note, "by": c.principal_id});
     t.records
         .change(COLLECTION, "endpoint_policy_follows_fleet", journaled, &now, |items| {
+            super::endpoint_rollouts::idle(items)?;
             let own = map(items, "device_policies");
             let before = own.len();
             for id in &b.devices {
@@ -370,5 +374,8 @@ async fn releases<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>,
         })
         .collect();
     out.sort_by(|a, b| b["uploaded_at"].as_str().cmp(&a["uploaded_at"].as_str()));
-    ok(json!({"releases": out, "fleet": fleet}))
+    ok(
+        json!({"releases": out, "fleet": fleet, "require_rollout":t.config.endpoints.require_rollout,
+        "open_rollout":items["open_rollout"]}),
+    )
 }

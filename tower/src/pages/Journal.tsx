@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { ago } from "../lib/format";
+import { RolloutLink } from "../components/RolloutWork";
 import { Card, Digest, Empty, ErrorNote, JsonView, PageHead } from "../components/ui";
 
 interface Entry {
@@ -40,6 +41,8 @@ export function Journal() {
                   <td className="small muted nowrap">{ago(e.emitted_at)}</td>
                   <td>
                     <div>{summary(e)}</div>
+                    {e.kind.startsWith("endpoint_rollout_") && typeof e.payload.rollout_id === "string" &&
+                      <RolloutLink id={e.payload.rollout_id} ticket={String(e.payload.ticket ?? e.payload.rollout_id)} />}
                     <details>
                       <summary className="small faint">payload</summary>
                       <JsonView value={e.payload} />

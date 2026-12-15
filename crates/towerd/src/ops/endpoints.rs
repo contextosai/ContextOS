@@ -193,6 +193,7 @@ async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
     let items = t
         .records
         .change(COLLECTION, "endpoint_enrolled", journaled, &now, |items| {
+            let fleet_only = t.config.endpoints.require_rollout || !items["open_rollout"].is_null();
             let (token_id, token) = enrollments(items)
                 .iter_mut()
                 .find(|(_, r)| r["token_sha256"] == digest.as_str())
@@ -206,6 +207,11 @@ async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
                 ));
             }
             let release = token["release"].as_str().map(str::to_owned);
+            if release.is_some() && fleet_only {
+                return Err(RecordError::Forbidden(
+                    "Use a fleet enrollment token under rollout review.",
+                ));
+            }
             token["uses_left"] = json!(token["uses_left"].as_u64().unwrap_or(1) - 1);
             let mut record = record.clone();
             record["enrollment_id"] = json!(token_id);
@@ -293,33 +299,54 @@ async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
     if let Some(res) = &r.resources {
         super::endpoint_resources::record(&t, &r.device_id, &device["hostname"], res, now).await?;
     }
-    record_changes(&t, &items, r).await?;
-    ok(answer(&t, &items, &r.device_id, r.policy.bundle_digest.as_deref()))
+    let sample = super::endpoint_rollouts::health::sample(&items, r, now, !drifted.is_empty());
+    let pilot = sample.is_some();
+    record_changes(&t, &items, r, sample).await?;
+    // A pilot can have ended while we recorded its report. Avoid a second
+    // registry read for normal fleet traffic.
+    let current = if pilot { registry(&t).await? } else { items };
+    if current["devices"][&r.device_id]["revoked"].is_object() {
+        return Err(ApiError::forbidden("This device was revoked."));
+    }
+    ok(answer(&t, &current, &r.device_id, r.policy.bundle_digest.as_deref()))
 }
 
-/// Journals what a report changed: the device's coverage, or the bundle it applied.
+/// Journal coverage and bundle changes and every pilot health observation.
 async fn record_changes<S: DocumentStore, L: AppendLog>(
     t: &crate::Tower<S, L>,
     items: &Value,
     r: &Report,
+    sample: Option<Value>,
 ) -> Result<(), ApiError> {
     let device = &items["devices"][&r.device_id];
     let coverage = coverage_of(&r.integrations);
     let applied = r.policy.bundle_digest.clone();
-    if device["coverage"] == json!(coverage) && device["applied_bundle"] == json!(applied) {
+    if sample.is_none() && device["coverage"] == json!(coverage) && device["applied_bundle"] == json!(applied) {
         return Ok(());
     }
     let acknowledged = assigned_for(items, &r.device_id).is_some_and(|(d, _)| applied.as_deref() == Some(d.as_str()));
-    let payload = json!({"device_id": r.device_id, "coverage": coverage, "applied_bundle": applied,
+    let mut payload = json!({"device_id": r.device_id, "coverage": coverage, "applied_bundle": applied,
         "acknowledged": acknowledged, "policy_state": r.policy.state, "mode": r.policy.mode});
+    if let Some(s) = &sample {
+        payload["pilot_report"] = s.clone();
+    }
     let (id, now) = (r.device_id.clone(), wall_clock());
     let result = t
         .records
         .change(COLLECTION, "endpoint_state_changed", payload, &now, |items| {
+            let observed = sample
+                .as_ref()
+                .is_some_and(|s| super::endpoint_rollouts::health::record(items, &id, s));
             let d = devices(items).get_mut(&id).ok_or(RecordError::NotFound)?;
-            if d["coverage"] == json!(coverage) && d["applied_bundle"] == json!(applied) {
+            if d["revoked"].is_object() {
+                return Err(RecordError::Forbidden("This device was revoked."));
+            }
+            if d["state_sequence"].as_u64().is_some_and(|seq| seq >= r.sequence)
+                || (!observed && d["coverage"] == json!(coverage) && d["applied_bundle"] == json!(applied))
+            {
                 return Err(RecordError::Conflict("already recorded"));
             }
+            d["state_sequence"] = json!(r.sequence);
             d["coverage"] = json!(coverage);
             d["applied_bundle"] = json!(applied);
             d["state_changed_at"] = json!(now);
@@ -340,6 +367,7 @@ async fn assign<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     let c = caller(&t, &headers, "operator")?;
     let bundle: Bundle = body(&bytes)?;
+    super::endpoint_rollouts::direct_allowed(&t.config.endpoints)?;
     let digest = super::endpoint_policies::admit(&t, &bundle)?;
     let now = wall_clock();
     let journaled = json!({"digest": digest, "policy_id": bundle.policy.id, "policy_digest": bundle.policy_digest,
@@ -348,6 +376,7 @@ async fn assign<S: DocumentStore, L: AppendLog>(
     let stored = json!({"bundle": bundle, "digest": digest, "assigned_by": c.principal_id, "assigned_at": now});
     t.records
         .change(COLLECTION, "endpoint_policy_assigned", journaled, &now, |items| {
+            super::endpoint_rollouts::idle(items)?;
             super::endpoint_policies::remember(items, &bundle, &digest, &c.principal_id, &now);
             super::endpoint_policies::published(
                 items,

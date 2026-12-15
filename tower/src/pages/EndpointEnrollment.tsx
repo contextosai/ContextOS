@@ -17,9 +17,14 @@ export function EndpointEnrollment() {
   const me = useMe().data;
   const operator = can(me, "operator");
   const tokens = useQuery({ queryKey: ["endpoint-enrollments"], queryFn: () => api<{ enrollments: Enrollment[] }>("/api/endpoints/enrollments") });
-  const releases = useQuery({ queryKey: ["endpoint-policies"], queryFn: () => api<{ releases: Release[] }>("/api/endpoints/policies") });
+  const releases = useQuery({
+    queryKey: ["endpoint-policies"],
+    queryFn: () => api<{ releases: Release[]; require_rollout: boolean; open_rollout: string | null }>("/api/endpoints/policies"),
+    refetchInterval: 15_000,
+  });
   const [issued, setIssued] = useState<Issued | null>(null);
-  const usable = (releases.data?.releases ?? []).filter((r) => !r.expired);
+  const fleetOnly = releases.data?.require_rollout || releases.data?.open_rollout;
+  const usable = fleetOnly ? [] : (releases.data?.releases ?? []).filter((r) => !r.expired);
   const rows = tokens.data?.enrollments ?? [];
 
   const issue = () =>
@@ -36,6 +41,7 @@ export function EndpointEnrollment() {
         {
           name: "release",
           label: "Release its devices get",
+          help: fleetOnly ? "Rollout review is in effect. All new devices follow the fleet." : undefined,
           kind: "select",
           initial: "",
           options: [["", "The fleet's policy"], ...usable.map((r): [string, string] => [r.digest, `${r.policy_id ?? "release"} · ${short(r.digest)}`])],

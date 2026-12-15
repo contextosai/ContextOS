@@ -82,6 +82,29 @@ fn value_count_limit_is_enforced() {
 }
 
 #[test]
+fn collection_encoding_retains_depth_string_key_and_total_byte_limits() {
+    let mut nested = json!(0);
+    for _ in 0..=MAX_DEPTH {
+        nested = json!([nested]);
+    }
+    let long = "a".repeat(MAX_BYTES);
+    for invalid in [
+        nested,
+        json!({ "$serde_json::private::RawValue": "invalid" }),
+        Value::String(format!("{long}a")),
+        json!(vec![&long; 16]),
+    ] {
+        assert!(canonicalize_storage_collection(&invalid).is_err());
+        assert!(storage_collection_size(&invalid).is_err());
+    }
+    let many = json!(vec![0; MAX_VALUES]);
+    let encoded = canonicalize_storage_collection(&many).unwrap();
+    assert_eq!(storage_collection_size(&many), Ok((encoded.len(), MAX_VALUES + 1)));
+    assert_eq!(check_canonical(&many), Err(CanonicalError::ResourceLimit));
+    assert_eq!(sha256_canonical(&many), Err(CanonicalError::ResourceLimit));
+}
+
+#[test]
 fn legacy_encoding_uses_collation_order() {
     // localeCompare places "_" before letters and is case-insensitive at primary strength.
     let value = json!({"b": 1, "a_b": 2, "ab": 3, "A": 4, "a": 5});
@@ -104,7 +127,7 @@ fn limit_check_matches_canonicalize() {
     for value in cases {
         assert_eq!(check_canonical(&value).is_ok(), canonicalize(&value).is_ok());
         if let Ok(text) = canonicalize(&value) {
-            let mut counter = LimitCounter { bytes: 0, values: 0 };
+            let mut counter = LimitCounter::<MAX_VALUES, MAX_BYTES> { bytes: 0, values: 0 };
             counter.visit(&value, 0).unwrap();
             assert_eq!(counter.bytes, text.len());
         }

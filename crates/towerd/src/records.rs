@@ -34,7 +34,7 @@
 use std::sync::Arc;
 
 use contextos_audit::AuditWriter;
-use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore, StoreError};
+use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore, Encoded, StoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -215,7 +215,19 @@ impl<S: DocumentStore, L: AppendLog> Records<S, L> {
             .store
             .get(&key(collection))
             .await?
-            .map_or(Value::Null, |v| v.body["items"].clone()))
+            .and_then(|mut v| v.body.get_mut("items").map(Value::take))
+            .unwrap_or_default())
+    }
+
+    // Pass ownership through to the store. Returning the written document
+    // would needlessly copy the entire endpoint fleet on each outbox update.
+    async fn replace(&self, collection: &str, revision: u64, body: Value) -> Result<(), StoreError> {
+        let key = key(collection);
+        let encoded = Encoded::document(&key, &body)?;
+        self.store
+            .compare_and_swap_encoded(&key, revision, body, encoded)
+            .await
+            .map(|_| ())
     }
 
     /// Changes the collection by compare-and-swap, then journals `kind` with `payload`
@@ -239,13 +251,15 @@ impl<S: DocumentStore, L: AppendLog> Records<S, L> {
         let mut conflicts = 0;
         let (result, entry) = loop {
             // Earlier changes' evidence first: nothing changes while it cannot be written.
-            self.recover(collection).await?;
             let current = self.store.get(&key(collection)).await?;
-            let body = current.as_ref().map_or(Value::Null, |c| c.body.clone());
+            let revision = current.as_ref().map(|c| c.revision);
+            let mut body = current.map_or(Value::Null, |c| c.body);
             if body["pending"].as_array().is_some_and(|p| !p.is_empty()) {
                 // Another writer is publishing its entry: commit after it, so the journal
                 // keeps commit order. A writer that never finishes loses its lease, and
-                // recovery above then journals its entry.
+                // recovery then journals its entry.
+                drop(body);
+                self.recover(collection).await?;
                 if started.elapsed() > std::time::Duration::from_micros(2 * PUBLISH_LEASE_MICROS) {
                     return Err(RecordError::Conflict("an earlier change is not journaled yet"));
                 }
@@ -267,16 +281,13 @@ impl<S: DocumentStore, L: AppendLog> Records<S, L> {
             }
             let entry = json!({"change_id": change_id, "kind": kind, "payload": payload, "at": at, "after": after,
                 "claimed_until": micros_now() + PUBLISH_LEASE_MICROS});
-            let mut items = body["items"].clone();
+            let mut items = body.get_mut("items").map(Value::take).unwrap_or_default();
             let result = change(&mut items)?;
-            let next = json!({"items": items, "pending": [entry], "seq": seq});
-            let written = match &current {
+            let mut next = json!({"pending": [entry], "seq": seq});
+            next["items"] = items;
+            let written = match revision {
                 None => self.store.create(&key(collection), &next).await.map(|_| ()),
-                Some(c) => self
-                    .store
-                    .compare_and_swap(&key(collection), c.revision, &next)
-                    .await
-                    .map(|_| ()),
+                Some(rev) => self.replace(collection, rev, next).await,
             };
             match written {
                 Ok(()) => break (result, entry),
@@ -343,14 +354,10 @@ impl<S: DocumentStore, L: AppendLog> Records<S, L> {
             if claimed.is_empty() {
                 return Ok(claimed);
             }
-            let mut body = current.body.clone();
+            let mut body = current.body;
             body["pending"] = json!(pending);
-            match self
-                .store
-                .compare_and_swap(&key(collection), current.revision, &body)
-                .await
-            {
-                Ok(_) => return Ok(claimed),
+            match self.replace(collection, current.revision, body).await {
+                Ok(()) => return Ok(claimed),
                 Err(e) if e.is_conflict() => {}
                 Err(e) => return Err(e.into()),
             }
@@ -397,14 +404,10 @@ impl<S: DocumentStore, L: AppendLog> Records<S, L> {
             if left.len() == pending.len() {
                 return Ok(());
             }
-            let mut body = current.body.clone();
+            let mut body = current.body;
             body["pending"] = json!(left);
-            match self
-                .store
-                .compare_and_swap(&key(collection), current.revision, &body)
-                .await
-            {
-                Ok(_) => return Ok(()),
+            match self.replace(collection, current.revision, body).await {
+                Ok(()) => return Ok(()),
                 Err(e) if e.is_conflict() => {}
                 Err(e) => return Err(e.into()),
             }

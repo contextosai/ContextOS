@@ -567,6 +567,16 @@ t $TOWER/api/inbox
 #      "declared": true, "can_resolve": true, …}]}
 ```
 
+For unfiltered requests, `rollout` gives an independent risk reviewer or
+operator their next [policy rollout](10-policy-rollouts.md) task. The object
+contains `id`, `ticket`, `by` (requester), `since` (last decision time),
+`action` (`review`, `start`, `observe`, `investigate`, `promote` or `verify`),
+`completed` and `total`. Progress counts qualified pilot devices during
+observation and the last reported fleet digest during delivery verification.
+The field is null for scoped queries and callers with no task.
+`rollout_unavailable: true` indicates that the task could not be determined.
+The runtime escalation count `open` and list `items` remain independent.
+
 A `policy` item records a policy decision to escalate. An `outcome_missed`
 item records an effect whose outcome missed its deadline.
 A `workload_quarantine` item identifies a loss of trust for an attested run. For active holds, `workload_review`
@@ -705,13 +715,80 @@ Add `--require-tower-approval` to require proof of runtime enforcement.
 Use `--require-pinned-approval` to also verify the original requirement and
 the signing key's membership at opening.
 
+### Reviewed coding-agent policy rollouts
+
+All routes below are relative to `/api/endpoints/rollouts`. See the
+[rollout guide](10-policy-rollouts.md) for operator steps and health checks.
+
+| Method and suffix | Role | Contract |
+|---|---|---|
+| `GET` | viewer | `rollouts` (up to 50 summaries), `open_rollout`, live `impact`, signed `releases`, `max_pilot`, `require_rollout` and `registry` capacity |
+| `GET /targets?q=&pending=false&offset=0` | viewer | Up to 50 fleet followers sorted by ID and a matching `total`. Search by hostname, OS, device ID or enrollment ID. Pending means the current fleet digest was absent from the last recorded application. Pinned, temporary pilot and revoked devices are excluded. |
+| `POST /preview` | viewer | `{"digest":"sha256:…","pilot":["dev_…"]}` returns `plan`, `plan_digest`, `changes` and live `impact`. No mutation. Use `[]` for initial deployment or a signed suspension. |
+| `POST` | operator | Send the same `digest` and `pilot` plus `plan_digest`, `ticket` (1–128 bytes) and `note`. Returns a pending rollout with its `id`. |
+| `GET /{id}` | viewer | JSON change record with `rollout` including plan and history, `changes`, live `impact`, pilot `gate`, `can_rollback` and any `blocked` reason. The gate includes device results and is frozen on promotion or withdrawal. |
+| `POST /{id}/approve` or `/reject` | risk | Decide a pending request. The requester and release uploader cannot decide. |
+| `POST /{id}/cancel` | operator | Close a pending or approved request before launch. |
+| `POST /{id}/start` | operator | Start an approved pilot. For bootstrap or suspension, set the fleet default and enter `promoted`. |
+| `POST /{id}/promote` | operator | Advance a healthy pilot to `promoted` and remove pilot assignments. |
+| `POST /{id}/rollback` | operator | Withdraw a pilot or restore a valid, trusted baseline for the current staged deployment. |
+
+For capacity monitoring, divide `registry.item_bytes` by `registry.max_bytes`
+and `registry.item_values` by `registry.max_values`. The console warns if
+either ratio reaches 0.8. Item counts exclude metadata and pending journal
+entries. See [storage and capacity](10-policy-rollouts.md#storage-and-capacity).
+
+Each action after creation requires the expected state and a reason, for
+example `{"state":"pilot","note":"All pilot checks passed"}` for promotion.
+Reasons must be 5–1024 bytes after trimming. Actions return the updated
+rollout. A stale transition, changed settings, superseded baseline or
+unready pilot returns `409`. Read the current record before retrying.
+Role and independence violations return `403`. The signed journal links
+`endpoint_rollout_*` decisions by `rollout_id` and `plan_digest`.
+
+For example, a change automation can submit the previewed plan using
+`curl` and `jq`. Supply the Tower origin, operator token, signed release
+digest and device ID through the named environment variables.
+
+```sh
+root="$TOWER_URL/api/endpoints/rollouts"
+scope=$(jq -n --arg digest "$RELEASE" --arg device "$DEVICE" \
+  '{digest: $digest, pilot: [$device]}')
+curl -fsS -H "Authorization: Bearer $OPERATOR_TOKEN" \
+  -H 'Content-Type: application/json' -d "$scope" "$root/preview" > preview.json
+jq '{changes, plan, impact}' preview.json
+```
+
+Inspect the plan and changes. Submit the same scope with the digest returned
+by the preview and the change reference.
+
+```sh
+jq '{digest: .plan.digest, pilot: .plan.pilot, plan_digest,
+     ticket: "CHG-489", note: "Restrict engineering agent access"}' preview.json |
+  curl -fsS -H "Authorization: Bearer $OPERATOR_TOKEN" \
+    -H 'Content-Type: application/json' --data-binary @- "$root"
+```
+
+Use the returned `id` to direct an independent reviewer to
+`/tower/endpoints/rollouts?id={id}`. Keep the review credential separate
+from the submission automation.
+
 ### Coding-agent endpoints
 
 Developer machines running `ctx endpoint` ([coding agents](../design/coding-agents.md))
 enroll with Tower, report coverage, policy and health, and receive the policy bundle
 operators assign. The registry is the `endpoints` record collection, so enrollments,
-assignments, revocations and the state changes reports reveal are journaled; routine
-reports are not.
+assignments, revocations, pilot observations and the state changes reports
+reveal are journaled. Other routine reports stay in device status.
+
+`GET /api/endpoints/policies` also returns `require_rollout` and
+`open_rollout`. Mandatory review rejects direct publication, assignment,
+manual return to fleet and issuing a token pinned to a release with
+`409 rollout_required`. Enrollment with an existing release token returns
+`403`. In optional mode, an open rollout temporarily blocks direct assignment
+changes and the issue of release-specific tokens with `409`. Redeeming an
+existing release-specific token returns `403` and preserves its uses. Fleet
+tokens continue to work in both modes.
 
 | Route | Who | Purpose |
 |---|---|---|
