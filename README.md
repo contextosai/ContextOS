@@ -25,7 +25,7 @@ services, and signing keys.
 
 [Quickstart](#quickstart) · [Connect an agent](#connect-an-agent) · [Deployment](#deploy-across-teams) · [Guide](docs/GUIDE.md) · [Releases](https://github.com/contextosai/ContextOS/releases)
 
-> **Alpha** · The current release is [v0.1.0-alpha.28](docs/releases/v0.1.0-alpha.28.md).
+> **Alpha** · The current release is [v0.1.0-alpha.29](docs/releases/v0.1.0-alpha.29.md).
 > APIs and storage formats can change. Review the [changelog](CHANGELOG.md)
 > and [security policy](SECURITY.md) before deploying.
 

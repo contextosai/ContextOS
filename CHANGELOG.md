@@ -5,6 +5,31 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+## 0.1.0-alpha.29 - 2026-12-17
+
+[Upgrade notes](docs/releases/v0.1.0-alpha.29.md) cover the Tower-only upgrade,
+the registry rollback boundary, stricter guardrail checks and making reviewed
+rollouts mandatory.
+
+Reviewed endpoint policy authoring and rollout in Tower, and a visual guardrail
+builder.
+
+- Tower has a guided [endpoint policy editor](tower/README.md#author-an-endpoint-policy).
+  Templates, guided controls and suggestions from findings and activity share one
+  validated catalogue. Review shows effective values, weaker controls, 30-day
+  activity counts and decision examples run against both versions without
+  executing tools. New routes: `POST /api/endpoints/policy-drafts/preview` and,
+  with intelligence on, `POST /api/endpoints/policy-drafts/assist`, which sends
+  only the intent, control choices and aggregate counts to the model.
+- `POST /api/endpoints/policy-drafts` accepts `expected_version` and returns `409`
+  when the draft changed since it was read.
+- Guardrails: a visual rule builder over one fact catalogue; advanced rules stay
+  in source. Preview and save require a single root operator that reads a known
+  fact, and saving rechecks impact. Drafts no longer send a sample agent's facts
+  to the model.
+- The console has grouped navigation, search, a mobile navigation dialog and an
+  overview of open decisions.
+- Dependencies: tokio 1.54.2, rustls 0.23.49, jsonschema 0.66.0.
 - Tower now supports [reviewed endpoint policy rollouts](docs/tower/10-policy-rollouts.md).
   Preview the signed changes, link a ticket, get an independent risk decision,
   observe a pilot, promote to the fleet or roll back, and download the change
