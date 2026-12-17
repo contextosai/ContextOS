@@ -1,0 +1,254 @@
+use super::inventory::{
+    AgentQuery, FindingQuery, RunQuery, agent_row, fetch_evidence, filter_findings, matches_agent, open, run_rows,
+};
+use super::{ApiError, ApiResult, Caller, Shared, Snapshot, Tower, body, caller, caller_any, ok, snapshot};
+use crate::collector::wall_clock;
+use crate::governance::{self, Finding};
+use crate::intel::{self, IntelError, jobs};
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::HeaderMap;
+use contextos_store::{AppendLog, DocumentStore};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+// ---- intelligence ----
+
+pub(crate) fn model<S, L>(t: &Tower<S, L>) -> Result<&dyn intel::Model, ApiError> {
+    t.model.as_deref().ok_or_else(|| ApiError::from(IntelError::Off))
+}
+
+pub(crate) async fn journal_use<S: DocumentStore, L: AppendLog>(
+    t: &Tower<S, L>,
+    c: &Caller,
+    job: &str,
+    input: &str,
+    output: &Value,
+) -> Result<(), ApiError> {
+    let digest = |s: &str| contextos_contract::canonical::sha256_text(s);
+    t.records
+        .note(
+            "intelligence_used",
+            json!({"job": job, "by": c.principal_id, "model": output["model"],
+            "input_digest": digest(input), "output_digest": digest(&output.to_string()), "usage": output["usage"]}),
+            &wall_clock(),
+        )
+        .await
+        .map_err(ApiError::from)
+}
+
+/// The analyst's read-only tools, answered from one snapshot.
+struct Host<'a, S, L> {
+    tower: &'a Tower<S, L>,
+    snap: Snapshot,
+    runs: Vec<Value>,
+}
+
+#[async_trait::async_trait]
+impl<S: DocumentStore + 'static, L: AppendLog + 'static> jobs::Tools for Host<'_, S, L> {
+    async fn call(&self, name: &str, input: &Value) -> Value {
+        let s = |k: &str| input[k].as_str().map(str::to_owned);
+        match name {
+            "fleet_summary" => {
+                let fleet = self.tower.fleet.read().await;
+                let mut sev = BTreeMap::new();
+                for f in open(&self.snap.findings) {
+                    *sev.entry(f.severity).or_insert(0usize) += 1;
+                }
+                json!({"agents": self.snap.views.len(), "findings": sev, "anomalies": self.snap.anomalies,
+                    "sources": fleet.sources.values().map(|s| json!({"id": s.id, "verified_to": s.verified_to, "broken": s.broken})).collect::<Vec<_>>()})
+            }
+            "list_agents" => {
+                let q = AgentQuery {
+                    query: s("query"),
+                    profile: s("required_profile"),
+                    lifecycle: s("lifecycle"),
+                };
+                json!(
+                    self.snap
+                        .views
+                        .iter()
+                        .map(|v| agent_row(v, &self.snap.findings))
+                        .filter(|r| matches_agent(r, &q))
+                        .take(100)
+                        .collect::<Vec<_>>()
+                )
+            }
+            "get_agent" => match self.snap.views.iter().find(|v| Some(&v.key) == s("agent").as_ref()) {
+                Some(v) => json!({"facts": governance::facts(v), "requirement": v.requirement,
+                    "findings": self.snap.findings.iter().filter(|f| f.agent.as_deref() == Some(&v.key)).collect::<Vec<_>>(),
+                    "anomalies": self.snap.anomalies.iter().filter(|a| a.agent == v.key).collect::<Vec<_>>()}),
+                None => json!({"error": "no such agent"}),
+            },
+            "list_findings" => {
+                let q = FindingQuery {
+                    severity: s("severity"),
+                    agent: s("agent"),
+                    rule: s("rule"),
+                    include_waived: Some(false),
+                };
+                json!(filter_findings(&self.snap.findings, &q).take(100).collect::<Vec<_>>())
+            }
+            "search_runs" => {
+                let q = RunQuery {
+                    agent: s("agent"),
+                    status: s("status"),
+                    capability: s("capability"),
+                    refused: input["refused_only"].as_bool(),
+                    limit: input["limit"]
+                        .as_u64()
+                        .map(|n| usize::try_from(n.min(50)).unwrap_or(50)),
+                };
+                let fleet = self.tower.fleet.read().await;
+                json!(run_rows(&fleet, &q))
+            }
+            "recent_changes" => {
+                let fleet = self.tower.fleet.read().await;
+                let n = usize::try_from(input["limit"].as_u64().unwrap_or(30).min(100)).unwrap_or(30);
+                json!(fleet.changes.iter().rev().take(n).collect::<Vec<_>>())
+            }
+            "list_guardrails" => self.snap.guardrails.clone(),
+            _ => json!({"error": "unknown tool"}),
+        }
+    }
+
+    fn exists(&self, kind: &str, id: &str) -> bool {
+        match kind {
+            "agent" => self.snap.views.iter().any(|v| v.key == id),
+            "finding" => self.snap.findings.iter().any(|f| f.id == id),
+            "run" => self.runs.iter().any(|r| {
+                format!(
+                    "{}/{}",
+                    r["source"].as_str().unwrap_or(""),
+                    r["run_id"].as_str().unwrap_or("")
+                ) == id
+            }),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskBody {
+    question: String,
+}
+
+pub(super) async fn ask<S: DocumentStore + 'static, L: AppendLog + 'static>(
+    State(t): State<Shared<S, L>>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> ApiResult {
+    let c = caller(&t, &headers, "viewer")?;
+    let request: AskBody = body(&bytes)?;
+    if request.question.trim().is_empty() || request.question.len() > 4000 {
+        return Err(ApiError::bad("a question of up to 4000 characters is required"));
+    }
+    let m = model(&t)?;
+    let snap = snapshot(&t).await?;
+    let runs = run_rows(
+        &*t.fleet.read().await,
+        &RunQuery {
+            agent: None,
+            status: None,
+            capability: None,
+            refused: None,
+            limit: Some(500),
+        },
+    );
+    let host = Host { tower: &t, snap, runs };
+    let out = jobs::ask(m, &host, &request.question, t.config.intelligence.max_turns).await?;
+    journal_use(&t, &c, "ask", &request.question, &out).await?;
+    ok(out)
+}
+
+pub(super) async fn assess<S: DocumentStore, L: AppendLog>(
+    State(t): State<Shared<S, L>>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+) -> ApiResult {
+    let c = caller_any(&t, &headers, &["owner", "risk"])?;
+    let m = model(&t)?;
+    let snap = snapshot(&t).await?;
+    let view = snap
+        .views
+        .iter()
+        .find(|v| v.key == key)
+        .ok_or_else(|| ApiError::not_found("agent"))?;
+    let findings: Vec<&Finding> = snap
+        .findings
+        .iter()
+        .filter(|f| f.agent.as_deref() == Some(&key))
+        .collect();
+    let out = jobs::assess_agent(m, &governance::facts(view), &json!(findings)).await?;
+    journal_use(&t, &c, "assess_agent", &key, &out).await?;
+    ok(out)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BriefBody {
+    agent: String,
+    metric: String,
+}
+
+pub(super) async fn brief<S: DocumentStore, L: AppendLog>(
+    State(t): State<Shared<S, L>>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> ApiResult {
+    let c = caller_any(&t, &headers, &["operator", "risk"])?;
+    let request: BriefBody = body(&bytes)?;
+    let m = model(&t)?;
+    let snap = snapshot(&t).await?;
+    let anomaly = snap
+        .anomalies
+        .iter()
+        .find(|a| a.agent == request.agent && a.metric == request.metric)
+        .ok_or_else(|| ApiError::not_found("anomaly"))?;
+    let view = snap
+        .views
+        .iter()
+        .find(|v| v.key == request.agent)
+        .ok_or_else(|| ApiError::not_found("agent"))?;
+    let runs = run_rows(
+        &*t.fleet.read().await,
+        &RunQuery {
+            agent: Some(request.agent.clone()),
+            status: None,
+            capability: None,
+            refused: None,
+            limit: Some(20),
+        },
+    );
+    let out = jobs::brief_anomaly(m, &json!(anomaly), &governance::facts(view), &json!(runs)).await?;
+    journal_use(
+        &t,
+        &c,
+        "brief_anomaly",
+        &format!("{}:{}", request.agent, request.metric),
+        &out,
+    )
+    .await?;
+    ok(out)
+}
+
+pub(super) async fn explain<S: DocumentStore, L: AppendLog>(
+    State(t): State<Shared<S, L>>,
+    headers: HeaderMap,
+    Path((source, run)): Path<(String, String)>,
+) -> ApiResult {
+    let c = caller(&t, &headers, "viewer")?;
+    let m = model(&t)?;
+    let summary = t
+        .fleet
+        .read()
+        .await
+        .run(&source, &run)
+        .map_or(Value::Null, |r| json!(r));
+    let evidence = fetch_evidence(&t, &c, &source, &run).await?;
+    let out = jobs::explain_run(m, &summary, &evidence).await?;
+    journal_use(&t, &c, "explain_run", &format!("{source}/{run}"), &out).await?;
+    ok(out)
+}

@@ -92,7 +92,8 @@ already states one, Tower implements the spec's version.
 | **Missing controls** | Required controls a runtime where the agent runs does not declare. | `governance::view` |
 | **Facts** | The JSON document describing one agent, which guardrails and the AI read. | `governance::facts` |
 | **Finding** | Something wrong, for one agent or source, with severity, detail, evidence and a fix. | `governance::Finding` |
-| **Guardrail** | An organisation rule: JsonLogic over agent facts, true when an agent violates it. Draft, then active (activated by someone else), then retired. | `api::create_guardrail` |
+| **Guardrail** | A JsonLogic rule over agent facts that returns true for a violation. A second reviewer activates the draft. | `api::guardrails::create_guardrail` |
+| **Endpoint policy** | A versioned set of controls for coding agents. The operator reviews a candidate before an external key holder signs it. | `ops::policy_studio` |
 | **Waiver** | A time-boxed exception: one rule, one agent, a reason, decided by a risk reviewer who did not request it. | `api::request_waiver` |
 | **Review** | A risk reviewer's decision on an agent's *current* authority, with the capability list it approved. | `api::review` |
 | **Drift** | Capabilities in the graph that the last approved review did not include. | `governance::view` |

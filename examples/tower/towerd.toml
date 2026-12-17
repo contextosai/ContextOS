@@ -17,8 +17,9 @@ region = "eu-west-1"
 environment = "production"
 
 [intelligence]
-# "anthropic" with ANTHROPIC_API_KEY set turns on Ask Tower, guardrail drafting,
-# intake review drafts, anomaly briefs and run explanations.
+# "anthropic" with ANTHROPIC_API_KEY set on the server enables endpoint policy
+# proposals, guardrail drafts, Ask Tower, intake reviews and explanations.
+# Choose a model with structured output support. Guided editing works offline.
 provider = "off"
 
 [collector]

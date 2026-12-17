@@ -99,7 +99,9 @@ flowchart TB
     records["records.rs<br/>Records::change() · note() · Declaration"]
     intelmod["intel/mod.rs<br/>Model · Anthropic · Scripted · checked()"]
     jobs["intel/jobs.rs<br/>ask() · draft_guardrail() · assess_agent() · brief_anomaly() · explain_run()"]
-    api["api.rs<br/>routes · Callers · snapshot() · Host (analyst tools)"]
+    api["api.rs<br/>routes · callers · snapshot()"]
+    handlers["api/<br/>inventory · decisions · guardrails · intelligence (Host)"]
+    editor["ops/policy_studio/<br/>preview · assist · endpoint policy validation"]
     console["console.rs<br/>Console::load() · routes()"]
 
     main --> lib --> config
@@ -108,13 +110,15 @@ flowchart TB
     collector --> fleet
     api --> governance --> authority --> fleet
     api --> records
-    api --> jobs --> intelmod
+    api --> handlers --> jobs --> intelmod
+    api --> editor --> intelmod
     api --> console
-    jobs -. "Tools trait" .-> api
+    jobs -. "Tools trait" .-> handlers
 ```
 
-Every box below `api.rs` is a plain module with unit tests; only `collector.rs`,
-`source.rs` and `api.rs` do I/O. `governance.rs` and `authority.rs` are pure functions of
+The HTTP handlers share authorisation and snapshot construction. Guided and
+model-assisted edits use the same endpoint policy parser and control catalogue.
+`governance.rs` and `authority.rs` are pure functions of
 the fleet model and the records, which is what makes findings reproducible and easy to
 test.
 

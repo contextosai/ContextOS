@@ -110,7 +110,7 @@ Journal to see the full record. The Inbox checks again every 15 seconds.
 
 | Step | Who | What to do |
 |---|---|---|
-| Prepare | Policy signer and operator | Sign outside Tower with `ctx endpoint policy sign`. Upload the signed JSON on **Coding agents → Policy**. Upload alone assigns nothing. |
+| Prepare | Policy signer and operator | Sign outside Tower with `ctx endpoint policy sign`. Choose **Endpoint policies → Upload signed bundle** and select the signed JSON. Upload alone assigns nothing. |
 | Preview | Operator | Select **Plan rollout**. Search by hostname, device ID, OS or enrollment ID. Choose 1–200 distinct fleet devices across representative platforms and workflows. **Select page** adds the visible devices while preserving selections from other pages and searches. Leave at least one device outside the pilot when several are eligible. |
 | Request | Operator | Compare the signed fields, review live fleet counts and the pilot IDs, then give the change reference and reason. Avoid personal data or credentials in notes. |
 | Decide | Risk reviewer | Check the release, pilot, observation rule, rollback window and change reference. Approve or reject with a reason. The requester and uploader cannot review, even as admins. Approval changes no device. |

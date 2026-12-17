@@ -242,6 +242,11 @@ pub(crate) fn suggest(events: &[Value], days: u64) -> Vec<Value> {
                 "evidence": t.evidence(t.blocked)}));
         }
     }
+    for item in &mut out {
+        if let Some(text) = item["toml"].as_str() {
+            item["edits"] = json!(super::policy_studio::choices(text));
+        }
+    }
     out
 }
 
@@ -258,6 +263,15 @@ async fn suggestions<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     caller(&t, &headers, "viewer")?;
     let days = q.days.unwrap_or(30).clamp(1, 90);
+    let (events, scanned, complete) = recent(&t, days).await?;
+    ok(json!({"days": days, "suggestions": suggest(&events, days), "scanned": scanned, "complete": complete}))
+}
+
+/// A bounded window of recent activity, shared by the policy editor and suggestions.
+pub(super) async fn recent<S: DocumentStore, L: AppendLog>(
+    t: &crate::Tower<S, L>,
+    days: u64,
+) -> Result<(Vec<Value>, u64, bool), ApiError> {
     let since = unix_now().saturating_sub(days * 86_400);
     let log = t.records.journal().log();
     let unavailable = |_| {
@@ -289,10 +303,7 @@ async fn suggestions<S: DocumentStore, L: AppendLog>(
             events.push(e.clone());
         }
     }
-    ok(
-        json!({"days": days, "suggestions": suggest(&events, days), "scanned": scanned,
-        "complete": reached || upper <= 1}),
-    )
+    Ok((events, scanned, reached || upper <= 1))
 }
 
 #[cfg(test)]

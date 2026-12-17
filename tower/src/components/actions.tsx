@@ -20,10 +20,13 @@ export function toast(tone: Toast["tone"], title: string, detail?: string) {
   const t = { id: ++toastId, tone, title, detail };
   toasts = [...toasts, t];
   toastListeners.forEach((f) => f());
-  setTimeout(() => {
-    toasts = toasts.filter((x) => x.id !== t.id);
-    toastListeners.forEach((f) => f());
-  }, tone === "bad" ? 9000 : 4500);
+  setTimeout(
+    () => {
+      toasts = toasts.filter((x) => x.id !== t.id);
+      toastListeners.forEach((f) => f());
+    },
+    tone === "bad" ? 9000 : 4500,
+  );
 }
 export function Toasts() {
   const list = useSyncExternalStore(
@@ -105,26 +108,20 @@ export function ActionHost() {
 function ActionDialog({ spec }: { spec: ActionSpec }) {
   const client = useQueryClient();
   const me = useMe().data;
-  const [values, setValues] = useState<Values>(() => Object.fromEntries((spec.fields ?? []).map((f) => [f.name, f.initial ?? (f.kind === "checkbox" ? false : "")])));
+  const [values, setValues] = useState<Values>(() =>
+    Object.fromEntries((spec.fields ?? []).map((f) => [f.name, f.initial ?? (f.kind === "checkbox" ? false : "")])),
+  );
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const allowed = can(me, spec.role);
-  const dialog = useRef<HTMLDivElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    const previous = document.activeElement;
-    dialog.current?.querySelector<HTMLElement>("input, textarea, select, button:not([hidden])")?.focus();
-    return () => {
-      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
-    };
+    const el = dialog.current!;
+    el.showModal();
+    return () => el.close();
   }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && closeAction();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [busy]);
 
   const missing = (spec.fields ?? []).filter((f) => f.required && (values[f.name] === "" || values[f.name] === undefined));
   const confirmed = !spec.confirm || typed.trim() === spec.confirm;
@@ -135,7 +132,8 @@ function ActionDialog({ spec }: { spec: ActionSpec }) {
     try {
       const parsed: Values = { ...values };
       for (const f of spec.fields ?? []) {
-        if (f.kind === "json" && typeof parsed[f.name] === "string" && parsed[f.name] !== "") parsed[f.name] = JSON.parse(parsed[f.name] as string);
+        if (f.kind === "json" && typeof parsed[f.name] === "string" && parsed[f.name] !== "")
+          parsed[f.name] = JSON.parse(parsed[f.name] as string);
         if (f.kind === "number" && parsed[f.name] !== "") parsed[f.name] = Number(parsed[f.name]);
       }
       await spec.run(parsed);
@@ -150,66 +148,67 @@ function ActionDialog({ spec }: { spec: ActionSpec }) {
   }
 
   return (
-    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && closeAction()}>
-      <div ref={dialog} className={`dialog ${spec.wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={spec.title}
-        onKeyDown={(e) => {
-          if (e.key !== "Tab") return;
-          const controls = e.currentTarget.querySelectorAll<HTMLElement>("input, textarea, select, button:not([hidden]):enabled");
-          const first = controls[0], last = controls[controls.length - 1];
-          if (e.target === (e.shiftKey ? first : last)) {
-            e.preventDefault();
-            (e.shiftKey ? last : first)?.focus();
-          }
-        }}>
-        <div className="dialog-head">
-          <h2>{spec.title}</h2>
-        </div>
-        <form
-          className="dialog-body"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!missing.length && confirmed && allowed && !busy) void submit();
-          }}
-        >
-          {spec.description && <div className="muted">{spec.description}</div>}
-          {allowed ? (
-            <div className="acting">
-              Acting as <strong>{me?.principal_id}</strong> ({spec.role}). Tower signs this into its journal.
-            </div>
-          ) : (
-            <div className="banner warn">This needs the {spec.role} role.</div>
-          )}
-          {(spec.fields ?? []).map((f) => (
-            <FieldInput key={f.name} field={f} value={values[f.name]} onChange={(v) => setValues((s) => ({ ...s, [f.name]: v }))} />
-          ))}
-          {spec.confirm && (
-            <label className="field">
-              <span>
-                Type <code>{spec.confirm}</code> to confirm
-              </span>
-              <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
-            </label>
-          )}
-          {error !== null && (
-            <div className="banner bad">
-              <div>
-                <div>{errorText(error)[0]}</div>
-                {errorText(error)[1] && <div className="mono small muted">{errorText(error)[1]}</div>}
-              </div>
-            </div>
-          )}
-          <button type="submit" hidden />
-        </form>
-        <div className="dialog-foot">
-          <button className="ghost" onClick={closeAction} disabled={busy}>
-            Cancel
-          </button>
-          <button className={spec.danger ? "danger" : "primary"} disabled={busy || !allowed || missing.length > 0 || !confirmed} onClick={() => void submit()}>
-            {busy ? "Working…" : spec.submit}
-          </button>
-        </div>
+    <dialog
+      ref={dialog}
+      className={`dialog ${spec.wide ? "wide" : ""}`}
+      aria-label={spec.title}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) closeAction();
+      }}
+    >
+      <div className="dialog-head">
+        <h2>{spec.title}</h2>
       </div>
-    </div>
+      <form
+        className="dialog-body"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!missing.length && confirmed && allowed && !busy) void submit();
+        }}
+      >
+        {spec.description && <div className="muted">{spec.description}</div>}
+        {allowed ? (
+          <div className="acting">
+            Acting as <strong>{me?.principal_id}</strong> ({spec.role}). Tower signs this into its journal.
+          </div>
+        ) : (
+          <div className="banner warn">This needs the {spec.role} role.</div>
+        )}
+        {(spec.fields ?? []).map((f) => (
+          <FieldInput key={f.name} field={f} value={values[f.name]} onChange={(v) => setValues((s) => ({ ...s, [f.name]: v }))} />
+        ))}
+        {spec.confirm && (
+          <label className="field">
+            <span>
+              Type <code>{spec.confirm}</code> to confirm
+            </span>
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" spellCheck={false} />
+          </label>
+        )}
+        {error !== null && (
+          <div className="banner bad" role="alert">
+            <div>
+              <div>{errorText(error)[0]}</div>
+              {errorText(error)[1] && <div className="mono small muted">{errorText(error)[1]}</div>}
+            </div>
+          </div>
+        )}
+        <button type="submit" hidden />
+      </form>
+      <div className="dialog-foot">
+        <button className="ghost" onClick={closeAction} disabled={busy}>
+          Cancel
+        </button>
+        <button
+          className={spec.danger ? "danger" : "primary"}
+          disabled={busy || !allowed || missing.length > 0 || !confirmed}
+          onClick={() => void submit()}
+        >
+          {busy ? "Working…" : spec.submit}
+        </button>
+      </div>
+    </dialog>
   );
 }
 
@@ -224,7 +223,15 @@ function FieldInput({ field, value, onChange }: { field: Field; value: unknown; 
   switch (field.kind) {
     case "textarea":
     case "json":
-      input = <textarea className={field.kind === "textarea" ? "prose" : ""} value={String(value ?? "")} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} spellCheck={false} />;
+      input = (
+        <textarea
+          className={field.kind === "textarea" ? "prose" : ""}
+          value={String(value ?? "")}
+          placeholder={field.placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          spellCheck={false}
+        />
+      );
       break;
     case "select":
       input = (
@@ -245,10 +252,20 @@ function FieldInput({ field, value, onChange }: { field: Field; value: unknown; 
         </label>
       );
     case "number":
-      input = <input type="number" min={field.min} max={field.max} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />;
+      input = (
+        <input type="number" min={field.min} max={field.max} value={String(value ?? "")} onChange={(e) => onChange(e.target.value)} />
+      );
       break;
     default:
-      input = <input value={String(value ?? "")} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} autoComplete="off" spellCheck={false} />;
+      input = (
+        <input
+          value={String(value ?? "")}
+          placeholder={field.placeholder}
+          onChange={(e) => onChange(e.target.value)}
+          autoComplete="off"
+          spellCheck={false}
+        />
+      );
   }
   return (
     <label className="field">

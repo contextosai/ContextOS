@@ -30,6 +30,7 @@ pub mod inbox;
 mod incidents;
 pub mod inventory;
 pub mod lifecycle;
+mod policy_studio;
 pub mod revocations;
 pub(crate) mod source_refs;
 mod sources;
@@ -57,6 +58,7 @@ where
         .merge(endpoints::routes())
         .merge(endpoint_enrollments::routes())
         .merge(endpoint_policies::routes())
+        .merge(policy_studio::routes())
         .merge(endpoint_inventory::routes())
         .merge(endpoint_resources::routes())
         .merge(endpoint_rollouts::routes())

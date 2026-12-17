@@ -91,6 +91,14 @@ pub async fn runtime(entries: &[(&str, Value, &str)]) -> String {
 /// A Tower over `runtime` (environment `production`), synced once. `extra` is added to
 /// its configuration before the sources.
 pub async fn tower(runtime: &str, extra: &str) -> (String, Arc<Tower<MemoryStore, MemoryLog>>) {
+    tower_with_model(runtime, extra, None).await
+}
+
+pub async fn tower_with_model(
+    runtime: &str,
+    extra: &str,
+    model: Option<Arc<dyn towerd::intel::Model>>,
+) -> (String, Arc<Tower<MemoryStore, MemoryLog>>) {
     let config = Config::parse(&format!(
         r#"
         [server]
@@ -152,7 +160,7 @@ pub async fn tower(runtime: &str, extra: &str) -> (String, Arc<Tower<MemoryStore
             Arc::new(MemoryStore::new()),
             MemoryLog::new(),
             AuditSigner::from_seed("tower-journal", [4; 32]),
-            None,
+            model,
         )
         .unwrap(),
     );

@@ -80,15 +80,15 @@ export function EndpointFindings() {
       <Card
         title={`Findings (${n(q.data?.total)})`}
         actions={
-          <div className="row">
-            <select value={status} onChange={(e) => set("status", e.target.value)}>
+          <div className="row wrap">
+            <select aria-label="Finding status" value={status} onChange={(e) => set("status", e.target.value)}>
               {STATUSES.map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
                 </option>
               ))}
             </select>
-            <select value={category} onChange={(e) => set("category", e.target.value)}>
+            <select aria-label="Finding category" value={category} onChange={(e) => set("category", e.target.value)}>
               <option value="">Every category</option>
               {Object.entries(CATEGORY_LABEL).map(([v, l]) => (
                 <option key={v} value={v}>
@@ -96,7 +96,7 @@ export function EndpointFindings() {
                 </option>
               ))}
             </select>
-            <select value={severity} onChange={(e) => set("severity", e.target.value)}>
+            <select aria-label="Severity" value={severity} onChange={(e) => set("severity", e.target.value)}>
               <option value="">Any severity</option>
               {["critical", "high", "medium", "low"].map((s) => (
                 <option key={s} value={s}>

@@ -45,20 +45,18 @@ export function Endpoints() {
     <div className="stack">
       <PageHead
         title="Coding agents"
-        sub="Developer machines running coding agents under ContextOS: how they are protected, what their agents did in the last 30 days, and which need attention."
-        actions={
-          <div className="row wrap">
-            <Link to="/endpoints/findings">Findings →</Link>
-            <Link to="/endpoints/suggestions">Suggestions →</Link>
-            <Link to="/endpoints/enrollment">Enrollment →</Link>
-            <Link to="/endpoints/policies">Policy →</Link>
-            <Link to="/endpoints/rollouts">Rollouts →</Link>
-            <Link to="/endpoints/inventory">Inventory →</Link>
-            <Link to="/endpoints/activity">Activity →</Link>
-            <Link to="/endpoints/resources">Resource use →</Link>
-          </div>
-        }
+        sub="Protection and activity across developer devices in the last 30 days."
+        actions={<Link className="btn primary" to="/endpoints/enrollment">Manage enrollment</Link>}
       />
+      <nav className="tabs endpoint-links" aria-label="Coding agents">
+        <Link to="/endpoints/findings">Findings</Link>
+        <Link to="/endpoints/inventory">Inventory</Link>
+        <Link to="/endpoints/activity">Activity</Link>
+        <Link to="/endpoints/resources">Resource use</Link>
+        <Link to="/endpoints/policies">Policies</Link>
+        <Link to="/endpoints/suggestions">Suggestions</Link>
+        <Link to="/endpoints/rollouts">Rollouts</Link>
+      </nav>
       <ErrorNote error={fleet.error ?? usage.error} />
       <div className="grid kpis">
         <Kpi label="Devices" value={n(data?.totals.devices)} hint={`${n(protectedCount)} fully protected`} plane="action" />
@@ -94,16 +92,16 @@ export function Endpoints() {
       <Card
         title={`Devices (${n(rows.length)})`}
         actions={
-          <div className="row">
-            <input placeholder="Host, device id, version…" value={text} onChange={(e) => setText(e.target.value)} />
-            <select value={conn} onChange={(e) => setConn(e.target.value as Connection | "all")}>
+          <div className="row wrap">
+            <input aria-label="Search devices" placeholder="Host, device id, version…" value={text} onChange={(e) => setText(e.target.value)} />
+            <select aria-label="Connection" value={conn} onChange={(e) => setConn(e.target.value as Connection | "all")}>
               {CONNECTIONS.map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
                 </option>
               ))}
             </select>
-            <select value={issue} onChange={(e) => setIssue(e.target.value)}>
+            <select aria-label="Device issue" value={issue} onChange={(e) => setIssue(e.target.value)}>
               <option value="all">Any state</option>
               <option value="attention">Needs attention</option>
               {Object.keys(ISSUE_LABEL).map((code) => (

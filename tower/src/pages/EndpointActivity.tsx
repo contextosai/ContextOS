@@ -48,21 +48,21 @@ export function ActivityStream({ device, initialStatus = "" }: { device?: string
       title="Activity"
       actions={
         <form
-          className="row"
+          className="row wrap"
           onSubmit={(e) => {
             e.preventDefault();
             setQ(draft);
           }}
         >
-          <input placeholder="Search tools, previews, reasons, sessions…" value={draft} onChange={(e) => setDraft(e.target.value)} />
-          <select value={status} onChange={(e) => setStatus(e.target.value)}>
+          <input aria-label="Search activity" placeholder="Search tools, previews, reasons, sessions…" value={draft} onChange={(e) => setDraft(e.target.value)} />
+          <select aria-label="Activity status" value={status} onChange={(e) => setStatus(e.target.value)}>
             {STATUSES.map(([v, l]) => (
               <option key={v} value={v}>
                 {l}
               </option>
             ))}
           </select>
-          <select value={kind} onChange={(e) => setKind(e.target.value)}>
+          <select aria-label="Activity type" value={kind} onChange={(e) => setKind(e.target.value)}>
             {KINDS.map(([v, l]) => (
               <option key={v} value={v}>
                 {l}

@@ -26,13 +26,13 @@ export function SignIn() {
   }, []);
 
   return (
-    <div className="gate">
+    <main className="gate">
       <div className="card">
         <div className="hero">
           <img src="/tower/favicon.svg" alt="" />
           <div>
             <h1>ContextOS Tower</h1>
-            <p className="muted">Know, control and prove what your organisation's AI agents do.</p>
+            <p className="muted">Sign in to manage agents, policies and reviews.</p>
           </div>
         </div>
         {sso && (
@@ -73,21 +73,21 @@ export function SignIn() {
           <label className="field">
             <span>Access key</span>
             <input type="password" autoFocus value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" placeholder="Paste your Tower key" />
-            <span className="help">Your roles (viewer, owner, risk, operator, admin) decide what you can change. The key stays in this tab and is sent only to Tower.</span>
+            <span className="help">Your key stays in this tab and is sent only to Tower.</span>
           </label>
           {error && (
-            <div className="banner bad">
+            <div className="banner bad" role="alert">
               <div>
                 {error[0]}
                 {error[1] && <div className="mono small muted">{error[1]}</div>}
               </div>
             </div>
           )}
-          <button className="primary" disabled={!token || busy}>
+          <button className="primary" disabled={!token.trim() || busy}>
             {busy ? "Checking…" : "Sign in"}
           </button>
         </form>
       </div>
-    </div>
+    </main>
   );
 }

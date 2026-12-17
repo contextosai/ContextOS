@@ -1,203 +1,171 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, can, useMe } from "../lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { api, can, enc, useMe } from "../lib/api";
 import { ago } from "../lib/format";
-import type { Guardrail, Severity } from "../lib/types";
-import { openAction, toast } from "../components/actions";
+import type { Guardrail } from "../lib/types";
+import { openAction } from "../components/actions";
 import { Badge, Card, Empty, ErrorNote, JsonView, PageHead, SeverityBadge } from "../components/ui";
+import { Icon } from "../components/Icon";
+import { GuardrailEditor } from "../policies/GuardrailEditor";
+import { decode, describe, type Fact } from "../policies/conditions";
+import "../policies/studio.css";
 
-interface Draft {
-  draft: { title: string; description: string; severity: Severity; rule: unknown; remediation: string; rationale: string };
-  valid: boolean;
-  checks: { check: string; ok: boolean; note?: string }[];
-  impact?: { evaluated: number; violating: string[]; errors: unknown[] };
-  model: string;
+function decide(g: Guardrail, to: "activate" | "retire") {
+  const activate = to === "activate";
+  openAction({
+    title: `${activate ? "Activate" : "Retire"} “${g.title}”`,
+    description: activate
+      ? `This rule will flag ${g.impact?.violating.length} of ${g.impact?.evaluated} agents. ${g.created_by} drafted it.`
+      : "This rule will stop producing findings. The journal keeps its history.",
+    role: "risk",
+    submit: activate ? "Activate" : "Retire",
+    danger: !activate,
+    run: () =>
+      api(`/api/guardrails/${enc(g.id)}/${to}`, {
+        method: "POST",
+        body: activate ? { expected_impact: g.impact?.digest } : undefined,
+      }),
+    invalidate: [["guardrails"], ["posture"], ["findings"]],
+  });
 }
 
-const EXAMPLES = [
-  "No agent may take irreversible external actions without a human approval gate.",
-  "Customer-facing agents in production must have passed a risk review.",
-  "Agents that handle restricted data must pin the model they use.",
-  "No agent should be in production without an owner from the business unit it serves.",
-];
+function RuleSummary({ rule, facts }: { rule: unknown; facts: Fact[] }) {
+  const group = decode(JSON.stringify(rule), facts);
+  if (!group) return <JsonView value={rule} />;
+  return (
+    <>
+      <div className="rule-summary">
+        <strong>{group.join === "and" ? "Flag when all match" : "Flag when any match"}</strong>
+        <ul>
+          {describe(group).map((text, i) => (
+            <li key={i}>{text}</li>
+          ))}
+        </ul>
+      </div>
+      <details>
+        <summary>Rule source</summary>
+        <JsonView value={rule} />
+      </details>
+    </>
+  );
+}
 
 export function Guardrails() {
   const me = useMe().data;
-  const client = useQueryClient();
-  const [intent, setIntent] = useState("");
-  const { data, error } = useQuery({ queryKey: ["guardrails"], queryFn: () => api<{ guardrails: Guardrail[] }>("/api/guardrails") });
-  const draft = useMutation({ mutationFn: (text: string) => api<Draft>("/api/guardrails/draft", { body: { intent: text } }) });
-  const save = useMutation({
-    mutationFn: (d: Draft) =>
-      api<Guardrail>("/api/guardrails", { body: { title: d.draft.title, description: d.draft.description, severity: d.draft.severity, rule: d.draft.rule, remediation: d.draft.remediation, origin: "ai_draft", intent } }),
-    onSuccess: async () => {
-      toast("ok", "Saved as a draft guardrail", "Another risk reviewer activates it");
-      draft.reset();
-      setIntent("");
-      await client.invalidateQueries({ queryKey: ["guardrails"] });
-    },
+  const allowed = can(me, "risk");
+  const [editing, setEditing] = useState(false);
+  const [filter, setFilter] = useState("");
+  const rules = useQuery({
+    queryKey: ["guardrails"],
+    queryFn: () => api<{ guardrails: Guardrail[]; fields: Fact[] }>("/api/guardrails"),
   });
-  const list = data?.guardrails ?? [];
-  const status = (g: Guardrail, to: "activate" | "retire") =>
-    openAction({
-      title: to === "activate" ? `Activate “${g.title}”` : `Retire “${g.title}”`,
-      description:
-        to === "activate"
-          ? `It will be evaluated against every agent, now flagging ${g.impact?.violating.length ?? 0}. A guardrail is activated by someone other than its author (${g.created_by}).`
-          : "It stops producing findings. The journal keeps its history.",
-      role: "risk",
-      submit: to === "activate" ? "Activate" : "Retire",
-      danger: to === "retire",
-      run: () => api(`/api/guardrails/${g.id}/${to}`, { method: "POST" }),
-      invalidate: [["guardrails"], ["posture"], ["findings"]],
-    });
-
+  const facts = rules.data?.fields ?? [];
+  const rows = rules.data?.guardrails.filter((g) => !filter || g.status === filter) ?? [];
   return (
-    <div className="stack" style={{ gap: 18 }}>
+    <div className="stack studio">
       <PageHead
         title="Guardrails"
-        sub="Organisation-wide rules every agent is checked against, written over the facts Tower knows about each agent. Write one in plain language: Claude drafts it, Tower checks it against the real inventory, and a second reviewer activates it."
+        sub="Flag agents that violate organisation rules. A second risk reviewer activates each draft."
         actions={
-          <button
-            disabled={!can(me, "risk")}
-            onClick={() =>
-              openAction({
-                title: "Write a guardrail by hand",
-                description: "A JsonLogic rule over agent facts that is true when an agent violates it. It is evaluated by the same bounded evaluator the runtime uses.",
-                role: "risk",
-                wide: true,
-                submit: "Save draft",
-                fields: [
-                  { name: "title", label: "Title", required: true },
-                  { name: "severity", label: "Severity", kind: "select", options: ["critical", "high", "medium", "low"].map((s) => [s, s]), initial: "high" },
-                  { name: "description", label: "Description", kind: "textarea" },
-                  { name: "rule", label: "Rule (JsonLogic; true = violation)", kind: "json", required: true, initial: '{"and": [{"var": "exposure.irreversible_external"}, {"==": [{"var": "exposure.approval_gates"}, 0]}]}' },
-                  { name: "remediation", label: "How to fix", kind: "textarea" },
-                ],
-                run: (v) => api("/api/guardrails", { body: { ...v, origin: "manual" } }),
-                invalidate: [["guardrails"]],
-              })
-            }
-          >
-            Write by hand
-          </button>
+          allowed &&
+          !editing && (
+            <button className="primary" disabled={!facts.length} onClick={() => setEditing(true)}>
+              <Icon name="plus" />
+              New guardrail
+            </button>
+          )
         }
       />
-      <ErrorNote error={error} />
-
-      <Card title="Draft from intent" actions={<Badge tone="primary">AI</Badge>}>
-        <div className="stack">
-          <textarea className="prose" value={intent} onChange={(e) => setIntent(e.target.value)} placeholder="What should be true of every agent? e.g. No agent may move money without a human approval." />
-          <div className="row wrap">
-            {EXAMPLES.map((e) => (
-              <button key={e} className="small ghost" onClick={() => setIntent(e)}>
-                {e.slice(0, 48)}…
-              </button>
-            ))}
-            <button className="primary right" disabled={!me?.intelligence || !can(me, "risk") || intent.trim().length < 10 || draft.isPending} title={!me?.intelligence ? "Intelligence is off" : can(me, "risk") ? "" : "needs the risk role"} onClick={() => draft.mutate(intent)}>
-              {draft.isPending ? "Drafting…" : "Draft"}
-            </button>
-          </div>
-          <ErrorNote error={draft.error ?? save.error} />
-          {draft.data && (
-            <div className="stack">
-              <div className="row wrap">
-                <SeverityBadge severity={draft.data.draft.severity} />
-                <h2>{draft.data.draft.title}</h2>
-                <Badge tone={draft.data.valid ? "ok" : "bad"}>{draft.data.valid ? "checks pass" : "checks fail"}</Badge>
-              </div>
-              <p>{draft.data.draft.description}</p>
-              <p className="small muted">{draft.data.draft.rationale}</p>
-              <div className="grid two">
-                <div className="stack tight">
-                  <h3>Checks</h3>
-                  {draft.data.checks.map((c) => (
-                    <div key={c.check} className="row small">
-                      <Badge tone={c.ok ? "ok" : "warn"}>{c.ok ? "✓" : "!"}</Badge>
-                      <span>
-                        <strong>{c.check.replace(/_/g, " ")}</strong> {c.note}
-                      </span>
-                    </div>
-                  ))}
-                  <h3>Would flag today</h3>
-                  {draft.data.impact?.violating.length ? (
-                    <div className="row wrap">
-                      {draft.data.impact.violating.map((k) => (
-                        <Link key={k} to={`/agents/${encodeURIComponent(k)}`} className="chip">
-                          {k}
-                        </Link>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="small muted">No current agent.</p>
-                  )}
-                </div>
-                <div>
-                  <h3>Rule</h3>
-                  <JsonView value={draft.data.draft.rule} />
-                </div>
-              </div>
-              <div className="row">
-                <span className="small faint">Saved as a draft; it has no effect until a different risk reviewer activates it.</span>
-                <button className="primary right" disabled={!draft.data.valid || save.isPending} onClick={() => save.mutate(draft.data!)}>
-                  Save as draft
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      </Card>
-
-      {list.length === 0 ? (
-        <Card>
-          <Empty title="No guardrails yet">Tower's built-in governance checks always run; guardrails add your organisation's own rules.</Empty>
-        </Card>
+      {editing && allowed ? (
+        <GuardrailEditor
+          facts={facts}
+          model={me?.intelligence}
+          close={() => {
+            setEditing(false);
+            setFilter("");
+          }}
+        />
       ) : (
-        list.map((g) => (
-          <Card
-            key={g.id}
-            title={
-              <span className="row wrap">
-                <SeverityBadge severity={g.severity} />
-                <h2>{g.title}</h2>
-                <Badge tone={g.status === "active" ? "ok" : g.status === "draft" ? "warn" : ""}>{g.status}</Badge>
-                {g.origin === "ai_draft" && <Badge tone="primary">AI-drafted</Badge>}
-              </span>
-            }
-            actions={
-              <>
-                {g.status === "draft" && (
-                  <button className="small primary" disabled={!can(me, "risk") || g.created_by === me?.principal_id} title={g.created_by === me?.principal_id ? "Activated by someone other than its author" : ""} onClick={() => status(g, "activate")}>
-                    Activate
-                  </button>
+        <>
+          <div className="row wrap">
+            <select aria-label="Filter guardrails by status" value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="">All statuses</option>
+              <option value="draft">Draft</option>
+              <option value="active">Active</option>
+              <option value="retired">Retired</option>
+            </select>
+            <button className="small" disabled={rules.isFetching} onClick={() => void rules.refetch()}>
+              {rules.isFetching ? "Checking…" : "Refresh impact"}
+            </button>
+            {!allowed && <p className="small muted">Only risk reviewers can author and activate rules.</p>}
+          </div>
+          <ErrorNote error={rules.error} />
+          {rules.isPending && <p role="status">Checking inventory…</p>}
+          {rules.data && !rows.length && (
+            <Card>
+              <Empty title={filter ? "No matching guardrails" : "No custom guardrails yet"}>
+                Tower’s built-in checks continue to run.
+              </Empty>
+            </Card>
+          )}
+          {rows.map((g) => (
+            <Card
+              key={g.id}
+              title={
+                <div className="row wrap">
+                  <SeverityBadge severity={g.severity} />
+                  <h2>{g.title}</h2>
+                  <Badge tone={g.status === "active" ? "ok" : g.status === "draft" ? "warn" : ""}>{g.status}</Badge>
+                  {g.origin === "ai_draft" && <Badge tone="info">AI assisted</Badge>}
+                </div>
+              }
+              actions={
+                allowed && (
+                  <>
+                    {g.status === "draft" && g.created_by !== me?.principal_id && (
+                      <button className="primary" disabled={!g.impact?.valid} onClick={() => decide(g, "activate")}>
+                        Activate
+                      </button>
+                    )}
+                    {g.status !== "retired" && <button onClick={() => decide(g, "retire")}>Retire</button>}
+                  </>
+                )
+              }
+            >
+              <div className="stack tight">
+                {g.status === "draft" && g.created_by === me?.principal_id && <p className="muted">Waiting for another reviewer</p>}
+                {g.description && <p>{g.description}</p>}
+                {g.intent && <p className="muted">“{g.intent}”</p>}
+                <RuleSummary rule={g.rule} facts={facts} />
+                {g.remediation && <p>{g.remediation}</p>}
+                {g.impact && (
+                  <div className="row wrap">
+                    <strong>
+                      {g.impact.violating.length} of {g.impact.evaluated} agents match
+                    </strong>
+                    {!g.impact.valid && <Badge tone="bad">Rule checks failed</Badge>}
+                    {g.impact.violating.slice(0, 6).map((key) => (
+                      <Link key={key} to={"/agents/" + enc(key)}>
+                        {key}
+                      </Link>
+                    ))}
+                  </div>
                 )}
-                {g.status !== "retired" && (
-                  <button className="small" disabled={!can(me, "risk")} onClick={() => status(g, "retire")}>
-                    Retire
-                  </button>
-                )}
-              </>
-            }
-          >
-            <div className="stack tight">
-              {g.description && <p>{g.description}</p>}
-              {g.intent && <p className="small muted">Intent: “{g.intent}”</p>}
-              <p className="small">
-                Flags <strong>{g.impact?.violating.length ?? 0}</strong> of {g.impact?.evaluated ?? 0} agents
-                {g.impact?.violating.length ? `: ${g.impact.violating.slice(0, 6).join(", ")}${g.impact.violating.length > 6 ? "…" : ""}` : ""}.
-              </p>
-              <p className="small faint">
-                Drafted by {g.created_by} {ago(g.created_at)}
-                {g.activated_by && `, activated by ${g.activated_by}`}.
-              </p>
-              <details>
-                <summary className="small faint">Rule</summary>
-                <JsonView value={g.rule} />
-              </details>
-            </div>
-          </Card>
-        ))
+                <p className="muted small">
+                  Drafted by {g.created_by} {ago(g.created_at)} {g.activated_by && `· Activated by ${g.activated_by}`}
+                </p>
+                {g.impact?.checks
+                  .filter((c) => !c.ok)
+                  .map((c) => (
+                    <p key={c.check} className="small muted">
+                      {c.note ?? "Check rule structure"}
+                    </p>
+                  ))}
+              </div>
+            </Card>
+          ))}
+        </>
       )}
     </div>
   );

@@ -105,9 +105,9 @@ export function Compliance() {
       <ErrorNote error={error ?? exportError} />
 
       <div className="row wrap">
-        <div className="seg" role="tablist" aria-label="Compliance frameworks">
+        <div className="seg" role="group" aria-label="Compliance frameworks">
           {FRAMEWORKS.map((fw) => (
-            <button key={fw.id} className={framework === fw.id ? "on" : ""} onClick={() => setFramework(fw.id)}>
+            <button key={fw.id} aria-pressed={framework === fw.id} className={framework === fw.id ? "on" : ""} onClick={() => setFramework(fw.id)}>
               {fw.label}
             </button>
           ))}

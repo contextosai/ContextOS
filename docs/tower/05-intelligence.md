@@ -1,9 +1,8 @@
 # 5. Intelligence
 
-Tower uses Claude to help people govern: to ask questions of the fleet, draft
-guardrails, draft intake reviews, brief anomalies and explain runs. It never uses Claude
-to govern: no model output changes a record, a runtime or a policy until a person with
-the right role acts, through the same role-checked API they would use without AI.
+Tower uses Claude to answer questions about the fleet, propose endpoint policy
+changes, draft guardrails and intake reviews, brief anomalies and explain runs.
+People save and deploy changes through role-checked APIs.
 
 Intelligence is optional. With `[intelligence] provider = "off"` (the default) every
 deterministic feature works and the AI buttons say why they are unavailable.
@@ -19,6 +18,7 @@ flowchart LR
     subgraph Advice["Advice (AI)"]
         ASK["Ask Tower"]
         DG["Draft guardrail"]
+        EP["Propose endpoint policy changes"]
         AR["Draft intake review"]
         BR["Brief anomaly"]
         EX["Explain run"]
@@ -36,7 +36,8 @@ flowchart LR
 | Job | Route | Role | Input to the model | Output | What makes it safe |
 |---|---|---|---|---|---|
 | Ask Tower | `POST /api/ask` | viewer | Question; read-only tool results | Answer with citations | Read-only tools from one snapshot; tool output wrapped as data; citations checked |
-| Draft guardrail | `POST /api/guardrails/draft` | risk | Intent; facts guide; one real agent's facts | Rule + title, severity, remediation, rationale | Rule parsed and evaluated on every agent; unknown fields rejected; saving is a separate call; activation needs another reviewer |
+| Propose endpoint policy | `POST /api/endpoints/policy-drafts/assist` | operator | Intent, control choices and aggregate counts | Edits, summary and questions | Tower validates each choice and the resulting policy. Saving, signing and deployment are separate steps |
+| Draft guardrail | `POST /api/guardrails/draft` | risk | Intent and facts guide | Rule, title, severity, remediation and rationale | Tower evaluates the rule locally on the inventory. A different reviewer activates it |
 | Intake review | `POST /api/agents/{key}/assess` | owner or risk | Agent facts and findings | Structured review draft with recommendation | Labelled AI; Tower's profile and findings stay authoritative; recording a review is a separate risk-role call |
 | Brief anomaly | `POST /api/anomalies/brief` | operator or risk | Anomaly, facts, recent runs | What happened, causes, blast radius, options | Options are buttons that open the normal kill-switch dialog, which needs a typed confirmation |
 | Explain run | `POST /api/runs/{source}/{run}/explain` | viewer | Run summary and evidence bundle | Plain-language explanation | Evidence access journalled before the call |
@@ -70,7 +71,7 @@ implementation answers. Two implementations ship:
   `anthropic-beta: server-side-fallback-2026-07-01`. `fallbacks: "default"` re-runs a
   request a safety classifier declines on a fallback model chosen by refusal category.
   Thinking is adaptive (the model's default). The client timeout is 10 minutes;
-  requests use `max_tokens` 16 000 (8 000 for explanations).
+  requests use `max_tokens` 16 000 (8 000 for explanations and 4 096 for endpoint proposals).
 
 - **`Scripted`**: replays canned responses and records every request. Tests use it to
   assert both what the job sends and how it handles each kind of response.
@@ -152,7 +153,7 @@ Request: one call with structured output.
 ```json
 {
   "max_tokens": 16000,
-  "system": "<ground rules> You write organisation guardrails … true when an agent VIOLATES the intent … <facts guide> Example facts of a real agent: <facts>",
+  "system": "<ground rules> You write organisation guardrails … true when an agent VIOLATES the intent … <facts guide>",
   "messages": [{"role": "user", "content": "Intent: No agent may take irreversible external actions without a human approval gate."}],
   "output_config": {"format": {"type": "json_schema", "schema": {
     "type": "object", "additionalProperties": false,
@@ -174,12 +175,31 @@ Then the deterministic checks, all of which the person sees:
 | Check | Passes when | Why |
 |---|---|---|
 | `parses` | the rule string is JSON | |
-| `reads_known_facts` | every `{"var": …}` path exists in the facts schema (free-form maps such as `activity.refusals` accept any key) | catches invented fields, the most common failure |
+| `single_operator` | the root object has one key | rejects ambiguous expressions |
+| `reads_known_facts` | the rule reads at least one fact and the paths fit the sample facts | catches invented fields when the inventory supplies their shape |
 | `evaluates_on_every_agent` | the kernel evaluator returns without error for every agent | catches type errors and reference comparisons |
-| `selective` | it flags some but not all agents (or there is at most one agent) | flags nothing: possibly unsatisfiable; flags everything: possibly inverted |
+| `selective` | there are no agents or the rule flags at least one and leaves some unflagged in a multi-agent fleet | helps spot overly broad or inverted rules |
 
-`valid` (required to save from the UI) is `reads_known_facts && evaluates_on_every_agent`.
-Selectivity is advice: a guardrail that flags every agent today may be exactly right.
+Preview and save require a single operator, recognised facts and successful
+evaluation. Selectivity is advisory. With no inventory, the evaluator can check
+the expression against null but cannot verify field names or show real matches.
+
+### Endpoint policy proposals
+
+The [guided editor](../../tower/README.md#author-an-endpoint-policy) and model
+share a catalogue of allowed controls. Tower sends the operator's intent, the
+current values and options, and recent counts by control. Raw TOML, device
+identifiers and event previews stay in Tower unless the operator puts them
+in the request.
+
+The model can ask for clarification or propose a list of key and value edits.
+Tower rejects duplicate keys, unsupported values and incomplete responses.
+It applies edits to a copy and validates the candidate with the endpoint
+parser. Review shows effective values, weaker controls and historical evidence.
+The operator explicitly applies a proposal and separately saves a version.
+If the provider declines or takes more than 90 seconds, the operator can
+continue with guided editing. The journal records request and response
+digests and usage for the attempt.
 
 ## 5.5 Structured outputs of the other jobs
 
@@ -261,4 +281,4 @@ against a real runtime with a scripted model and checks the journal entry.
 | Invented fact fields in a guardrail | `reads_known_facts` check; saving blocked |
 | Over-trust in a draft | Every AI output is labelled; reviews, guardrail activation and kill-switch use are separate human actions with separation of duties |
 | Model declines or is cut off | Explicit error, never a partial answer |
-| Data leaving the organisation | Only facts, findings and (for explanations) one run's evidence are sent; turn intelligence off where policy forbids external models |
+| Data leaving the organisation | Review the input column in section 5.1 for each job. Leave intelligence off where policy forbids external models |

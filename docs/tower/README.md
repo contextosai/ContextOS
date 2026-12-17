@@ -13,6 +13,7 @@ answers the questions an organisation has to answer about its agents as a whole:
 | What is going wrong right now? | Dashboards per system | Findings with fixes, anomalies against each agent's own baseline, a fleet-wide kill switch |
 | Can we prove it? | Screenshots | Every runtime entry verified (digest, hash link, Ed25519) before use; Tower's own decisions in a chain anyone can verify offline |
 | How do we set rules for hundreds of agents? | Meetings | Guardrails written in plain language, drafted by Claude, checked against the real inventory, activated by a second reviewer |
+| How do we control coding agents on devices? | Hand-editing policy files | [Guided policy authoring](../../tower/README.md#author-an-endpoint-policy), optional AI proposals, external signing and staged rollouts |
 
 **The value in one sentence:** Tower turns the evidence ContextOS runtimes already sign
 into an organisation-wide, verifiable answer to "are our agents doing only what they

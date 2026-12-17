@@ -209,49 +209,18 @@ pub fn var_paths(rule: &Value, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Whether a dotted path names a field the facts schema has (array indices allowed).
-fn known_path(facts: &Value, path: &str) -> bool {
-    if path.is_empty() {
-        return true;
-    }
-    let mut node = facts;
-    for part in path.split('.') {
-        node = match node {
-            Value::Object(m) => match m.get(part) {
-                Some(v) => v,
-                // Free-form maps (refusal reasons, missing controls per source): any key.
-                None => return matches!(part, _ if node_is_map(node)),
-            },
-            Value::Array(a) => match part.parse::<usize>() {
-                Ok(_) => a.first().unwrap_or(&Value::Null),
-                Err(_) => return false,
-            },
-            Value::Null => return true,
-            _ => return false,
-        };
-    }
-    true
-}
-
-fn node_is_map(node: &Value) -> bool {
-    // An empty object in the example facts is a map whose keys vary.
-    node.as_object().is_some_and(serde_json::Map::is_empty)
-}
-
 /// Turns an intent into a draft guardrail, then checks it deterministically against the
 /// current inventory: it must parse and evaluate on every agent, read only known facts,
 /// and neither flag nothing nor everything without saying so.
-pub async fn draft_guardrail(
-    model: &dyn Model,
-    intent: &str,
-    agents: &[(String, Value)],
-    example: &Value,
-) -> Result<Value, IntelError> {
+pub async fn draft_guardrail(model: &dyn Model, intent: &str, agents: &[(String, Value)]) -> Result<Value, IntelError> {
     let system = format!(
         "{GROUND_RULES}\n\nYou write organisation guardrails for AI agents: JsonLogic rules over the agent facts below that evaluate to true when an agent VIOLATES the intent. \
 Use only fields in the facts guide; use {{\"var\": \"path.to.field\"}} with dotted paths; prefer explicit comparisons. \
-Write the rule as a JSON string in `rule`.\n\n{FACTS_GUIDE}\n\nExample facts of a real agent:\n{}",
-        serde_json::to_string_pretty(example).unwrap_or_default()
+Write the rule as a JSON string in `rule`. Use a single operator at the root and read at least one fact. \
+When equivalent, use one condition or a flat and/or of conditions so reviewers can edit them visually. \
+Use var or ! with var for boolean or presence tests, and compare a var on the left to a literal on the right for other fields. \
+Use only the listed options for choice fields. Never invent an agent or a field.\nVisual editor fields: {}\n{FACTS_GUIDE}",
+        json!(crate::guardrail_fields::FIELDS)
     );
     let schema = object(
         json!({"title": {"type": "string"}, "description": {"type": "string"}, "severity": {"enum": ["critical", "high", "medium", "low"]},
@@ -260,8 +229,10 @@ Write the rule as a JSON string in `rule`.\n\n{FACTS_GUIDE}\n\nExample facts of 
         &["title", "description", "severity", "rule", "remediation", "rationale"],
     );
     let (draft, usage) = structured(model, &system, format!("Intent: {intent}"), schema).await?;
-    let mut checks = Vec::new();
-    let rule: Value = match serde_json::from_str(draft["rule"].as_str().unwrap_or_default()) {
+    let rule: Value = match contextos_contract::ingress::parse_strict(
+        draft["rule"].as_str().unwrap_or_default().as_bytes(),
+        32 * 1024,
+    ) {
         Ok(r) => r,
         Err(e) => {
             return Ok(
@@ -269,16 +240,35 @@ Write the rule as a JSON string in `rule`.\n\n{FACTS_GUIDE}\n\nExample facts of 
             );
         }
     };
-    checks.push(json!({"check": "parses", "ok": true}));
+    let impact = guardrail_impact(&rule, agents);
+    let mut guardrail = draft;
+    guardrail["rule"] = rule;
+    Ok(
+        json!({"draft": guardrail, "valid": impact["valid"], "checks": impact["checks"],
+        "impact": impact, "usage":usage, "model":model.name()}),
+    )
+}
+
+/// Evaluate the same rule for model output, preview, save and inventory listings.
+pub(crate) fn guardrail_impact(rule: &Value, agents: &[(String, Value)]) -> Value {
+    let mut checks = Vec::new();
+    let shape = rule.as_object().is_some_and(|m| m.len() == 1);
+    checks.push(json!({"check":"single_operator", "ok":shape}));
     let mut paths = BTreeSet::new();
-    var_paths(&rule, &mut paths);
-    let unknown: Vec<&String> = paths.iter().filter(|p| !known_path(example, p)).collect();
-    checks.push(json!({"check": "reads_known_facts", "ok": unknown.is_empty(),
-        "note": if unknown.is_empty() { format!("reads {}", paths.iter().cloned().collect::<Vec<_>>().join(", ")) } else { format!("unknown fields: {}", unknown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")) }}));
+    var_paths(rule, &mut paths);
+    let unknown: Vec<&String> = paths.iter().filter(|p| !crate::guardrail_fields::known(p)).collect();
+    let known = !paths.is_empty() && unknown.is_empty();
+    checks.push(json!({"check": "reads_known_facts", "ok": known,
+        "note": if paths.is_empty() { "Read at least one agent fact".to_owned() } else if unknown.is_empty() { format!("reads {}", paths.iter().cloned().collect::<Vec<_>>().join(", ")) } else { format!("unknown fields: {}", unknown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")) }}));
     let mut violating = Vec::new();
     let mut errors = Vec::new();
+    if agents.is_empty()
+        && let Err(e) = contextos_policy::jsonlogic::apply(rule, &Value::Null)
+    {
+        errors.push(json!({"agent":null,"error":e.to_string()}));
+    }
     for (key, facts) in agents {
-        match contextos_policy::jsonlogic::apply(&rule, facts) {
+        match contextos_policy::jsonlogic::apply(rule, facts) {
             Ok(v) if v.truthy() => violating.push(key.clone()),
             Ok(_) => {}
             Err(e) => errors.push(json!({"agent": key, "error": e.to_string()})),
@@ -296,13 +286,10 @@ Write the rule as a JSON string in `rule`.\n\n{FACTS_GUIDE}\n\nExample facts of 
         format!("flags {} of {n} agents", violating.len())
     };
     checks.push(json!({"check": "selective", "ok": n == 0 || (!violating.is_empty() && (violating.len() < n || n == 1)), "note": note}));
-    let valid = unknown.is_empty() && errors.is_empty();
-    let mut guardrail = draft.clone();
-    guardrail["rule"] = rule;
-    Ok(
-        json!({"draft": guardrail, "valid": valid, "checks": checks, "impact": {"evaluated": n, "violating": violating, "errors": errors},
-        "usage": usage, "model": model.name()}),
-    )
+    let valid = shape && known && errors.is_empty();
+    violating.sort_unstable();
+    let digest = contextos_contract::canonical::sha256_text(&json!([rule, n, violating]).to_string());
+    json!({"valid":valid, "checks":checks, "evaluated":n, "violating":violating, "errors":errors, "digest":digest})
 }
 
 /// A draft intake review of one agent, for a human reviewer.
@@ -489,15 +476,13 @@ mod tests {
             )])
         };
         let good = draft(r#"{"and": [{"var": "exposure.external_effects"}, {"!": {"var": "declared"}}]}"#);
-        let out = draft_guardrail(&good, "external agents need an owner", &agents, &facts(true))
+        let out = draft_guardrail(&good, "external agents need an owner", &agents)
             .await
             .unwrap();
         assert_eq!(out["valid"], true);
         assert_eq!(out["impact"]["violating"], json!(["a"]));
         let hallucinated = draft(r#"{"var": "exposure.blast_radius"}"#);
-        let out = draft_guardrail(&hallucinated, "x", &agents, &facts(true))
-            .await
-            .unwrap();
+        let out = draft_guardrail(&hallucinated, "x", &agents).await.unwrap();
         assert_eq!(out["valid"], false);
         assert!(
             out["checks"][1]["note"]
@@ -506,7 +491,7 @@ mod tests {
                 .contains("exposure.blast_radius")
         );
         let everything = draft(r#"{"var": "exposure.external_effects"}"#);
-        let out = draft_guardrail(&everything, "x", &agents, &facts(true)).await.unwrap();
+        let out = draft_guardrail(&everything, "x", &agents).await.unwrap();
         assert!(out["checks"][3]["note"].as_str().unwrap().contains("every agent"));
     }
 

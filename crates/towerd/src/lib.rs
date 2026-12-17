@@ -18,6 +18,7 @@ pub mod endpoint_alerts_format;
 pub mod escalated;
 pub mod fleet;
 pub mod governance;
+mod guardrail_fields;
 pub mod inbox;
 pub mod intel;
 pub mod inventory;

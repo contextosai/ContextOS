@@ -1,0 +1,36 @@
+.overview .tabs { margin: 0; gap: 18px; }
+.overview .tabs button { padding: 8px 2px 12px; }
+.overview .grid.kpis { grid-template-columns: repeat(5,minmax(0,1fr)); }
+.overview .kpi .value { font-size: 30px; margin: 6px 0; }
+.overview .kpi .label { font-size: 13px; }
+.priorities { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(310px,1fr); gap: 16px; }
+.priority { display: grid; grid-template-columns: 72px minmax(0,1fr) auto; gap: 8px; align-items: center; padding: 14px 20px; font-size: 13px; border-bottom: 1px solid var(--border); color: var(--fg); }
+.priority:last-child { border: 0; }
+.priority:hover { background: var(--bg); text-decoration: none; }
+.priority .muted { display: block; margin-top: 2px; }
+.priority .badge { justify-self: start; text-transform: capitalize; }
+.priority svg { color: var(--faint); }
+.distribution { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-around; gap: 20px; padding: 12px 0 24px; }
+.ring { display: grid; width: clamp(126px,12vw,185px); align-items: center; text-align: center; }
+.ring > * { grid-area: 1/1; font-size: 12px; color: var(--muted); }
+.ring strong { display: block; font-size: 30px; color: var(--fg); letter-spacing: -.04em; }
+.ring svg { transform: rotate(-90deg); width: 100%; }
+.ring circle { fill: none; stroke-width: 13; }
+.legend { flex: 1; min-width: 110px; }
+.legend a { text-transform: capitalize; color: var(--fg); padding: 8px 0; display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.legend span { width: 9px; height: 9px; border-radius: 2px; }
+.distribution .critical { background: #ce404c; stroke: #ce404c; }
+.distribution .high { background: #e69136; stroke: #e69136; }
+.distribution .medium { background: #4c83cb; stroke: #4c83cb; }
+.distribution .low { background: #92a6bb; stroke: #92a6bb; }
+.loading { padding: 28px; border-radius: var(--radius); color: var(--muted); background: var(--sunken); }
+@media(max-width: 1150px) {
+  .overview .grid.kpis { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
+@media(max-width: 740px) {
+  .priorities { grid-template-columns: minmax(0,1fr); }
+  .overview .grid.kpis { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .overview .kpis a:last-child { grid-column: span 2; }
+  .priority { grid-template-columns: 1fr auto; padding: 14px; }
+  .priority .badge { grid-column: span 2; }
+}

@@ -150,8 +150,17 @@ export interface Guardrail {
   created_by: string;
   created_at: string;
   activated_by?: string;
-  impact?: { evaluated: number; violating: string[]; errors: unknown[] };
+  impact?: GuardrailImpact;
 }
+
+export type GuardrailImpact = {
+  evaluated: number;
+  violating: string[];
+  valid: boolean;
+  errors: unknown[];
+  digest: string;
+  checks: { check: string; ok: boolean; note?: string }[];
+};
 
 export interface Waiver {
   id: string;

@@ -75,6 +75,10 @@ export interface DiffLine {
 export function lineDiff(before: string, after: string): DiffLine[] {
   const a = before.split("\n");
   const b = after.split("\n");
+  // Keep a whitespace-heavy 64 KiB policy from allocating a quadratic matrix.
+  if ((a.length + 1) * (b.length + 1) > 1_000_000) {
+    return [{ op: "-", text: before }, { op: "+", text: after }];
+  }
   const w = b.length + 1;
   // lcs[i * w + j]: the longest common run of a[i..] and b[j..].
   const lcs = new Array<number>((a.length + 1) * w).fill(0);
