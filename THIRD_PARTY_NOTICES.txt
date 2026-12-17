@@ -5154,7 +5154,7 @@ limitations under the License.
 ======================================================================
 Apache License 2.0 (Apache-2.0)
 Used by:
-  ahash 0.8.12
+  ahash 0.8.17
   atomic-waker 1.1.2
   autocfg 1.5.1
   base64 0.22.1
@@ -5209,7 +5209,7 @@ Used by:
   ring 0.17.14
   rustc_version 0.4.1
   rustix 1.1.6
-  rustls 0.23.48
+  rustls 0.23.49
   scopeguard 1.2.0
   signal-hook-registry 1.4.8
   smallvec 1.16.3
@@ -9593,8 +9593,8 @@ DEALINGS IN THE SOFTWARE.
 ======================================================================
 MIT License (MIT)
 Used by:
-  jsonschema 0.65.0
-  referencing 0.65.0
+  jsonschema 0.66.1
+  referencing 0.66.1
 
 MIT License
 
@@ -9759,9 +9759,9 @@ SOFTWARE.
 ======================================================================
 MIT License (MIT)
 Used by:
-  jsonschema-graph 0.65.0
-  jsonschema-regex 0.65.0
-  jsonschema-value 0.65.0
+  jsonschema-graph 0.66.1
+  jsonschema-regex 0.66.1
+  jsonschema-value 0.66.1
   napi-build 2.7.0
   napi-derive-backend 9.0.0
   napi-derive 3.8.0
@@ -9795,7 +9795,7 @@ MIT License (MIT)
 Used by:
   tokio-stream 0.1.19
   tokio-util 0.7.20
-  tokio 1.54.1
+  tokio 1.54.2
 
 MIT License
 
@@ -9878,7 +9878,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ======================================================================
 MIT License (MIT)
 Used by:
-  fancy-regex 0.20.2
+  fancy-regex 0.21.0
 
 The MIT License
 
