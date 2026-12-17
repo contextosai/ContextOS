@@ -300,7 +300,7 @@ export interface EndpointFindingRow {
 export interface EndpointFinding extends EndpointFindingRow {
   evidence: (Omit<ActivityEvent, "device_id" | "hostname" | "log_sequence" | "session_id" | "agent">)[];
   codes: string[];
-  suggested_policy: { toml: string; why: string };
+  suggested_policy: { edits: import("../policies/studio").Edit[]; toml: string; why: string };
   history: { at: string; by: string; from: FindingStatus | null; to: FindingStatus; note?: string }[];
   analysis?: { text: string; model: string; at: string; by: string };
 }
@@ -353,6 +353,7 @@ export interface Suggestion {
   why: string;
   code?: string;
   toml?: string;
+  edits?: import("../policies/studio").Edit[];
   text?: string;
   evidence: { events: number; devices: number; sessions?: number; agents?: string[]; per_device_day?: string };
   codes?: { code: string; would_interrupt: number; devices: number }[];

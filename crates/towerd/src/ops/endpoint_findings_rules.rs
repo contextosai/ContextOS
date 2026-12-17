@@ -168,7 +168,7 @@ pub(crate) fn suggestion(category: &str, codes: &[String], shadow: bool) -> Valu
             "Refuse skipping git hooks and ask before code built at run time.",
         ),
         "repository_integrity" => (
-            "[git]\nprotected_branches = [\"main\", \"release/*\"]\npush_protected = \"deny\"\nrewrite_protected = \"deny\"\nskip_hooks = \"deny\"\n",
+            "[git]\npush_protected = \"deny\"\nrewrite_protected = \"deny\"\nskip_hooks = \"deny\"\n",
             "Keep agents off protected branches and their history, and keep git hooks running.",
         ),
         "production_change" => (
@@ -189,7 +189,7 @@ pub(crate) fn suggestion(category: &str, codes: &[String], shadow: bool) -> Valu
     } else {
         (toml.to_owned(), why.to_owned())
     };
-    json!({"toml": toml.trim_end(), "why": why})
+    json!({"toml": toml.trim_end(), "why": why, "edits":super::policy_studio::choices(&toml)})
 }
 
 /// A finding as a Markdown report: what, where, the evidence timeline, the

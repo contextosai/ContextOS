@@ -34,6 +34,7 @@ import { EndpointResources } from "./pages/EndpointResources";
 import { EndpointFindings } from "./pages/EndpointFindings";
 import { EndpointFindingPage } from "./pages/EndpointFindingPage";
 import { EndpointSuggestions } from "./pages/EndpointSuggestions";
+import { PolicyStudio } from "./pages/PolicyStudio";
 import { EndpointPolicies } from "./pages/EndpointPolicies";
 import { EndpointRollouts } from "./pages/EndpointRollouts";
 import { EndpointEnrollment } from "./pages/EndpointEnrollment";
@@ -80,6 +81,7 @@ const router = createBrowserRouter(
         { path: "endpoints/findings", element: <EndpointFindings /> },
         { path: "endpoints/findings/:id", element: <EndpointFindingPage /> },
         { path: "endpoints/suggestions", element: <EndpointSuggestions /> },
+        { path: "endpoints/policies/new", element: <PolicyStudio /> },
         { path: "endpoints/policies", element: <EndpointPolicies /> },
         { path: "endpoints/rollouts", element: <EndpointRollouts /> },
         { path: "endpoints/enrollment", element: <EndpointEnrollment /> },

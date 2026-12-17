@@ -132,7 +132,7 @@ as $RA -X POST $TOWER/api/guardrails/$G/activate   # 403: the author cannot acti
 as $RB -X POST $TOWER/api/guardrails/$G/activate   # active
 ```
 
-With intelligence on, Guardrails → **Draft from intent** writes the rule from a
+With intelligence on, **Guardrails → New guardrail → Draft from intent** writes the rule from a
 sentence and shows which agents it would flag before anyone can save it.
 
 ### A7. Operator: stop something everywhere
@@ -327,7 +327,7 @@ Goal: let Ask Tower answer "which agents use model X?" directly.
 
    Keep tools read-only, strict, with every property required (nullable when optional).
 
-2. **Answer it** in `Host::call` in `api.rs`, from the snapshot:
+2. **Answer it** in `Host::call` in `api/intelligence.rs` using the snapshot.
 
    ```rust
    "agents_by_model" => {
@@ -371,19 +371,18 @@ Goal: a **Models** page listing agents per model.
    ```
 
 2. Route it in `tower/src/main.tsx` (`{ path: "models", element: <Models /> }`) and add a
-   nav item in `components/Shell.tsx` (`{ to: "/models", label: "Models", plane:
-   "intelligence" }`).
+   nav item to a section in `components/Navigation.tsx` (`["/models", "Models", "layers"]`).
 
 3. `cd tower && npm run typecheck && npm run build`, restart `towerd` (it loads the build
    at start), and open `/tower/models`.
 
-Pages hold no state of their own: they read through TanStack Query (cache keys like
-`["agents", ""]` are shared across pages) and change things only through
-`openAction`, which shows who is acting, collects the reason and re-validates queries.
+Pages read shared data through TanStack Query. Use `openAction` for single
+decisions that collect a reason. Editors keep unsaved changes in local state
+and invalidate affected queries after a successful mutation.
 
 ### C5. Add an API route that changes something
 
-Follow the pattern every change route uses (`api::create_guardrail` is a good model):
+See `create_guardrail` in `api/guardrails.rs` for the change route pattern.
 
 1. `caller(&t, &headers, "role")` or `caller_any(...)` for the role.
 2. `body::<YourBody>(&bytes)` with `#[serde(deny_unknown_fields)]` and explicit checks.

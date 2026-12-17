@@ -33,7 +33,7 @@ use crate::collector::wall_clock;
 use crate::records::{RecordError, object};
 
 const DRAFTS: &str = "endpoint-policy-drafts";
-const MAX_DRAFT: usize = 64 * 1024;
+pub(super) const MAX_DRAFT: usize = 64 * 1024;
 const MAX_NAME: usize = 64;
 
 pub fn routes<S, L>() -> Router<Shared<S, L>>
@@ -63,6 +63,8 @@ pub(super) fn map<'a>(items: &'a mut Value, key: &str) -> &'a mut serde_json::Ma
 #[serde(deny_unknown_fields)]
 struct DraftBody {
     name: String,
+    /// The version the editor opened. Zero reserves a new name.
+    expected_version: Option<usize>,
     text: String,
     #[serde(default)]
     note: String,
@@ -82,6 +84,9 @@ async fn save_draft<S: DocumentStore, L: AppendLog>(
     if !valid_name {
         return Err(ApiError::bad("name: 1 to 64 letters, digits, '-', '_' or '.'"));
     }
+    if b.note.len() > 2000 {
+        return Err(ApiError::bad("Keep the change note within 2000 bytes."));
+    }
     if b.text.len() > MAX_DRAFT {
         return Err(ApiError::bad("the draft is larger than 64 KiB"));
     }
@@ -100,6 +105,11 @@ async fn save_draft<S: DocumentStore, L: AppendLog>(
             let versions = draft["versions"]
                 .as_array_mut()
                 .ok_or(RecordError::Conflict("corrupt draft"))?;
+            if b.expected_version.is_some_and(|v| v != versions.len()) {
+                return Err(RecordError::Conflict(
+                    "This draft has changed. Download your edits and reopen the latest version, or use another name.",
+                ));
+            }
             if versions
                 .last()
                 .is_some_and(|v| v["policy_digest"] == json!(digest) && v["text"] == json!(b.text))

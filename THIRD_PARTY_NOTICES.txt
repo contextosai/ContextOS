@@ -2428,6 +2428,7 @@ Used by:
   serde_spanned 1.1.3
   toml 1.2.3+spec-1.1.0
   toml_datetime 1.1.3+spec-1.1.0
+  toml_edit 0.25.17+spec-1.1.0
   toml_parser 1.1.7+spec-1.1.0
   toml_writer 1.2.0+spec-1.1.0
 

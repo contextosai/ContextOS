@@ -86,14 +86,15 @@ export function EndpointFindingPage() {
                   <p>{f.suggested_policy.why}</p>
                   <pre className="json">{f.suggested_policy.toml}</pre>
                   <Copy text={f.suggested_policy.toml} label="Copy TOML" />
-                  <p className="muted small">Add it to the endpoint policy, sign it (`ctx endpoint policy sign`) and assign it in Tower.</p>
+                  {can(me,"operator") && !!f.suggested_policy.edits?.length && <Link className="btn" to="/endpoints/policies/new"
+                    state={{edits:f.suggested_policy.edits,label:"Suggested by a coding-agent finding"}}>Review in policy editor</Link>}
                 </>
               ) : (
                 <Empty title="No change suggested">{f.suggested_policy.why}</Empty>
               )}
             </Card>
           </div>
-          <Card title="Analysis" actions={<button className="small" onClick={analyze}>{f.analysis ? "Draft again" : "Draft with Claude"}</button>}>
+          <Card title="Analysis" actions={<button className="small" disabled={!me?.intelligence} onClick={analyze}>{f.analysis ? "Draft again" : "Draft with Claude"}</button>}>
             {f.analysis ? (
               <>
                 <p className="muted small">

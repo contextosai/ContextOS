@@ -128,13 +128,15 @@ sequenceDiagram
 
     RA->>API: POST /api/guardrails/draft {intent}
     API->>API: facts of every agent, example = richest agent
-    API->>M: system: rules + facts guide + example, output_config json_schema
+    API->>M: intent, instructions, facts guide and output schema
     M-->>API: {title, description, severity, rule (JSON string), remediation, rationale}
     API->>API: parse rule, var paths ⊆ facts schema?
     API->>K: evaluate on every agent
-    API->>API: checks: parses, reads_known_facts, evaluates_on_every_agent, selective
+    API->>API: check single operator, known facts, evaluation and selectivity
     API->>J: intelligence_used (job draft_guardrail, digests, usage)
     API-->>RA: draft + checks + agents it would flag
+    RA->>API: POST /api/guardrails/preview {rule}
+    API-->>RA: current checks and affected agents
     RA->>API: POST /api/guardrails (save as draft)
     API->>K: evaluate on every agent (must not error)
     API->>J: guardrail_drafted
@@ -144,10 +146,9 @@ sequenceDiagram
     Note over API: from now on every findings computation evaluates it
 ```
 
-A guardrail that reads a field the facts do not have, errors on any agent, or (with
-`==`) compares arrays by reference is rejected before it can be saved. An active
-guardrail that fails at evaluation time produces a high finding ("could not be
-evaluated"): it fails visibly, never as a silent pass.
+Tower checks the rule locally, using sample facts to detect unknown fields
+and evaluating against the entire inventory. A failed evaluation blocks saving.
+An active guardrail that later fails evaluation produces a high finding.
 
 ## 3.5 A waiver
 

@@ -11,7 +11,7 @@ export function Card({ title, actions, children, flush, className }: { title?: R
       {(title || actions) && (
         <div className="card-head">
           {typeof title === "string" ? <h2>{title}</h2> : title}
-          <div className="right row">{actions}</div>
+          {actions && <div className="right row">{actions}</div>}
         </div>
       )}
       <div className={`card-body${flush ? " flush" : ""}`}>{children}</div>
@@ -133,7 +133,7 @@ export function Copy({ text, label }: { text: string; label?: ReactNode }) {
         });
       }}
     >
-      {label ?? (done ? "Copied" : "Copy")}
+      {done ? "Copied" : label ?? "Copy"}
     </button>
   );
 }
@@ -211,9 +211,9 @@ export function Kv({ rows }: { rows: [ReactNode, ReactNode][] }) {
 
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, ReactNode][]; value: T; onChange: (t: T) => void }) {
   return (
-    <div className="tabs" role="tablist">
+    <div className="tabs">
       {tabs.map(([id, label]) => (
-        <button key={id} role="tab" aria-selected={value === id} className={value === id ? "on" : ""} onClick={() => onChange(id)}>
+        <button key={id} aria-pressed={value === id} className={value === id ? "on" : ""} onClick={() => onChange(id)}>
           {label}
         </button>
       ))}
@@ -284,7 +284,7 @@ export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
   const e = error as { code?: string; message?: string; scope?: string };
   return (
-    <div className="banner bad">
+    <div role="alert" className="banner bad">
       <strong>{e.code ?? "error"}</strong>
       <span>{e.message ?? String(error)}</span>
     </div>

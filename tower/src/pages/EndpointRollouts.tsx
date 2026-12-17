@@ -105,7 +105,7 @@ export function EndpointRollouts() {
   const current = data?.releases.find((r) => r.digest === fleet?.fleet);
   return (
     <div className="stack rollouts">
-      <PageHead title="Policy rollouts" crumbs={<Link to="/endpoints/policies">Coding-agent policy</Link>}
+      <PageHead title="Policy rollouts" crumbs={<Link to="/endpoints/policies">Endpoint policies</Link>}
         sub="Review a signed change, check the pilot and track delivery across the fleet."
         actions={<>
           {data && <Badge tone={data.require_rollout ? "ok" : "warn"}>{data.require_rollout ? "Review required" : "Direct publishing enabled"}</Badge>}
@@ -148,7 +148,7 @@ export function EndpointRollouts() {
                   </tr>
                 ))}</tbody>
               </table>
-            </div> : <Empty title="No changes requested">An operator can plan a rollout from a <Link to="/endpoints/policies">signed release</Link>.</Empty>}
+            </div> : <Empty title="No changes requested">An operator can plan a rollout from a <Link to="/endpoints/policies?view=releases">signed release</Link>.</Empty>}
           </Card>
         </>}
       </>}

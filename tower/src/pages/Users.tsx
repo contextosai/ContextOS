@@ -59,9 +59,9 @@ export function Users() {
       <Card
         title={`People (${n(people.length)})`}
         actions={
-          <div className="row">
-            <input placeholder="Name or team…" value={text} onChange={(e) => setText(e.target.value)} />
-            <select value={role} onChange={(e) => setRole(e.target.value)}>
+          <div className="row wrap">
+            <input aria-label="Search people" placeholder="Name or team…" value={text} onChange={(e) => setText(e.target.value)} />
+            <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value)}>
               <option value="all">Every role</option>
               {(data?.roles ?? []).map((r) => (
                 <option key={r.role}>{r.role}</option>

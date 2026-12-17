@@ -18,7 +18,7 @@ t() { curl -s -H "authorization: Bearer $KEY" -H 'content-type: application/json
 | `viewer` | Read everything; ask; explain runs |
 | `owner` | Viewer, plus declare agents of their `teams`, request waivers, draft intake reviews |
 | `risk` | Viewer, plus declare any agent, review agents, create, activate and retire guardrails, decide waivers, draft guardrails and reviews, brief anomalies |
-| `operator` | Viewer, plus the fleet kill switch, restore requests and approvals (not their own), and anomaly briefs |
+| `operator` | Viewer, plus endpoint policy drafting and release operations, the fleet kill switch, restore requests and independent approvals, and anomaly briefs |
 | `admin` | Everything |
 
 Every authenticated caller is a viewer. Separation of duties is enforced regardless of
@@ -387,7 +387,7 @@ existing one (409).
 ```sh
 # preview impact without saving
 t -X POST $TOWER/api/guardrails/preview -d '{"rule": {"!": {"var": "reviewed"}}}'
-# → {"evaluated": 1, "violating": ["tenant_acme_prod/agt_support"], "errors": []}
+# → {"valid": true, "checks": […], "evaluated": 1, "violating": ["tenant_acme_prod/agt_support"], "errors": []}
 
 # save a draft (must evaluate on every agent without error)
 t -X POST $TOWER/api/guardrails -d '{"title": "Agents are reviewed", "severity": "high",
@@ -801,7 +801,9 @@ tokens continue to work in both modes.
 | `POST /api/endpoints/report` | a body signed by an enrolled device key | `{"body": {"device_id", "sequence", "sent_at", "version", "policy", "integrations", "holds", "authorizations", "profile"?, "degraded"?, "unverified"?, "health_failed"?, "repairs"?, "mcp_servers"?, "resources"?, "plugins"?, "skills"?}, "signature"}` (the optional fields absent when individual or empty; at most 200 `mcp_servers`, each with known `agent`, `scope`, `transport` and `pin` values) → `{"policy"}`: the assigned bundle while the device has not applied it |
 | `PUT /api/endpoints/policy` | operator | a signed bundle (`ctx endpoint policy sign`) that must verify under `[endpoints] policy_keys` and not have expired; uploaded as a release and published to the fleet in one step |
 | `GET /api/endpoints/policy-drafts` | viewer | `{"drafts": [{"name", "latest", "versions"}]}`, newest first; each version has `version`, `text`, `policy_digest`, `policy_id`, `by`, `at`, `note` and `signed_as` (the releases carrying exactly that policy) |
-| `POST /api/endpoints/policy-drafts` | operator | `{"name", "text", "note"?}` → `{"name", "version", "policy_digest"}`; `422` when the endpoint would refuse the policy, `409` when the text is already the latest version |
+| `POST /api/endpoints/policy-drafts/preview` | operator | `{"text", "baseline"?, "edits"?: [{"key","value"}], "history"?: false}` validates a candidate and compares effective settings to the baseline. The baseline defaults to the input text |
+| `POST /api/endpoints/policy-drafts/assist` | operator | `{"text", "intent"}` requests a proposal for the supplied policy. Intent must be 10–2000 characters. Requires intelligence |
+| `POST /api/endpoints/policy-drafts` | operator | `{"name", "text", "note"?, "expected_version"?}` → `{"name", "version", "policy_digest"}`. Set `expected_version` to zero for creation or the last version read for edits. A stale version or identical latest text returns `409`. Invalid policies return `422` |
 | `GET /api/endpoints/policies` | viewer | `{"releases", "fleet"}`: each signed release, newest first, with `state` (`published`, `published_to_devices`, `signed`, `superseded`), `mode`, `issuer`, `kid`, `valid_until`, `expired`, `suspended`, `publications` (`at`, `by`, `target`, `note`), `devices` (assigned to it alone), `assigned` and `acknowledged` (live devices assigned it, and how many applied it) |
 | `POST /api/endpoints/policies` | operator | a signed bundle, verified as for `PUT /api/endpoints/policy`, kept as a release and not published; `409` when already uploaded |
 | `POST /api/endpoints/policies/{digest}/publish` | operator | `{"note", "devices"?}` (note 5+ characters): without `devices`, the fleet's policy; with them, those devices' own, ahead of the fleet's. Unknown or revoked devices, or an expired release, are `422` |
@@ -813,11 +815,41 @@ tokens continue to work in both modes.
 | `GET /api/endpoints/usage` | viewer | `?days=30` (1–90): daily `series` and `totals` of `tool_calls`, `prompts`, `sessions`, `blocked`, `asked`, `flagged`, `workarounds`; `active_devices`; `daily_average`; per-device rows (`hostname`, counts, `agents`) by tool calls, at most 500 |
 | `GET /api/endpoints/events` | viewer | `?device=&event=&before=&limit=` (≤200): health events newest first (`configuration_applied`, `drift_detected` with `from`, `to` and `detected_by`, `repair_succeeded`, `repair_failed`, `protection_restored`, `health_degraded`, `health_recovered` with `checks` and `guarantees`, `protection_paused` with `until`, `reason` and `by`, `protection_resumed`), `next_before` |
 | `GET /api/endpoints/findings` | viewer | `?status=&severity=&category=&device=&limit=` (≤500): coding-agent risk findings newest first (`id`, `category`, `severity`, `status`, `title`, device, agent, session, `count`, `first_at`, `last_at`), `total`, and `by_category` (open count, worst severity, affected devices) |
-| `GET /api/endpoints/findings/{id}` | viewer | one finding with its `evidence` (at most 50 events), `codes`, `suggested_policy` (`toml`, `why`), `history` and `analysis`; `?format=markdown` downloads its report |
+| `GET /api/endpoints/findings/{id}` | viewer | one finding with its `evidence` (at most 50 events), `codes`, `suggested_policy` (`toml`, `why`, `edits`), `history` and `analysis`; `?format=markdown` downloads its report |
 | `POST /api/endpoints/findings/{id}/status` | operator | `{status: open\|acknowledged\|resolved\|false_positive, note}`; a note (≥5 characters) is required to resolve or dismiss; journaled as `endpoint_finding_status` |
 | `POST /api/endpoints/findings/{id}/analysis` | viewer | intelligence on: an AI draft of what happened and what to change, kept on the finding as `analysis`; journaled as `intelligence_used` |
-| `GET /api/endpoints/suggestions` | viewer | `?days=30` (1–90): policy suggestions from notable coding-agent activity (`enforce_readiness`, `friction`, `agent_guidance`), each with `title`, `why`, `toml` or `text`, and `evidence`; `scanned` and `complete` for the activity read (at most 20,000 events) |
+| `GET /api/endpoints/suggestions` | viewer | `?days=30` (1–90) returns suggestions from notable activity (`enforce_readiness`, `friction`, `agent_guidance`). Each has `title`, `why`, `toml` or `text`, and `evidence`. Policy suggestions include structured `edits` for the guided editor. The response reports `scanned` and `complete` for up to 20,000 events |
 | `GET /api/endpoints/activity` | viewer | the activity stream, newest first: `?device=`, `status=` (`notable`, `blocked`, `asked`, `flagged`, `allowed`), `kind=` (`session`, `prompt`, `tool_call`, `outcome`, `hold`, `workaround`), `session=`, `q=` (text in tool, preview, reasons, session, host), `before=`, `limit=` (≤ 200) → `{"events", "next_before", "scanned", "complete"}`; a filtered page reads at most 5,000 entries, then answers with `next_before` to continue |
+
+#### Endpoint draft preview and assistance
+
+Both operations accept policy TOML up to 64 KiB per document and return the
+validated candidate without saving or assigning it. To preview a denial of
+package publication in shadow mode and inspect recent evidence, send this body
+to `POST /api/endpoints/policy-drafts/preview`.
+
+```json
+{
+  "text": "id = \"engineering\"\nprofile = \"managed\"\nmode = \"shadow\"\n",
+  "edits": [{"key": "rules.publish", "value": "deny"}],
+  "history": true
+}
+```
+
+The result includes `text`, `policy_id`, `policy_digest`, `mode`, `profile`,
+`controls` with their current values and options, `changes` with before and
+after values and a `relaxed` flag, `other_changes` and `warnings`. Use the
+returned `text` to submit a separate version save. The assistant also returns
+`assistant` with `summary`, `questions`, `model` and `usage`. A proposal may
+contain questions and no changes.
+
+Assistance and previews with `history: true` include `history` with `days`,
+`scanned`, `complete`, `by_key` and `shadow_flags`. Counts cover recent notable
+calls in a 30-day window, scanning up to 20,000 log records. One call may
+cite several controls. `complete: false` signals a partial scan and `null`
+history means unavailable. These counts describe past activity only.
+
+#### Endpoint signatures
 
 Signatures are Ed25519 over the body's canonical JSON under the schema
 `contextos.endpoint.enroll.v1`, `contextos.endpoint.report.v1` or
@@ -845,6 +877,7 @@ bundle is the assigned one.
 |---|---|---|
 | `POST /api/ask` | `{"question": "…"}` (≤ 4000 chars) | `answer`, `citations` (`kind`, `id`, `exists`), `steps` (tool calls), `usage`, `model` |
 | `POST /api/guardrails/draft` | `{"intent": "…"}` (10–2000 chars) | `draft`, `valid`, `checks`, `impact`, `usage`, `model` |
+| `POST /api/endpoints/policy-drafts/assist` | `{"text": "…", "intent": "…"}` | [Validated candidate, historical counts and proposal](#endpoint-draft-preview-and-assistance) |
 | `POST /api/agents/{key}/assess` | | `review` (see [§5.5](05-intelligence.md#55-structured-outputs-of-the-other-jobs)), `usage`, `model` |
 | `POST /api/anomalies/brief` | `{"agent": "…", "metric": "refused"}` | `brief`, `usage`, `model` |
 | `POST /api/runs/{source}/{run}/explain` | | `explanation`, `usage`, `model` |

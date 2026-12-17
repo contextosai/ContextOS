@@ -68,9 +68,9 @@ export function EndpointInventory() {
       <Card
         title={`Servers (${n(rows.length)})`}
         actions={
-          <div className="row">
-            <input placeholder="Name, package, host…" value={text} onChange={(e) => setText(e.target.value)} />
-            <select value={agent} onChange={(e) => setAgent(e.target.value)}>
+          <div className="row wrap">
+            <input aria-label="Search inventory" placeholder="Name, package, host…" value={text} onChange={(e) => setText(e.target.value)} />
+            <select aria-label="Coding agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
               <option value="all">Every agent</option>
               {agents.map((a) => (
                 <option key={a}>{a}</option>
