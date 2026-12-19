@@ -83,6 +83,13 @@
           "default": null,
           "description": "MCP only: how a tool result becomes the tool output. `flat` (the default) is the original mapping; `mcp_result_v1` preserves structured content losslessly."
         },
+        "routes": {
+          "description": "HTTP only: how tools map onto the provider's existing API. A tool without a route is sent as `POST {endpoint}/{protocol_tool}` with its arguments as the body.",
+          "items": {
+            "$ref": "#/$defs/HttpRouteConfig"
+          },
+          "type": "array"
+        },
         "token_env": {
           "default": null,
           "description": "Environment variable holding the provider credential issued by your broker.",
@@ -1299,6 +1306,37 @@
           "description": "Whether a run's declared user must be the user its caller's delegated token acts for (`required`, `observe`, `off`; see `user_binding`). Unset: `observe`."
         }
       },
+      "type": "object"
+    },
+    "HttpRouteConfig": {
+      "additionalProperties": false,
+      "description": "One tool's request on an HTTP adapter's provider.",
+      "properties": {
+        "method": {
+          "description": "`GET`, `POST`, `PUT`, `PATCH` or `DELETE`. `GET` and `DELETE` send the arguments not in the path as query parameters and no body.",
+          "type": "string"
+        },
+        "path": {
+          "description": "Path under the endpoint, with `{argument}` placeholders filled from top-level string or integer arguments, each encoded as one path segment (`orders/{order_id}/refunds`).",
+          "type": "string"
+        },
+        "query": {
+          "description": "Arguments sent as query parameters; the rest form the JSON body.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tool": {
+          "description": "The manifest's `protocol_tool`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool",
+        "method",
+        "path"
+      ],
       "type": "object"
     },
     "IdentityConfig": {

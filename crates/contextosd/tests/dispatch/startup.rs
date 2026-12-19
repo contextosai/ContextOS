@@ -258,3 +258,33 @@ async fn approval_review_is_configured_and_checked_at_startup() {
     let refused = with("[guards.approval_review]\nmin_review_seconds = 0").unwrap_err();
     assert!(refused.to_string().contains("min_review_seconds"), "{refused}");
 }
+
+#[tokio::test]
+async fn http_routes_are_checked_at_startup() {
+    use contextosd::config::{AdapterKind, HttpRouteConfig};
+    let (mut config, _) = world_setup(&ALL_CONTROLS).await;
+    let route = |path: &str| HttpRouteConfig {
+        tool: "issue_refund".into(),
+        method: "POST".into(),
+        path: path.into(),
+        query: vec![],
+    };
+    // Routes only shape HTTP requests.
+    config.adapters[0].routes = vec![route("orders/{order_id}/refunds")];
+    let refused = dispatch_setup_from_config(&config).err().unwrap();
+    assert!(refused.contains("routes apply only to http adapters"), "{refused}");
+
+    config.adapters[0].kind = AdapterKind::Http;
+    for (routes, expected) in [
+        (vec![route("../admin")], "is not allowed"),
+        (vec![route("https://elsewhere/x")], "must be relative"),
+        (
+            vec![route("orders/{order_id}"), route("orders/{order_id}/refunds")],
+            "not a unique tool name",
+        ),
+    ] {
+        config.adapters[0].routes = routes;
+        let refused = dispatch_setup_from_config(&config).err().unwrap();
+        assert!(refused.contains(expected), "{refused}");
+    }
+}

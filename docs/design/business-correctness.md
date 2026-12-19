@@ -59,9 +59,9 @@ refuses a server whose contract version differs, with a message naming both.
 **A2. One-tool walkthrough.** `ctx init-tool` reads one MCP server's saved
 `tools/list` and writes a draft capability manifest with every authority decision
 left `REVIEW:`, so `ctx manifest` and contextosd refuse it until a person fills it in.
-OpenAPI is not supported: the HTTP adapter only sends `POST {endpoint}/{protocol_tool}`
-with a JSON body, so a manifest drafted from an arbitrary OpenAPI operation would not
-be callable through it. The
+OpenAPI was not supported when this was written: the HTTP adapter then sent only
+`POST {endpoint}/{protocol_tool}` with a JSON body. HTTP adapter routes (method, path
+template, query arguments) now let it call an existing REST API's operations. The
 README's "Govern your own agent" path becomes: install, `ctx init-tool`, review,
 run `examples/dev-server.sh`, trigger a refusal, read the refusal's
 `next_safe_step`, export the evidence.
