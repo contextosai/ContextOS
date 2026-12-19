@@ -15,6 +15,11 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Metrics for the dependencies governed calls wait on:
+  `contextos_store_operation_duration_seconds{operation,outcome}` for the store and
+  audit log, `contextos_kms_sign_total{outcome}`, `contextos_store_pool_connections{state}`
+  and `contextos_leader`. New alerts `ContextOSAuditSigningFailing`,
+  `ContextOSStoreErrors` and `ContextOSNoLeader` come with runbook entries.
 - API keys have a lifecycle. `key_id` names a key and `expires_at` ends it.
   `GET /v1/api-keys` lists keys with their status, and `POST /v1/api-keys/revoke`
   revokes a leaked key on every replica within seconds, without a restart, recorded
