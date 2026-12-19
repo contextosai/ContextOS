@@ -7,6 +7,7 @@
 //! | `POST /api/revocations/restore-requests` | operator | ask for a target to be restored |
 //! | `POST /api/revocations/restore-requests/{id}/approve` | operator, not the requester | restore it on the runtimes |
 //! | `POST /api/revocations/restore-requests/{id}/cancel` | the requester | withdraw the request |
+//! | `GET /api/revocations/pending` | viewer | kill-switch changes not yet confirmed by a runtime, queued for retry |
 //!
 //! Revoking is one operator's action (`POST /api/fleet/revoke`): containment is never
 //! slowed down. Restoring re-grants authority, so with `[governance] two_person_restore`
@@ -48,12 +49,22 @@ where
 {
     Router::new()
         .route("/api/revocations", get(list::<S, L>))
+        .route("/api/revocations/pending", get(pending::<S, L>))
         .route(
             "/api/revocations/restore-requests",
             get(requests::<S, L>).post(request::<S, L>),
         )
         .route("/api/revocations/restore-requests/{id}/approve", post(approve::<S, L>))
         .route("/api/revocations/restore-requests/{id}/cancel", post(cancel::<S, L>))
+}
+
+/// Kill-switch changes a runtime has not confirmed yet, oldest first.
+async fn pending<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
+    caller(&t, &headers, "viewer")?;
+    let items = crate::revocation_outbox::pending(t.records.store().as_ref())
+        .await
+        .map_err(|e| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "store_unavailable", &e))?;
+    ok(json!({"pending": items}))
 }
 
 async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
@@ -265,7 +276,7 @@ async fn approve<S: DocumentStore, L: AppendLog>(
                 "{reason} (via Tower, requested by {}, approved by {by})",
                 field("requested_by")
             );
-            apply_revocation(&targets, false, &kind, &target, &note).await
+            apply_revocation(&t, &targets, false, &kind, &target, &note).await
         }
         Err(_) => vec![json!({"source": null, "ok": false, "error": "no selected source holds a control key"})],
     };
