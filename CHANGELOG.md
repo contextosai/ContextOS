@@ -15,6 +15,12 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- HTTP adapters can call an existing REST API as it is. `[[adapters.routes]]` gives
+  a tool its method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), a path under the
+  endpoint with `{argument}` placeholders, each encoded as one segment, and the
+  arguments to send as query parameters. Tools without a route keep
+  `POST {endpoint}/{tool}`. Unsafe templates stop startup; arguments a route cannot
+  place stop the call before it is sent.
 - Each new runtime configuration is recorded as `config_loaded` in every tenant's
   audit chain at startup: new and previous digests, posture warnings and per-section
   counts of settings that tightened, loosened or changed. `ctx evidence-pack` counts

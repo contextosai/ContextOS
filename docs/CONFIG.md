@@ -51,6 +51,7 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `kind` | `"mcp"` \| `"http"` | required | Protocol: `mcp` (Streamable HTTP) or `http`. |
 | `oauth` | table | unset | Obtain provider tokens with the OAuth client credentials grant instead of a fixed token (see `runtime::oauth_broker`). |
 | `result_projection` | `"flat"` \| `"mcp_result_v1"` | unset | MCP only: how a tool result becomes the tool output. `flat` (the default) is the original mapping; `mcp_result_v1` preserves structured content losslessly. |
+| `routes` | array of tables | unset | HTTP only: how tools map onto the provider's existing API. A tool without a route is sent as `POST {endpoint}/{protocol_tool}` with its arguments as the body. |
 | `token_env` | string | unset | Environment variable holding the provider credential issued by your broker. |
 
 ### `[adapters.oauth]`
@@ -65,6 +66,17 @@ OAuth 2.0 client credentials for one adapter's provider.
 | `resource` | string | unset | RFC 8707 resource the token is for; defaults to the adapter's endpoint. |
 | `scope` | string | unset | Scope to request, if the server needs one. |
 | `token_url` | string | required | Token endpoint of the authorization server. |
+
+### `[[adapters.routes]]`
+
+One tool's request on an HTTP adapter's provider.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `method` | string | required | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. `GET` and `DELETE` send the arguments not in the path as query parameters and no body. |
+| `path` | string | required | Path under the endpoint, with `{argument}` placeholders filled from top-level string or integer arguments, each encoded as one path segment (`orders/{order_id}/refunds`). |
+| `query` | array of string | unset | Arguments sent as query parameters; the rest form the JSON body. |
+| `tool` | string | required | The manifest's `protocol_tool`. |
 
 ## `[[api_keys]]`
 
