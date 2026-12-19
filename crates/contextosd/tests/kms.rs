@@ -146,3 +146,113 @@ async fn a_misbehaving_or_substituted_kms_is_refused() {
     let both = "[server]\nlisten = \"127.0.0.1:0\"\n[store]\nkind = \"memory\"\n[audit]\nsigning_seed_env = \"X\"\nkey_id = \"k\"\n[audit.kms]\nkind = \"vault_transit\"\nurl = \"http://v\"\nkey_name = \"a\"\ntoken_env = \"T\"\nkey_version = 1\npublic_key = \"x\"\n[support]\nimplementation_id = \"x\"\nimplementation_version = \"1\"\nprofiles = []\ncontrols = []\n";
     assert!(contextosd::Config::parse(both).is_err());
 }
+
+/// A Transit stand-in that accepts only `accepted`'s token and fails the next
+/// `fail_next` signing calls with 503.
+async fn rotating_vault(
+    key: ed25519_dalek::SigningKey,
+    accepted: Arc<std::sync::Mutex<String>>,
+    fail_next: Arc<AtomicUsize>,
+) -> String {
+    let public = STD.encode(key.verifying_key().as_bytes());
+    let app = Router::new()
+        .route(
+            "/v1/transit/keys/{name}",
+            get(move || {
+                let public = public.clone();
+                async move { axum::Json(json!({"data": {"type": "ed25519", "keys": {"1": {"public_key": public}}}})) }
+            }),
+        )
+        .route(
+            "/v1/transit/sign/{name}",
+            post(
+                move |headers: axum::http::HeaderMap, axum::Json(body): axum::Json<Value>| {
+                    let (key, accepted, fail_next) = (key.clone(), accepted.clone(), fail_next.clone());
+                    async move {
+                        if headers["x-vault-token"].to_str().unwrap() != *accepted.lock().unwrap() {
+                            return (
+                                axum::http::StatusCode::FORBIDDEN,
+                                axum::Json(json!({"errors": ["permission denied"]})),
+                            );
+                        }
+                        if fail_next.load(Ordering::SeqCst) > 0 {
+                            fail_next.fetch_sub(1, Ordering::SeqCst);
+                            return (axum::http::StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({})));
+                        }
+                        let results: Vec<Value> = body["batch_input"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|item| {
+                                let input = STD.decode(item["input"].as_str().unwrap()).unwrap();
+                                json!({"signature": format!("vault:v1:{}", STD.encode(key.sign(&input).to_bytes()))})
+                            })
+                            .collect();
+                        (
+                            axum::http::StatusCode::OK,
+                            axum::Json(json!({"data": {"batch_results": results}})),
+                        )
+                    }
+                },
+            ),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    base
+}
+
+#[tokio::test]
+async fn a_replaced_token_file_and_a_brief_outage_do_not_stop_the_audit() {
+    let key = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+    let accepted = Arc::new(std::sync::Mutex::new("token-one".to_owned()));
+    let fail_next = Arc::new(AtomicUsize::new(0));
+    let base = rotating_vault(key.clone(), accepted.clone(), fail_next.clone()).await;
+    let dir = std::env::temp_dir().join(format!("contextos-kms-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("token");
+    std::fs::write(&file, "token-one\n").unwrap();
+    let mut config = config(&base, &key);
+    config.token_env = None;
+    config.token_file = Some(file.to_string_lossy().into_owned());
+    let signer = vault_transit_signer(&config, "audit-kms", true).await.unwrap();
+    let log = Arc::new(MemoryLog::new());
+    let writer = AuditWriter::new(log.clone(), signer);
+    writer
+        .append("t", "note", json!({"i": 1}), "2026-10-21T10:00:00Z")
+        .await
+        .unwrap();
+
+    // Two 503s are retried within one append.
+    fail_next.store(2, Ordering::SeqCst);
+    writer
+        .append("t", "note", json!({"i": 2}), "2026-10-21T10:00:00Z")
+        .await
+        .unwrap();
+
+    // The agent replaces the expired token: the refused call reads the file again.
+    *accepted.lock().unwrap() = "token-two".into();
+    std::fs::write(&file, "token-two\n").unwrap();
+    writer
+        .append("t", "note", json!({"i": 3}), "2026-10-21T10:00:00Z")
+        .await
+        .unwrap();
+
+    // A token nobody replaced still fails the append, and nothing is written unsigned.
+    *accepted.lock().unwrap() = "token-three".into();
+    assert!(
+        writer
+            .append("t", "note", json!({"i": 4}), "2026-10-21T10:00:00Z")
+            .await
+            .is_err()
+    );
+    let mut keys = KeyRing::new();
+    keys.insert("audit-kms", key.verifying_key());
+    assert_eq!(verify_tenant_chain(log.as_ref(), "t", &keys).await.unwrap(), 3);
+
+    // Naming both sources, or neither, is refused.
+    config.token_env = Some("PATH".into());
+    let refused = vault_transit_signer(&config, "audit-kms", true).await.err().unwrap();
+    assert!(refused.contains("exactly one"), "{refused}");
+    std::fs::remove_dir_all(&dir).ok();
+}

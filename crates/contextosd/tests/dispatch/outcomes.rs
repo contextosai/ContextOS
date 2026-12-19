@@ -79,6 +79,8 @@ async fn outcome_world(witness: &Witness, within_seconds: u64) -> World {
             principal_id: "svc_refund_ledger".into(),
             scopes: vec!["outcome:report".into()],
             agent_ids: None,
+            key_id: None,
+            expires_at: None,
         });
     })
     .await

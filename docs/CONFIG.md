@@ -83,6 +83,8 @@ One tool's request on an HTTP adapter's provider.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `agent_ids` | array of string | unset | The agent ids this key is issued for (see `agent_binding`). |
+| `expires_at` | string | unset | RFC 3339 time after which the key no longer authenticates. |
+| `key_id` | string | unset | How listings, revocations and audit records name the key (unique). |
 | `key_sha256` | string | required | `sha256:<hex>` of the raw key. |
 | `principal_id` | string | required | Principal the key authenticates. |
 | `scopes` | array of string | required | API scopes granted, such as `admit`, `dispatch` or `audit:read`. |
@@ -106,7 +108,9 @@ One tool's request on an HTTP adapter's provider.
 | `kind` | string | required | `vault_transit`. |
 | `mount` | string | `"transit"` | Transit mount path (default `transit`). |
 | `public_key` | string | required | The expected Ed25519 public key (base64url, unpadded) of that version. Startup fails if the KMS reports another, so a hijacked endpoint cannot substitute its own. |
-| `token_env` | string | required | Environment variable holding the Vault token. |
+| `renew_token` | boolean | `false` | Renew the token at half its TTL (`auth/token/renew-self`). Leave off when an agent renews it. |
+| `token_env` | string | unset | Environment variable holding the Vault token. Name it or `token_file`. |
+| `token_file` | string | unset | A file holding the Vault token, such as a Vault Agent sink: read again every 30 seconds and whenever Vault refuses the token. |
 | `url` | string | required | Base URL, e.g. `https://vault.internal:8200` (HTTPS outside development). |
 
 ### `[[audit.retired_keys]]`
@@ -516,6 +520,7 @@ One `[[guards.usage_ceilings]]` entry.
 | `limit` | integer | required |  |
 | `per` | `"agent"` \| `"tenant"` | required |  |
 | `resource` | `"tokens"` \| `"cost_cents"` | required |  |
+| `warn_at_percent` | integer | unset | Share of the limit (1 to 99 percent) at which `usage_ceiling_near` is recorded once per window; 80 when unset. |
 | `window_seconds` | integer | required | 60 seconds to 31 days. |
 
 ## `[identity]`
@@ -566,7 +571,7 @@ A principal in one tenant. Principal ids come from each tenant's own credentials
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `events` | array of `"escalation"` \| `"circuit_breaker"` \| `"revocation"` \| `"break_glass"` \| `"quarantine"` \| `"approval_timeout"` | `["escalation"]` | Which events this webhook receives: `escalation`, `circuit_breaker`, `revocation`, `break_glass`, `quarantine`, `approval_timeout`. Aged holds go to a guarantee's `owner_route` webhook regardless. |
+| `events` | array of `"escalation"` \| `"circuit_breaker"` \| `"revocation"` \| `"break_glass"` \| `"quarantine"` \| `"approval_timeout"` \| `"usage_ceiling"` | `["escalation"]` | Which events this webhook receives: `escalation`, `circuit_breaker`, `revocation`, `break_glass`, `quarantine`, `approval_timeout`. Aged holds go to a guarantee's `owner_route` webhook regardless. |
 | `id` | string | required | Webhook id, which guarantees name in `owner_route` and metrics label. |
 | `link_template` | string | unset | Link to the decision, with `{escalation_id}`, `{run_id}` and `{tenant_id}` replaced (for example your Tower URL). |
 | `max_attempts` | integer | `12` | Attempts per event before it is given up (logged and counted). |

@@ -2,6 +2,7 @@
 
 pub mod absence;
 pub mod agent_binding;
+pub mod api_keys;
 pub mod app;
 pub mod attest;
 pub mod audit_sink_formats;
@@ -31,6 +32,7 @@ pub mod guards;
 pub mod http;
 pub mod in_flight;
 pub mod kms;
+pub mod kms_token;
 pub mod limits;
 pub mod mcp;
 pub mod mcp_stdio;
@@ -55,6 +57,7 @@ pub mod release_evaluations_api;
 pub mod retention;
 pub mod rollout;
 pub mod runtime;
+pub mod store_metrics;
 pub mod svid;
 pub mod task_amendment;
 pub mod telemetry;
@@ -265,11 +268,11 @@ where
         .collect::<Result<Vec<_>, _>>()?;
     let limits = Arc::new(limits::Limiter::new(config.limits.clone()));
     let metrics = Arc::new(metrics::Metrics::default());
+    let leader = Arc::new(std::sync::atomic::AtomicBool::new(false));
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         for issuer in &issuers {
             runtime.spawn(issuer.clone().run_refresh());
         }
-        let leader = Arc::new(std::sync::atomic::AtomicBool::new(false));
         runtime.spawn(audit_sinks::run(
             audit_sinks::Exporter::new(
                 store.clone(),
@@ -317,7 +320,7 @@ where
             runtime.spawn(governance_sweep::run(
                 gateway.clone(),
                 metrics.clone(),
-                leader,
+                leader.clone(),
                 tenants,
                 governance_sweep::SweepConfig::default(),
             ));
@@ -366,7 +369,14 @@ where
             &config.server.allowed_origins,
         ),
         in_flight: Arc::default(),
+        leader,
     });
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(api_keys::run(Arc::downgrade(&state)));
+    }
+    for warning in api_keys::expiry_warnings(&config.api_keys) {
+        tracing::warn!("{warning}");
+    }
     if config.pack_reload_secs > 0
         && let Ok(runtime) = tokio::runtime::Handle::try_current()
     {

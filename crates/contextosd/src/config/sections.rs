@@ -147,6 +147,12 @@ pub struct ApiKey {
     /// The agent ids this key is issued for (see [`crate::agent_binding`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_ids: Option<Vec<String>>,
+    /// How listings, revocations and audit records name the key (unique).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_id: Option<String>,
+    /// RFC 3339 time after which the key no longer authenticates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]

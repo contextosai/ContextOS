@@ -186,6 +186,20 @@
             "null"
           ]
         },
+        "expires_at": {
+          "description": "RFC 3339 time after which the key no longer authenticates.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key_id": {
+          "description": "How listings, revocations and audit records name the key (unique).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "key_sha256": {
           "description": "`sha256:<hex>` of the raw key.",
           "type": "string"
@@ -1413,9 +1427,24 @@
           "description": "The expected Ed25519 public key (base64url, unpadded) of that version. Startup fails if the KMS reports another, so a hijacked endpoint cannot substitute its own.",
           "type": "string"
         },
+        "renew_token": {
+          "default": false,
+          "description": "Renew the token at half its TTL (`auth/token/renew-self`). Leave off when an agent renews it.",
+          "type": "boolean"
+        },
         "token_env": {
-          "description": "Environment variable holding the Vault token.",
-          "type": "string"
+          "description": "Environment variable holding the Vault token. Name it or `token_file`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token_file": {
+          "description": "A file holding the Vault token, such as a Vault Agent sink: read again every 30 seconds and whenever Vault refuses the token.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "url": {
           "description": "Base URL, e.g. `https://vault.internal:8200` (HTTPS outside development).",
@@ -1426,7 +1455,6 @@
         "kind",
         "url",
         "key_name",
-        "token_env",
         "key_version",
         "public_key"
       ],
@@ -1576,7 +1604,7 @@
         },
         {
           "const": "revocation",
-          "description": "`revocation`, `revocation_restored`: the kill switch stopped or restored a target.",
+          "description": "`revocation`, `revocation_restored`: the kill switch stopped or restored a target; `api_key_revoked`: an API key was revoked.",
           "type": "string"
         },
         {
@@ -1592,6 +1620,11 @@
         {
           "const": "approval_timeout",
           "description": "`approval_timed_out`: an approval was not decided in time.",
+          "type": "string"
+        },
+        {
+          "const": "usage_ceiling",
+          "description": "`usage_ceiling_near`: a usage ceiling reached its warning level this window.",
           "type": "string"
         }
       ]
@@ -2864,6 +2897,16 @@
         },
         "resource": {
           "$ref": "#/$defs/CeilingResource"
+        },
+        "warn_at_percent": {
+          "description": "Share of the limit (1 to 99 percent) at which `usage_ceiling_near` is recorded once per window; 80 when unset.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "window_seconds": {
           "description": "60 seconds to 31 days.",

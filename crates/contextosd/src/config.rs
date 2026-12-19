@@ -288,6 +288,25 @@ impl Config {
                 )));
             }
         }
+        let mut key_ids = std::collections::BTreeSet::new();
+        for key in &self.api_keys {
+            if let Some(id) = &key.key_id
+                && (id.is_empty() || id.len() > 128 || !key_ids.insert(id.as_str()))
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "api key for {}: key_id must be unique and 1 to 128 bytes",
+                    key.principal_id
+                )));
+            }
+            if let Some(at) = &key.expires_at
+                && !contextos_contract::validation::is_contract_timestamp(at)
+            {
+                return Err(ConfigError::Invalid(format!(
+                    "api key for {}: expires_at must be an RFC 3339 UTC time",
+                    key.principal_id
+                )));
+            }
+        }
         // Tenant ids starting with `_` are reserved for the deployment's own records
         // (cluster membership, the running configuration).
         if let Some(key) = self.api_keys.iter().find(|k| k.tenant_id.starts_with('_')) {
