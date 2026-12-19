@@ -17,6 +17,11 @@
 //! reserves too little cannot pass a ceiling with measured calls. Self-reported usage
 //! is charged at the reservation only.
 //!
+//! A ceiling that a reservation brings to `warn_at_percent` of its limit (80 by
+//! default) records `usage_ceiling_near` in the tenant's audit chain, once per ceiling,
+//! agent or tenant, and window, so operators hear about it before calls are refused
+//! (webhooks subscribe with the `usage_ceiling` event).
+//!
 //! Known limits: windows are fixed (`unix time / window_seconds`), not sliding, so a
 //! burst that straddles a window boundary can use up to twice the limit within one
 //! window's length; and a hold never settled (an executor that crashed) stays held
@@ -66,7 +71,14 @@ pub struct UsageCeiling {
     /// Agents it applies to (with `per = "agent"`); every agent when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents: Vec<String>,
+    /// Share of the limit (1 to 99 percent) at which `usage_ceiling_near` is recorded
+    /// once per window; 80 when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warn_at_percent: Option<u8>,
 }
+
+/// Default warning threshold, in percent of a ceiling's limit.
+pub const DEFAULT_WARN_PERCENT: u8 = 80;
 
 /// Refuses an invalid set of ceilings.
 pub fn validate(ceilings: &[UsageCeiling]) -> Result<(), String> {
@@ -77,6 +89,9 @@ pub fn validate(ceilings: &[UsageCeiling]) -> Result<(), String> {
     for c in ceilings {
         if c.id.is_empty() || c.id.len() > 128 || !ids.insert(c.id.as_str()) {
             return Err("each usage ceiling has a unique id of up to 128 bytes".into());
+        }
+        if c.warn_at_percent.is_some_and(|p| !(1..=99).contains(&p)) {
+            return Err(format!("usage ceiling {}: warn_at_percent is 1 to 99", c.id));
         }
         if c.limit == 0 || c.limit > MAX_EXACT_EXPOSURE || !(60..=31 * 86_400).contains(&c.window_seconds) {
             return Err(format!(
@@ -193,6 +208,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                     }
                 }
                 Ok((_, key, binding, claim)) => {
+                    if let Err(error) = self.warn_if_near(admission, ceiling, &key, &now).await {
+                        tracing::warn!(%error, ceiling = %ceiling.id, "could not check a usage ceiling's warning level");
+                    }
                     held.push((key, binding, claim));
                     continue;
                 }
@@ -209,6 +227,59 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 return Err(GatewayError::from(e).into());
             }
         }
+        Ok(())
+    }
+
+    /// Records `usage_ceiling_near` the first time this window's ledger reaches the
+    /// ceiling's warning level.
+    async fn warn_if_near(
+        &self,
+        admission: &RunAdmission,
+        ceiling: &UsageCeiling,
+        ledger: &DocKey,
+        now: &str,
+    ) -> Result<(), GatewayError> {
+        let Some(summary) = self
+            .store
+            .get(ledger)
+            .await?
+            .and_then(|doc| contextos_kernel::shared_exposure::exposure_summary(&doc.body))
+        else {
+            return Ok(());
+        };
+        let used = summary["committed"].as_u64().unwrap_or(0) + summary["held"].as_u64().unwrap_or(0);
+        let percent = u128::from(ceiling.warn_at_percent.unwrap_or(DEFAULT_WARN_PERCENT));
+        if u128::from(used) * 100 < u128::from(ceiling.limit) * percent {
+            return Ok(());
+        }
+        // Once per ledger (ceiling, agent or tenant, window): the first to create the
+        // marker reports.
+        let marker = DocKey::new(
+            &admission.tenant_id,
+            DocKind::ExposureLink,
+            hash(&json!(["usage_ceiling_near", ledger.id]))?,
+        );
+        match self.store.create(&marker, &json!({"at": now})).await {
+            Ok(_) => {}
+            Err(e) if e.is_conflict() => return Ok(()),
+            Err(e) => return Err(e.into()),
+        }
+        let window_ends = (unix_seconds(now) / ceiling.window_seconds + 1) * ceiling.window_seconds;
+        let mut facts = json!({
+            "ceiling_id": ceiling.id,
+            "per": ceiling.per,
+            "resource": ceiling.resource,
+            "limit": ceiling.limit,
+            "used": used,
+            "warn_at_percent": percent,
+            "window_ends_unix": window_ends,
+        });
+        if ceiling.per == CeilingScope::Agent {
+            facts["agent_id"] = admission.actor["principal_id"].clone();
+        }
+        self.audit
+            .append(&admission.tenant_id, "usage_ceiling_near", facts, now)
+            .await?;
         Ok(())
     }
 
@@ -383,5 +454,14 @@ mod tests {
             )])
             .is_err()
         );
+        for percent in [0, 100] {
+            assert!(
+                validate(&[ceiling(
+                    json!({"id": "x", "resource": "tokens", "per": "tenant", "limit": 5, "window_seconds": 60,
+                        "warn_at_percent": percent})
+                )])
+                .is_err()
+            );
+        }
     }
 }
