@@ -15,6 +15,9 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- HTTP adapter routes can send arguments as request headers
+  (`headers = { "X-Region" = "region" }`). Credential and gateway headers cannot be
+  mapped.
 - API keys have a lifecycle. `key_id` names a key and `expires_at` ends it.
   `GET /v1/api-keys` lists keys with their status, and `POST /v1/api-keys/revoke`
   revokes a leaked key on every replica within seconds, without a restart, recorded

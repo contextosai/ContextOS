@@ -268,6 +268,7 @@ async fn http_routes_are_checked_at_startup() {
         method: "POST".into(),
         path: path.into(),
         query: vec![],
+        headers: std::collections::BTreeMap::new(),
     };
     // Routes only shape HTTP requests.
     config.adapters[0].routes = vec![route("orders/{order_id}/refunds")];
@@ -281,6 +282,13 @@ async fn http_routes_are_checked_at_startup() {
         (
             vec![route("orders/{order_id}"), route("orders/{order_id}/refunds")],
             "not a unique tool name",
+        ),
+        (
+            vec![HttpRouteConfig {
+                headers: [("Authorization".to_owned(), "token".to_owned())].into(),
+                ..route("orders/{order_id}/refunds")
+            }],
+            "cannot be taken from an argument",
         ),
     ] {
         config.adapters[0].routes = routes;

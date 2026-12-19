@@ -1465,6 +1465,7 @@ tool = "add_note"
 method = "POST"
 path = "customers/{customer_id}/notes"
 query = ["notify"]                 # the remaining arguments are the JSON body
+headers = { "X-Region" = "region" } # header name = argument name
 ```
 
 - **Placing arguments.** A path argument must be a non-empty string or an integer and is
@@ -1472,8 +1473,15 @@ query = ["notify"]                 # the remaining arguments are the JSON body
   the endpoint's path or reach another host. `GET` and `DELETE` send every other
   argument as a query parameter and no body; `POST`, `PUT` and `PATCH` send them as the
   JSON body.
+- **Headers.** `headers` sends an argument (string, number or boolean) as a request
+  header. Headers that carry credentials or that the gateway sets (`Authorization`,
+  `Proxy-Authorization`, `Cookie`, `X-API-Key`, `Host`, `Content-Type`,
+  `Idempotency-Key`, `traceparent`, `Forwarded`, `X-Forwarded-*`, `X-ContextOS-*`)
+  cannot be mapped. A call whose mapped header the adapter's `credential` already sets
+  is not sent, so an agent's arguments never choose the credential.
 - **Refusals.** A call whose arguments the route cannot place (a missing path
-  argument, an object where a query value is needed) is not sent (`not_dispatched`).
+  argument, an object where a query value is needed, a header value with control
+  characters) is not sent (`not_dispatched`).
   A route that is absolute, climbs (`..`), has a query or fragment, or repeats an
   argument stops startup, as does a second route for the same tool.
 - **Everything else is unchanged.** Status mapping, `Idempotency-Key`, governance

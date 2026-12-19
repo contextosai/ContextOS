@@ -86,6 +86,7 @@ One tool's request on an HTTP adapter's provider.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `headers` | table of any | unset | Request headers taken from arguments: header name to argument name (`{"X-Customer-Id" = "customer_id"}`). Credential headers and those the gateway sets cannot be mapped. |
 | `method` | string | required | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. `GET` and `DELETE` send the arguments not in the path as query parameters and no body. |
 | `path` | string | required | Path under the endpoint, with `{argument}` placeholders filled from top-level string or integer arguments, each encoded as one path segment (`orders/{order_id}/refunds`). |
 | `query` | array of string | unset | Arguments sent as query parameters; the rest form the JSON body. |
