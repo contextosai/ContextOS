@@ -183,6 +183,28 @@ tests:
         alertname: ContextOSUnreadableLedgers
         exp_alerts: []
 
+  - name: a capped index past 80% for ten minutes warns
+    interval: 1m
+    input_series:
+      - series: 'contextos_index_fill_ratio{index="escalations",pod="a"}'
+        values: '0.5x5 0.85x20'
+      - series: 'contextos_index_fill_ratio{index="outcomes",pod="a"}'
+        values: '0.1x25'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ContextOSIndexNearCap
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: ContextOSIndexNearCap
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              index: escalations
+            exp_annotations:
+              summary: "A tenant's escalations index is close to its cap."
+              description: The fullest tenant's escalations index holds more than 80% of its cap. At the cap new escalations stop reaching the inbox, approval requests stop timing out, or effects needing an outcome are refused; each miss is audited as index_full.
+              runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosindexnearcap
+
   - name: a sweep that keeps completing is not stale
     interval: 1m
     input_series:
