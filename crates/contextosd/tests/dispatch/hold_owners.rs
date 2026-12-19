@@ -39,6 +39,7 @@ fn webhook(id: &str, url: String) -> WebhookConfig {
         secret_env: "UNUSED".into(),
         link_template: None,
         max_attempts: 3,
+        events: contextosd::notification_events::default_events(),
     }
 }
 

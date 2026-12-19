@@ -36,6 +36,7 @@ pub mod mcp_transport;
 pub mod membership;
 pub mod metrics;
 pub mod metrics_reference;
+pub mod notification_events;
 pub mod notifications;
 pub mod oidc;
 pub mod oidc_claims;

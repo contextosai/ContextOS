@@ -5,6 +5,14 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Added
+
+- Notification webhooks can subscribe to operational events with `events`:
+  `circuit_breaker`, `revocation`, `break_glass`, `quarantine` and
+  `approval_timeout`, alongside `escalation` (the default, so existing webhooks
+  are unchanged). Each is a signed CloudEvent delivered from the audit chain at
+  least once, with identifiers and the acting operator but no free text.
+
 ### Fixed
 
 - Tower saves its fleet checkpoint for fleets of any realistic size. A checkpoint

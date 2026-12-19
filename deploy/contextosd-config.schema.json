@@ -1523,6 +1523,41 @@
       },
       "type": "object"
     },
+    "NotifyEvent": {
+      "description": "A family of notified audit entries.",
+      "oneOf": [
+        {
+          "const": "escalation",
+          "description": "`escalation_opened`, `escalation_resolved`: a decision is waiting for people.",
+          "type": "string"
+        },
+        {
+          "const": "circuit_breaker",
+          "description": "`circuit_breaker_tripped`: a breaker opened (and, with `trip = \"revoke\"`, revoked).",
+          "type": "string"
+        },
+        {
+          "const": "revocation",
+          "description": "`revocation`, `revocation_restored`: the kill switch stopped or restored a target.",
+          "type": "string"
+        },
+        {
+          "const": "break_glass",
+          "description": "`break_glass_opened`, `break_glass_closed`: an emergency grant lifted guards.",
+          "type": "string"
+        },
+        {
+          "const": "quarantine",
+          "description": "`upstream_quarantine_released`: an operator released a quarantined upstream tool.",
+          "type": "string"
+        },
+        {
+          "const": "approval_timeout",
+          "description": "`approval_timed_out`: an approval was not decided in time.",
+          "type": "string"
+        }
+      ]
+    },
     "OAuthClientConfig": {
       "additionalProperties": false,
       "description": "OAuth 2.0 client credentials for one adapter's provider.",
@@ -2796,6 +2831,16 @@
     "WebhookConfig": {
       "additionalProperties": false,
       "properties": {
+        "events": {
+          "default": [
+            "escalation"
+          ],
+          "description": "Which events this webhook receives: `escalation`, `circuit_breaker`, `revocation`, `break_glass`, `quarantine`, `approval_timeout`. Aged holds go to a guarantee's `owner_route` webhook regardless.",
+          "items": {
+            "$ref": "#/$defs/NotifyEvent"
+          },
+          "type": "array"
+        },
         "id": {
           "description": "Webhook id, which guarantees name in `owner_route` and metrics label.",
           "type": "string"
