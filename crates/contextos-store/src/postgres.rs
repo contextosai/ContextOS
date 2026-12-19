@@ -2,6 +2,9 @@
 //! atomic under any isolation level; no explicit transaction or lock is held across
 //! a kernel decision.
 
+use std::future::Future;
+use std::time::Duration;
+
 use serde_json::Value;
 use sqlx::Row;
 use sqlx::postgres::{PgPool, PgPoolOptions};
@@ -23,8 +26,67 @@ pub struct PostgresStore {
     pool: PgPool,
 }
 
+/// Connection pool and session limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolSettings {
+    pub max_connections: u32,
+    /// Longest wait for a pooled connection. Keep it below the request timeout so an
+    /// exhausted pool answers 503 instead of holding requests until they time out.
+    pub acquire_timeout: Duration,
+    /// Server-side limit on one statement (`statement_timeout`). Migrations are exempt.
+    pub statement_timeout: Duration,
+}
+
+impl PoolSettings {
+    /// `max_connections` with the default timeouts (3 s to acquire, 10 s per statement).
+    pub fn new(max_connections: u32) -> Self {
+        Self {
+            max_connections,
+            acquire_timeout: Duration::from_secs(3),
+            statement_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
 fn backend(error: &sqlx::Error) -> StoreError {
     StoreError::Backend(error.to_string())
+}
+
+/// Whether `error` is a lost or refused connection (a failover, a restarted server, a
+/// recycled connection) rather than an answer from the database.
+fn connection_lost(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Io(_) | sqlx::Error::WorkerCrashed => true,
+        // 08: connection exception; 57P01..57P03: admin or crash shutdown, cannot connect now.
+        sqlx::Error::Database(db) => db
+            .code()
+            .is_some_and(|c| c.starts_with("08") || matches!(c.as_ref(), "57P01" | "57P02" | "57P03")),
+        _ => false,
+    }
+}
+
+/// Runs a read again after a lost connection, up to three tries with a short jittered
+/// backoff, so a failover costs latency instead of an error. Writes are never retried:
+/// a connection lost after commit would make a retried write report a conflict with
+/// the caller's own change.
+async fn read<T, F, Fut>(op: F) -> Result<T, StoreError>
+where
+    F: Fn() -> Fut,
+    Fut: Future<Output = Result<T, sqlx::Error>>,
+{
+    let mut attempt = 0u32;
+    loop {
+        match op().await {
+            Err(e) if attempt < 2 && connection_lost(&e) => {
+                attempt += 1;
+                let jitter = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| u64::from(d.subsec_nanos() % 25));
+                tokio::time::sleep(Duration::from_millis(25 * u64::from(attempt) + jitter)).await;
+            }
+            other => return other.map_err(|e| backend(&e)),
+        }
+    }
 }
 
 fn revision_of(value: i64) -> Result<u64, StoreError> {
@@ -32,12 +94,29 @@ fn revision_of(value: i64) -> Result<u64, StoreError> {
 }
 
 impl PostgresStore {
-    /// Connects with a bounded pool.
+    /// Connects with a bounded pool and the default timeouts.
     pub async fn connect(url: &str, max_connections: u32) -> Result<Self, StoreError> {
+        Self::connect_with(url, PoolSettings::new(max_connections)).await
+    }
+
+    /// Connects with a bounded pool, an acquire timeout and a per-statement timeout.
+    pub async fn connect_with(url: &str, settings: PoolSettings) -> Result<Self, StoreError> {
+        let statement_ms = settings.statement_timeout.as_millis();
         // No ping before every acquire: that doubles round trips. Broken connections
-        // surface as errors on use, and idle/lifetime limits recycle them.
+        // surface as errors on use, reads retry them, and idle/lifetime limits recycle them.
         let pool = PgPoolOptions::new()
-            .max_connections(max_connections)
+            .max_connections(settings.max_connections)
+            .acquire_timeout(settings.acquire_timeout)
+            .after_connect(move |conn, _| {
+                // A session that waits on a lock or a slow plan gives up instead of
+                // holding its connection, and an abandoned transaction is ended.
+                let limits =
+                    format!("SET statement_timeout = {statement_ms}; SET idle_in_transaction_session_timeout = 60000");
+                Box::pin(async move {
+                    sqlx::Executor::execute(&mut *conn, limits.as_str()).await?;
+                    Ok(())
+                })
+            })
             .test_before_acquire(false)
             .idle_timeout(std::time::Duration::from_secs(300))
             .max_lifetime(std::time::Duration::from_secs(1800))
@@ -51,6 +130,11 @@ impl PostgresStore {
         Self { pool }
     }
 
+    /// The connection pool, for operational queries and pool statistics.
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+
     /// Applies idempotent schema migrations and records the schema version. Needs a
     /// role that may create tables; see [`PostgresStore::schema_current`].
     pub async fn migrate(&self) -> Result<(), StoreError> {
@@ -58,6 +142,11 @@ impl PostgresStore {
         // one at a time, and no reader sees a half-applied schema (for example the
         // audit log without its immutability trigger).
         let mut tx = self.pool.begin().await.map_err(|e| backend(&e))?;
+        // Index builds on a large table can outlast the per-statement timeout.
+        sqlx::query("SET LOCAL statement_timeout = 0")
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| backend(&e))?;
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(MIGRATION_LOCK)
             .execute(&mut *tx)
@@ -96,29 +185,30 @@ impl PostgresStore {
     }
 
     async fn current_revision(&self, key: &DocKey) -> Result<Option<u64>, StoreError> {
-        let row =
+        let row = read(|| {
             sqlx::query("SELECT revision FROM contextos_documents WHERE tenant_id = $1 AND kind = $2 AND id = $3")
                 .bind(&key.tenant_id)
                 .bind(key.kind.as_str())
                 .bind(&key.id)
                 .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| backend(&e))?;
+        })
+        .await?;
         row.map(|r| revision_of(r.get::<i64, _>(0))).transpose()
     }
 }
 
 impl DocumentStore for PostgresStore {
     async fn get(&self, key: &DocKey) -> Result<Option<Versioned>, StoreError> {
-        let row = sqlx::query(
-            "SELECT revision, body, digest FROM contextos_documents WHERE tenant_id = $1 AND kind = $2 AND id = $3",
-        )
-        .bind(&key.tenant_id)
-        .bind(key.kind.as_str())
-        .bind(&key.id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| backend(&e))?;
+        let row = read(|| {
+            sqlx::query(
+                "SELECT revision, body, digest FROM contextos_documents WHERE tenant_id = $1 AND kind = $2 AND id = $3",
+            )
+            .bind(&key.tenant_id)
+            .bind(key.kind.as_str())
+            .bind(&key.id)
+            .fetch_optional(&self.pool)
+        })
+        .await?;
         row.map(|r| {
             decode(
                 revision_of(r.get::<i64, _>(0))?,
@@ -273,27 +363,28 @@ impl DocumentStore for PostgresStore {
         });
         // Tombstones start with this canonical prefix (64 hex digits of digest).
         let tombstone = format!(r#"{{"content\_digest":"sha256:{}","erased":true,%"#, "_".repeat(64));
-        let rows = sqlx::query(
-            // The cursor compares created_at itself (exact integer microseconds), so
-            // the (kind, created_at, tenant_id, id) index serves every page.
-            "SELECT (extract(epoch FROM created_at) * 1000000)::bigint, tenant_id, id \
+        let rows = read(|| {
+            sqlx::query(
+                // The cursor compares created_at itself (exact integer microseconds), so
+                // the (kind, created_at, tenant_id, id) index serves every page.
+                "SELECT (extract(epoch FROM created_at) * 1000000)::bigint, tenant_id, id \
              FROM contextos_documents \
              WHERE kind = $1 \
                AND created_at < timestamptz 'epoch' + $2 * interval '1 microsecond' \
                AND (created_at, tenant_id, id) > (timestamptz 'epoch' + $3 * interval '1 microsecond', $4, $5) \
                AND body NOT LIKE $6 \
              ORDER BY created_at, tenant_id, id LIMIT $7",
-        )
-        .bind(kind.as_str())
-        .bind(micros(before_us))
-        .bind(after_us)
-        .bind(&after_tenant)
-        .bind(&after_id)
-        .bind(&tombstone)
-        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| backend(&e))?;
+            )
+            .bind(kind.as_str())
+            .bind(micros(before_us))
+            .bind(after_us)
+            .bind(&after_tenant)
+            .bind(&after_id)
+            .bind(&tombstone)
+            .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+            .fetch_all(&self.pool)
+        })
+        .await?;
         Ok(rows
             .iter()
             .map(|r| {
@@ -312,32 +403,32 @@ impl DocumentStore for PostgresStore {
     ) -> Result<Vec<String>, StoreError> {
         let tombstone = format!(r#"{{"content\_digest":"sha256:{}","erased":true,%"#, "_".repeat(64));
         // The primary key (tenant_id, kind, id) serves every page.
-        let rows = sqlx::query(
-            "SELECT id FROM contextos_documents \
+        let rows = read(|| {
+            sqlx::query(
+                "SELECT id FROM contextos_documents \
              WHERE tenant_id = $1 AND kind = $2 AND ($3::text IS NULL OR id > $3) AND body NOT LIKE $4 \
              ORDER BY id LIMIT $5",
-        )
-        .bind(tenant_id)
-        .bind(kind.as_str())
-        .bind(after)
-        .bind(&tombstone)
-        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| backend(&e))?;
+            )
+            .bind(tenant_id)
+            .bind(kind.as_str())
+            .bind(after)
+            .bind(&tombstone)
+            .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+            .fetch_all(&self.pool)
+        })
+        .await?;
         Ok(rows.iter().map(|r| r.get::<String, _>(0)).collect())
     }
 }
 
 impl crate::AppendLog for PostgresStore {
     async fn head(&self, tenant_id: &str) -> Result<Option<crate::LogRow>, StoreError> {
-        let row = sqlx::query(
+        let row = read(|| sqlx::query(
             "SELECT sequence, record_hash, body FROM contextos_audit_log WHERE tenant_id = $1 ORDER BY sequence DESC LIMIT 1",
         )
         .bind(tenant_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| backend(&e))?;
+        .fetch_optional(&self.pool))
+        .await?;
         row.map(|r| log_row(&r)).transpose()
     }
 
@@ -390,16 +481,17 @@ impl crate::AppendLog for PostgresStore {
     async fn range(&self, tenant_id: &str, from: u64, limit: usize) -> Result<Vec<crate::LogRow>, StoreError> {
         let from = i64::try_from(from).map_err(|_| StoreError::Integrity)?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = sqlx::query(
-            "SELECT sequence, record_hash, body FROM contextos_audit_log WHERE tenant_id = $1 AND sequence >= $2 \
+        let rows = read(|| {
+            sqlx::query(
+                "SELECT sequence, record_hash, body FROM contextos_audit_log WHERE tenant_id = $1 AND sequence >= $2 \
              ORDER BY sequence ASC LIMIT $3",
-        )
-        .bind(tenant_id)
-        .bind(from)
-        .bind(limit)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| backend(&e))?;
+            )
+            .bind(tenant_id)
+            .bind(from)
+            .bind(limit)
+            .fetch_all(&self.pool)
+        })
+        .await?;
         rows.iter().map(log_row).collect()
     }
 }
@@ -411,4 +503,49 @@ fn log_row(row: &sqlx::postgres::PgRow) -> Result<crate::LogRow, StoreError> {
         record_hash: row.get::<String, _>(1),
         body,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_lost_connections_are_retried() {
+        assert!(connection_lost(&sqlx::Error::Io(std::io::Error::from(
+            std::io::ErrorKind::ConnectionReset
+        ))));
+        assert!(connection_lost(&sqlx::Error::WorkerCrashed));
+        assert!(!connection_lost(&sqlx::Error::PoolTimedOut));
+        assert!(!connection_lost(&sqlx::Error::RowNotFound));
+    }
+
+    #[tokio::test]
+    async fn reads_retry_a_lost_connection_then_give_up() {
+        let calls = std::sync::atomic::AtomicU32::new(0);
+        let lost = || std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        let ok: Result<u32, StoreError> = read(|| async {
+            match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Err(sqlx::Error::Io(lost())),
+                n => Ok(n),
+            }
+        })
+        .await;
+        assert_eq!(ok.unwrap(), 1);
+        calls.store(0, std::sync::atomic::Ordering::SeqCst);
+        let failed: Result<u32, StoreError> = read(|| async {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(sqlx::Error::Io(lost()))
+        })
+        .await;
+        assert!(matches!(failed, Err(StoreError::Backend(_))));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+        // An answer from the database is not retried.
+        calls.store(0, std::sync::atomic::Ordering::SeqCst);
+        let _: Result<u32, StoreError> = read(|| async {
+            calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(sqlx::Error::RowNotFound)
+        })
+        .await;
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
 }

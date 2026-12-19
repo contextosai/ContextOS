@@ -45,6 +45,11 @@ where
     contextosd::pack_registry::bind_startup(state)
         .await
         .unwrap_or_else(|e| fail(format!("context pack {e}")));
+    match contextosd::config_record::record_startup(state).await {
+        Ok(true) => tracing::info!(digest = %state.running.digest, "recorded configuration in the audit chain"),
+        Ok(false) => {}
+        Err(e) => fail(format!("could not record the configuration in the audit chain: {e}")),
+    }
 }
 
 #[tokio::main]
@@ -190,6 +195,9 @@ async fn main() {
     let timeout = Duration::from_millis(config.server.request_timeout_ms);
     let (app, in_flight) = match &config.store {
         StoreConfig::Memory => {
+            if let Some(refusal) = contextosd::config::startup_refusal(&config) {
+                fail(refusal);
+            }
             tracing::warn!("using in-memory store: state is lost on restart");
             let state = build_state(
                 &config,
@@ -206,9 +214,16 @@ async fn main() {
         StoreConfig::Postgres {
             url_env,
             max_connections,
+            acquire_timeout_ms,
+            statement_timeout_ms,
         } => {
             let url = std::env::var(url_env).unwrap_or_else(|_| fail(format!("{url_env} is not set")));
-            let store = contextos_store::postgres::PostgresStore::connect(&url, *max_connections)
+            let settings = contextos_store::postgres::PoolSettings {
+                max_connections: *max_connections,
+                acquire_timeout: Duration::from_millis(*acquire_timeout_ms),
+                statement_timeout: Duration::from_millis(*statement_timeout_ms),
+            };
+            let store = contextos_store::postgres::PostgresStore::connect_with(&url, settings)
                 .await
                 .unwrap_or_else(|e| fail(e));
             // A current schema needs no DDL, so the runtime role may lack the right to

@@ -5,6 +5,21 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Changed
+
+- `contextosd` refuses `mode = "production"` with the in-memory store, and `towerd`
+  refuses the in-memory store unless `[server] development = true`. Both used to
+  start with a warning and lose the audit chain or the journal on restart.
+- Tenant ids starting with `_` are refused in `[[api_keys]]`; they are reserved
+  for the deployment's own records.
+
+### Added
+
+- Each new runtime configuration is recorded as `config_loaded` in every tenant's
+  audit chain at startup: new and previous digests, posture warnings and per-section
+  counts of settings that tightened, loosened or changed. `ctx evidence-pack` counts
+  it toward SOC 2 CC8.1 (change management).
+
 ### Fixed
 
 - Tower's fleet kill switch reaches runtimes that are down when it is used. Changes
@@ -16,6 +31,13 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- The PostgreSQL store survives a failover and bounds its waits. Reads retry twice
+  after a lost connection; writes are never retried, so a change cannot apply
+  twice. Pooled connections now wait at most `acquire_timeout_ms` (default 3 s,
+  below the request timeout, so an exhausted pool answers 503 instead of holding
+  requests), and each session sets `statement_timeout` from `statement_timeout_ms`
+  (default 10 s) and ends abandoned transactions after 60 s. Migrations are exempt.
+  Both settings are new `[store]` keys for `contextosd` and `towerd`.
 - A tool call is no longer cancelled with its request. When the request timeout
   fired, the client disconnected or the server shut down mid-call, the dispatch
   stopped between sending the call and recording the provider's answer, which left

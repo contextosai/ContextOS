@@ -778,8 +778,10 @@ One registered result schema.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `acquire_timeout_ms` | integer | `3000` | Longest wait for a pooled connection before the request fails with 503. Keep it below the request timeout. |
 | `kind` | `"postgres"` | required |  |
 | `max_connections` | integer | `32` | PostgreSQL connection pool size. |
+| `statement_timeout_ms` | integer | `10000` | Server-side limit on one statement (`statement_timeout`); migrations are exempt. |
 | `url_env` | string | required | Environment variable holding the connection URL. |
 
 ## `[support]`

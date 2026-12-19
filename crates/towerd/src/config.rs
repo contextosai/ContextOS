@@ -55,11 +55,25 @@ pub enum StoreConfig {
         url_env: String,
         #[serde(default = "default_connections")]
         max_connections: u32,
+        /// Longest wait for a pooled connection, in milliseconds.
+        #[serde(default = "default_acquire_timeout")]
+        acquire_timeout_ms: u64,
+        /// Server-side limit on one statement, in milliseconds; migrations are exempt.
+        #[serde(default = "default_statement_timeout")]
+        statement_timeout_ms: u64,
     },
 }
 
 fn default_connections() -> u32 {
     8
+}
+
+fn default_acquire_timeout() -> u64 {
+    3_000
+}
+
+fn default_statement_timeout() -> u64 {
+    10_000
 }
 
 /// Tower signs its own governance actions (reviews, waivers, guardrails, intelligence
