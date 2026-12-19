@@ -8,6 +8,7 @@ mod audit_sinks;
 mod break_glass;
 mod budgets;
 mod calibration;
+mod cancellation;
 mod change_windows;
 mod checks;
 mod circuit_breakers;
