@@ -15,6 +15,10 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- API keys have a lifecycle. `key_id` names a key and `expires_at` ends it.
+  `GET /v1/api-keys` lists keys with their status, and `POST /v1/api-keys/revoke`
+  revokes a leaked key on every replica within seconds, without a restart, recorded
+  as `api_key_revoked` and sent to revocation webhooks.
 - Usage ceilings warn before they refuse. The first reservation in a window that
   reaches a ceiling's `warn_at_percent` (80 by default) records `usage_ceiling_near`
   in the audit chain, and webhooks can subscribe to it with the `usage_ceiling` event.

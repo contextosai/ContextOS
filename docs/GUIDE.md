@@ -262,6 +262,31 @@ have loaded. Tokens need `kid`, `iss`, `aud`, `sub` and `exp`. Scopes recognized
 `meter`, `config`, `authorize`, `attest`, `exposure:import`, `outcome:report`,
 `break_glass`.
 
+API keys can be named, given an expiry, and revoked without a restart:
+
+```toml
+[[api_keys]]
+key_sha256 = "sha256:…"
+tenant_id = "tenant_acme_prod"
+principal_id = "svc_orchestrator"
+scopes = ["admit", "dispatch"]
+key_id = "orchestrator-2026-12"          # unique; names the key in listings and audit
+expires_at = "2027-03-31T00:00:00Z"       # refused after this time
+```
+
+- **Expiry.** A key past `expires_at` is refused like an unknown key. Startup logs a
+  warning for each key that has expired or expires within two weeks; rotate by adding
+  the new key, moving callers, then removing the old one.
+- **Listing.** `GET /v1/api-keys` (`config` scope) lists each configured key's id,
+  tenant, principal, scopes, expiry and status (`active`, `expired`, `revoked`) with a
+  hash prefix, never the full hash.
+- **Revocation.** `POST /v1/api-keys/revoke` (`config`) with `{"key_id": …}` or
+  `{"key_sha256": …}` refuses the key at once on the replica that took the request and
+  within five seconds on every other one. The revocation is kept in the store, so it
+  survives restarts, and is recorded as `api_key_revoked` in the key's tenant chain
+  (webhooks subscribed to `revocation` receive it). It cannot be undone: issue a new
+  key. Remove a revoked key from the configuration at the next change.
+
 #### Bind runs to the agent the credential is issued for
 
 A token proves the principal; the agent a run declares (`run_context.agent.agent_id`)

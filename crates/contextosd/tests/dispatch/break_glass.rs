@@ -65,6 +65,8 @@ async fn frozen_world(break_glass: bool) -> World {
             principal_id: "oncall_lead".into(),
             scopes: vec!["break_glass".into(), "control".into()],
             agent_ids: None,
+            key_id: None,
+            expires_at: None,
         });
     })
     .await
@@ -167,6 +169,8 @@ async fn a_grant_lifts_an_open_breaker_but_never_a_revocation() {
                 principal_id: "oncall_lead".into(),
                 scopes: vec!["break_glass".into()],
                 agent_ids: None,
+                key_id: None,
+                expires_at: None,
             });
         })
         .await;
