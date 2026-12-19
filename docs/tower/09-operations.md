@@ -246,12 +246,16 @@ the number of agents and active guardrails, not with traffic.
   journal. Each runs its own collectors and builds its own fleet model; counts can differ
   briefly between replicas while they catch up. Journal appends are serialised by the
   store (a replica that loses the race retries).
-- **Restart.** Tower periodically persists a checksummed fleet checkpoint (with each
-  source's verified audit anchor) in its store. On restart, Tower verifies the checkpoint
-  digest and checks every restored anchor against its pinned anchor before resuming each
-  collector from the next entry (catching any history truncation or rewrite); if no valid
-  checkpoint exists or the fleet exceeds the checkpoint size cap, it falls back to
-  verifying every source's chain from genesis.
+- **Restart.** Every 30 seconds after new entries arrive, Tower persists a checksummed
+  fleet checkpoint (with each source's verified audit anchor) in its store. The snapshot
+  is saved as text chunks in one of two slots, and a manifest that names the slot, the
+  save and a SHA-256 digest is swapped in last, so a crash mid-save keeps the previous
+  checkpoint. On restart, Tower checks that every chunk belongs to the manifest's save,
+  verifies the digest and checks every restored anchor against its pinned anchor before
+  resuming each collector from the next entry (catching any history truncation or
+  rewrite). If no valid checkpoint exists, two replicas raced on the same slot, or the
+  snapshot exceeds 256 MiB, Tower falls back to verifying every source's chain from
+  genesis. Upgrading from v0.1.0-alpha.29 or earlier rebuilds the checkpoint once.
 - **Console-managed sources.** Additions, pauses, retries, key reloads and removals
   are records in the store; each replica applies them when it next converges (at most
   `reconcile_ms`), and immediately on the replica that took the request. A replica that
