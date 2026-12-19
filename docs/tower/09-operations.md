@@ -19,6 +19,12 @@ credential is named by an environment variable.
 | `kind` | `memory` | `memory` (records lost on restart) or `postgres` |
 | `url_env` | (postgres) | Environment variable holding the PostgreSQL URL |
 | `max_connections` | `8` | Pool size |
+| `acquire_timeout_ms` | `3000` | Longest wait for a pooled connection |
+| `statement_timeout_ms` | `10000` | Server-side limit on one statement; migrations are exempt |
+
+Reads are retried twice, with a short backoff, after a lost connection (a failover or
+a restarted server). Writes are not retried, so a lost connection during a write is
+reported as an error rather than risk applying a change twice.
 
 PostgreSQL holds declarations, reviews, guardrails, waivers and the journal, using the
 same tables and migrations as `contextosd` (`contextos_documents`, `contextos_audit_log`

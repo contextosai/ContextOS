@@ -7,6 +7,14 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- The PostgreSQL store survives a failover and bounds its waits. Reads retry twice
+  after a lost connection; writes are never retried, so a change cannot apply
+  twice. Pooled connections now wait at most `acquire_timeout_ms` (default 3 s,
+  below the request timeout, so an exhausted pool answers 503 instead of holding
+  requests), and each session sets `statement_timeout` from `statement_timeout_ms`
+  (default 10 s) and ends abandoned transactions after 60 s. Migrations are exempt.
+  Both settings are new `[store]` keys for `contextosd` and `towerd`.
+
 - Tower saves its fleet checkpoint for fleets of any realistic size. A checkpoint
   used to be one document, refused by the store once the fleet passed its 10 000
   value limit (a few busy agents), so every restart re-verified every chain from

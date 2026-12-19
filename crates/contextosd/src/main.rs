@@ -206,9 +206,16 @@ async fn main() {
         StoreConfig::Postgres {
             url_env,
             max_connections,
+            acquire_timeout_ms,
+            statement_timeout_ms,
         } => {
             let url = std::env::var(url_env).unwrap_or_else(|_| fail(format!("{url_env} is not set")));
-            let store = contextos_store::postgres::PostgresStore::connect(&url, *max_connections)
+            let settings = contextos_store::postgres::PoolSettings {
+                max_connections: *max_connections,
+                acquire_timeout: Duration::from_millis(*acquire_timeout_ms),
+                statement_timeout: Duration::from_millis(*statement_timeout_ms),
+            };
+            let store = contextos_store::postgres::PostgresStore::connect_with(&url, settings)
                 .await
                 .unwrap_or_else(|e| fail(e));
             // A current schema needs no DDL, so the runtime role may lack the right to

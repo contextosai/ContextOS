@@ -60,11 +60,26 @@ pub enum StoreConfig {
         /// PostgreSQL connection pool size.
         #[serde(default = "default_connections")]
         max_connections: u32,
+        /// Longest wait for a pooled connection before the request fails with 503.
+        /// Keep it below the request timeout.
+        #[serde(default = "default_acquire_timeout")]
+        acquire_timeout_ms: u64,
+        /// Server-side limit on one statement (`statement_timeout`); migrations are exempt.
+        #[serde(default = "default_statement_timeout")]
+        statement_timeout_ms: u64,
     },
 }
 
 fn default_connections() -> u32 {
     32
+}
+
+fn default_acquire_timeout() -> u64 {
+    3_000
+}
+
+fn default_statement_timeout() -> u64 {
+    10_000
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
