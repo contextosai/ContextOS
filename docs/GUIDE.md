@@ -1521,8 +1521,37 @@ scope = "payments.refund"          # optional
 - **Failure.** A token that cannot be obtained fails the call before anything is sent
   (`not_dispatched`), so it is safe to retry.
 - **Rules.** The token endpoint follows the same transport rules as provider
-  endpoints: HTTPS, no redirects, bounded responses. Set either `token_env` or
-  `oauth`, not both.
+  endpoints: HTTPS, no redirects, bounded responses. Set one of `token_env`, `oauth`
+  and `credential`.
+
+Providers with API keys in their own header, Basic authentication, or secrets mounted
+as files take a `credential`. A capability can hold its own credential, so the key
+that issues refunds is not the key every read uses:
+
+```toml
+[[adapters]]
+id = "adp_payments"
+kind = "http"
+endpoint = "https://payments.internal/api"
+[adapters.credential]
+file = "/var/run/secrets/payments/read-key"   # or env = "PAYMENTS_READ_KEY"
+header = "X-API-Key"                          # default Authorization
+scheme = "raw"                                # bearer (default), basic or raw
+[adapters.capability_credentials."adp_payments.refund"]
+file = "/var/run/secrets/payments/refund-key"
+```
+
+- **Sources.** `env` is read at startup. `file` (a mounted Kubernetes secret, or a
+  Vault Agent or CSI driver sink) is read again whenever the file changes, so a
+  rotated secret takes effect without a restart. A missing or empty secret stops
+  startup, and one that disappears later fails the call before anything is sent.
+- **Schemes.** `bearer` sends `Bearer <secret>`, `basic` sends `Basic` with the
+  base64 of a `user:password` secret, and `raw` sends the secret as is. Headers the
+  gateway sets itself (`Host`, `Content-Type`, `Idempotency-Key`, `traceparent`,
+  `X-ContextOS-*`, MCP's own) cannot carry a credential.
+- **Per capability.** `capability_credentials` keys are capability ids of this
+  adapter. Their calls use that credential, while every other call and tool
+  discovery use the adapter's.
 
 A provider that runs as several replicas (or in several regions) can list them, so
 one being down does not stop governed work:

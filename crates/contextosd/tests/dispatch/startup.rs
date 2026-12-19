@@ -229,7 +229,7 @@ async fn an_oauth_adapter_needs_its_secret_and_no_fixed_token() {
     );
     config.adapters[0].token_env = Some("CONTEXTOS_PAYMENTS_TOKEN".into());
     let both = dispatch_setup_from_config(&config).err().unwrap();
-    assert!(both.contains("set token_env or oauth, not both"), "{both}");
+    assert!(both.contains("set one of token_env, oauth and credential"), "{both}");
 }
 
 #[tokio::test]

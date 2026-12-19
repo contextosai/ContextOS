@@ -15,6 +15,10 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Adapter credentials. `[adapters.credential]` reads a secret from an environment
+  variable or from a file that rotates, and sends it in any header as `bearer`,
+  `basic` or `raw`, for API-key headers. `capability_credentials` gives single
+  capabilities their own credential.
 - Tower serves `GET /readyz` and `GET /metrics`. It also bounds each request by
   `[server] request_timeout_ms` (504) and refuses requests past
   `max_concurrent_requests` with 503 and `Retry-After`.

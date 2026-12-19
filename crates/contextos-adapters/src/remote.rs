@@ -55,8 +55,8 @@ impl RemoteFacts {
 
     async fn call(&self, port: &'static str, body: &Value) -> Result<Value, PortError> {
         let mut request = self.client.post(self.endpoint.clone()).json(body);
-        if let Some(value) = self.credential.as_ref().and_then(Credential::header) {
-            request = request.header(reqwest::header::AUTHORIZATION, value);
+        if let Some((name, value)) = self.credential.as_ref().and_then(Credential::header) {
+            request = request.header(name, value);
         }
         match send(request, self.timeout, self.policy.max_response_bytes).await {
             Exchange::Response { status: 200, body, .. } => parse_strict(&body, self.policy.max_response_bytes)
