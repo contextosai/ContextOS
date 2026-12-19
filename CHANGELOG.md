@@ -15,6 +15,9 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Audit sinks can send OpenTelemetry logs (`format = "otlp_logs"`, OTLP/HTTP JSON for a
+  collector's `/v1/logs`) and ArcSight CEF lines (`format = "cef"`), with a severity
+  derived from each entry's kind. Both take an optional bearer token.
 - Notification webhooks can subscribe to operational events with `events`:
   `circuit_breaker`, `revocation`, `break_glass`, `quarantine` and
   `approval_timeout`, alongside `escalation` (the default, so existing webhooks

@@ -110,7 +110,7 @@ OAuth 2.0 client credentials for one adapter's provider.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `batch` | integer | `100` | Entries per request. |
-| `format` | `"contextos"` \| `"splunk_hec"` \| `"datadog"` \| `"elastic_bulk"` | `"contextos"` | The wire format: `contextos` (default), `splunk_hec`, `datadog` or `elastic_bulk` (see `audit_sink_formats`). |
+| `format` | `"contextos"` \| `"splunk_hec"` \| `"datadog"` \| `"elastic_bulk"` \| `"otlp_logs"` \| `"cef"` | `"contextos"` | The wire format: `contextos` (default), `splunk_hec`, `datadog` or `elastic_bulk` (see `audit_sink_formats`). |
 | `id` | string | required | Sink id, used in metrics and delivery cursors. |
 | `kinds` | array of string | `[]` | Entry kinds to deliver; every kind when empty. |
 | `mask` | array of string | `[]` | Payload fields to mask (see the module documentation). |
