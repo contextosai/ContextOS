@@ -21,12 +21,19 @@ minor versions may break APIs and every break is listed.
   ServiceAccount (token unmounted unless asked, annotations for cloud identity),
   offers an Ingress, and spreads replicas across zones and nodes by default. The
   chart now requires Kubernetes 1.30 or later.
+- Audit sinks can send OpenTelemetry logs (`format = "otlp_logs"`, OTLP/HTTP JSON for a
+  collector's `/v1/logs`) and ArcSight CEF lines (`format = "cef"`), with a severity
+  derived from each entry's kind. Both take an optional bearer token.
 - HTTP adapters can call an existing REST API as it is. `[[adapters.routes]]` gives
   a tool its method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), a path under the
   endpoint with `{argument}` placeholders, each encoded as one segment, and the
   arguments to send as query parameters. Tools without a route keep
   `POST {endpoint}/{tool}`. Unsafe templates stop startup; arguments a route cannot
   place stop the call before it is sent.
+- `ctx init-tool --openapi <document> --tool <operationId>` drafts a capability
+  manifest and the matching `[[adapters.routes]]` entry from one OpenAPI 3
+  operation, leaving every authority decision to review. Operations a route cannot
+  call (header parameters, bodies on `GET`, remote `$ref`s) are refused.
 - Notification webhooks can subscribe to operational events with `events`:
   `circuit_breaker`, `revocation`, `break_glass`, `quarantine` and
   `approval_timeout`, alongside `escalation` (the default, so existing webhooks
@@ -45,6 +52,13 @@ minor versions may break APIs and every break is listed.
   restores and lifecycle suspensions) now go to every source at once; a source
   that does not confirm is queued in a durable outbox and retried with backoff
   until it does. `GET /api/revocations/pending` lists what has not arrived.
+- Capped per-tenant indexes no longer fail or drop entries silently. The caps on open
+  escalations, approval requests watched for a timeout, open outcomes and open
+  feedback were 10 000, which their index document could never hold, so writes
+  failed with a resource-limit error as an index neared its cap. They are 9 000 now.
+  An escalation or approval timeout that a full index cannot track is recorded as
+  `index_full` in the tenant's audit chain. `contextos_index_fill_ratio{index}` and
+  the `ContextOSIndexNearCap` alert warn at 80%.
 - The PostgreSQL store survives a failover and bounds its waits. Reads retry twice
   after a lost connection; writes are never retried, so a change cannot apply
   twice. Pooled connections now wait at most `acquire_timeout_ms` (default 3 s,

@@ -198,6 +198,18 @@ are archived an hour after settling, so the usual cause is many holds on one res
 Reconcile them before the cap refuses new effects (see
 *ContextOSSharedGuaranteeSaturated*).
 
+### ContextOSIndexNearCap
+
+A tenant's open escalations, approval requests watched for a timeout or open outcomes
+(9 000 each) are past 80% of their cap. Entries leave when they
+are resolved, so the cause is a backlog: escalations nobody works, approvers who do not
+decide, or outcome witnesses that never report. Work the backlog (`GET /v1/escalations`,
+the approval queue, `GET /v1/outcomes`) or find the agent producing it. At the cap the
+runtime records each entry it could not track as `index_full` in the tenant's audit
+chain: escalations stop reaching the inbox and approval requests stop timing out (both
+still exist), and effects that need an outcome record are refused with
+`outcome_index_full`.
+
 ### ContextOSUnreadableLedgers
 
 Sev 1 candidate. An exposure ledger does not parse, so its resource refuses every

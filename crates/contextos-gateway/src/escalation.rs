@@ -15,8 +15,11 @@ use crate::admission::RunAdmission;
 use crate::{Gateway, GatewayError};
 
 /// Open escalations per tenant at most; past it, escalations are still recorded and
-/// audited but not listed until older ones are resolved.
-const MAX_OPEN: usize = 10_000;
+/// audited (with `index_full`) but not listed until older ones are resolved.
+/// 9 000 leaves the index document (one value per entry, plus its own fields) inside
+/// the store's 10 000-value limit, so a full index refuses an entry instead of failing
+/// the write.
+pub(crate) const MAX_OPEN: usize = 9_000;
 
 /// Escalations one run may list (it cannot crowd out every other run's).
 const MAX_PER_RUN: usize = 100;
@@ -138,9 +141,12 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             DocKind::Escalation,
             format!("run:{}", admission.run_id),
         );
-        if self.note_in_index(per_run, id, MAX_PER_RUN).await? {
-            self.note_in_index(index_key(&admission.tenant_id), id, MAX_OPEN)
-                .await?;
+        if self.note_in_index(per_run, id, MAX_PER_RUN).await?
+            && !self
+                .note_in_index(index_key(&admission.tenant_id), id, MAX_OPEN)
+                .await?
+        {
+            self.index_full(&admission.tenant_id, "escalations", id).await?;
         }
         Ok(())
     }
