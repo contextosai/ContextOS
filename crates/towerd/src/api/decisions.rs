@@ -317,21 +317,31 @@ pub(crate) fn revocation_targets<S, L>(
     Ok(targets)
 }
 
-/// Applies a revocation change on each source; one result per source.
-pub(crate) async fn apply_revocation(
+/// Applies a revocation change on every source at once; one result per source. A
+/// source that does not confirm is queued and retried (see
+/// [`crate::revocation_outbox`]); its result says `"queued": true`.
+pub(crate) async fn apply_revocation<S: DocumentStore, L: AppendLog>(
+    t: &Tower<S, L>,
     targets: &[Arc<crate::source::Source>],
     revoke: bool,
     kind: &str,
     target: &str,
     reason: &str,
 ) -> Vec<Value> {
-    let mut results = Vec::new();
-    for s in targets {
-        let outcome = s.revocation(revoke, kind, target, reason).await;
-        results.push(match outcome {
-            Ok(_) => json!({"source": s.id(), "ok": true}),
-            Err(e) => json!({"source": s.id(), "ok": false, "error": e.to_string()}),
-        });
+    let mut results = crate::revocation_outbox::deliver(targets, revoke, kind, target, reason).await;
+    let store = t.records.store();
+    if let Err(error) = crate::revocation_outbox::settle(
+        store.as_ref(),
+        &mut results,
+        revoke,
+        kind,
+        target,
+        reason,
+        &wall_clock(),
+    )
+    .await
+    {
+        tracing::error!(%error, "could not queue kill-switch deliveries for retry");
     }
     results
 }
@@ -355,7 +365,7 @@ async fn fleet_revocation<S: DocumentStore, L: AppendLog>(
             &now,
         )
         .await?;
-    let results = apply_revocation(&targets, revoke, &r.kind, &r.target, &reason).await;
+    let results = apply_revocation(t, &targets, revoke, &r.kind, &r.target, &reason).await;
     ok(json!({"results": results}))
 }
 

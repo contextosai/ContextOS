@@ -396,7 +396,7 @@ async fn enforce<S: DocumentStore, L: AppendLog>(
 ) -> Vec<Value> {
     if stopped(to) && !stopped(from) {
         let reason = format!("{SUSPENSION_MARK} {key} moved to {to} (lifecycle request {request})");
-        return apply_revocation(&targets, true, "agent", agent_id, &reason).await;
+        return apply_revocation(t, &targets, true, "agent", agent_id, &reason).await;
     }
     if from == "suspended" && !stopped(to) {
         // Only where the agent's revocation is this specific agent's suspension.
@@ -411,7 +411,7 @@ async fn enforce<S: DocumentStore, L: AppendLog>(
         });
         drop(fleet);
         let reason = format!("{key} resumed as {to} (lifecycle request {request})");
-        let mut results = apply_revocation(&own, false, "agent", agent_id, &reason).await;
+        let mut results = apply_revocation(t, &own, false, "agent", agent_id, &reason).await;
         results.extend(other.iter().map(|s| {
             json!({"source": s.id(), "ok": false, "skipped": true,
                 "error": "not revoked by this suspension; restore it with a restore request if intended"})

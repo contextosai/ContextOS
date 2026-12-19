@@ -176,6 +176,11 @@ fn key(collection: &str) -> DocKey {
 }
 
 impl<S: DocumentStore, L: AppendLog> Records<S, L> {
+    /// The store records live in, for Tower's other durable state.
+    pub fn store(&self) -> &Arc<S> {
+        &self.store
+    }
+
     pub fn new(store: Arc<S>, journal: Arc<AuditWriter<L>>) -> Self {
         Self { store, journal }
     }

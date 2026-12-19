@@ -27,6 +27,12 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- Tower's fleet kill switch reaches runtimes that are down when it is used. Changes
+  went to sources one at a time with no retry, so an unreachable runtime stayed
+  unrevoked until someone noticed. Revocations and restores (including two-person
+  restores and lifecycle suspensions) now go to every source at once; a source
+  that does not confirm is queued in a durable outbox and retried with backoff
+  until it does. `GET /api/revocations/pending` lists what has not arrived.
 - The PostgreSQL store survives a failover and bounds its waits. Reads retry twice
   after a lost connection; writes are never retried, so a change cannot apply
   twice. Pooled connections now wait at most `acquire_timeout_ms` (default 3 s,
