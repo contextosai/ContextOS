@@ -180,6 +180,8 @@ pub struct AppState<S, L> {
     pub running: Arc<crate::configs::Running>,
     /// Tool calls running on their own tasks (see [`crate::in_flight`]).
     pub in_flight: Arc<crate::in_flight::InFlight>,
+    /// Whether this replica runs the leader-only tasks.
+    pub leader: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl<S, L> std::fmt::Debug for AppState<S, L> {

@@ -210,6 +210,30 @@ chain: escalations stop reaching the inbox and approval requests stop timing out
 still exist), and effects that need an outcome record are refused with
 `outcome_index_full`.
 
+### ContextOSAuditSigningFailing
+
+Sev 1 candidate. Audit entries are signed through the KMS (`[audit.kms]`), and the
+KMS refused or could not be reached after three tries, so every action that needs an
+audit entry fails closed. A 403 most often means the Vault token expired: with a Vault
+Agent, check that it still writes `token_file`; otherwise set `renew_token = true` with
+a renewable or periodic token and restart with a fresh one. A 5xx or no answer means
+Vault itself is down or sealed. Nothing is written unsigned, so the chain stays intact.
+
+### ContextOSStoreErrors
+
+Sev 1 candidate. Store or audit log operations fail: governed calls that need them
+fail closed. Check that PostgreSQL is up and reachable, the open and idle connections
+(`contextos_store_pool_connections`) against `max_connections`, and the replicas' logs
+for the error. Conflicts are normal contention and are not counted here.
+
+### ContextOSNoLeader
+
+No replica has been the leader for five minutes, so the leader-only tasks do not run:
+the governance sweep and its alerts, approval timeouts, notifications, audit export
+and retention. Leadership goes to a live replica with a current heartbeat; check that
+replicas are up (`contextos_replicas`), that the store is reachable (`GET /readyz`),
+and that their clocks agree.
+
 ### ContextOSUnreadableLedgers
 
 Sev 1 candidate. An exposure ledger does not parse, so its resource refuses every

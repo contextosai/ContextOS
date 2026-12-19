@@ -15,6 +15,11 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Metrics for the dependencies governed calls wait on:
+  `contextos_store_operation_duration_seconds{operation,outcome}` for the store and
+  audit log, `contextos_kms_sign_total{outcome}`, `contextos_store_pool_connections{state}`
+  and `contextos_leader`. New alerts `ContextOSAuditSigningFailing`,
+  `ContextOSStoreErrors` and `ContextOSNoLeader` come with runbook entries.
 - Audit sinks can send OpenTelemetry logs (`format = "otlp_logs"`, OTLP/HTTP JSON for a
   collector's `/v1/logs`) and ArcSight CEF lines (`format = "cef"`), with a severity
   derived from each entry's kind. Both take an optional bearer token.

@@ -85,19 +85,30 @@ impl VaultTransit {
                 .send()
                 .await;
             match sent {
-                Ok(r) if r.status().is_success() => return Ok(r),
+                Ok(r) if r.status().is_success() => {
+                    crate::store_metrics::kms("signed");
+                    return Ok(r);
+                }
                 Ok(r) if r.status() == reqwest::StatusCode::FORBIDDEN && !reloaded && self.token.from_file() => {
                     // The agent may have replaced an expired token.
                     reloaded = true;
                     if !self.token.reload() {
+                        crate::store_metrics::kms("failed");
                         return Err(format!("the KMS refused to sign ({})", r.status()));
                     }
                 }
                 Ok(r) if r.status().is_server_error() && attempt < ATTEMPTS => {}
-                Ok(r) => return Err(format!("the KMS refused to sign ({})", r.status())),
+                Ok(r) => {
+                    crate::store_metrics::kms("failed");
+                    return Err(format!("the KMS refused to sign ({})", r.status()));
+                }
                 Err(_) if attempt < ATTEMPTS => {}
-                Err(_) => return Err("the KMS is unreachable".to_owned()),
+                Err(_) => {
+                    crate::store_metrics::kms("failed");
+                    return Err("the KMS is unreachable".to_owned());
+                }
             }
+            crate::store_metrics::kms("retried");
             tokio::time::sleep(Duration::from_millis(200 * u64::from(attempt))).await;
         }
     }
