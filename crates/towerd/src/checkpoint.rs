@@ -3,7 +3,7 @@
 //! verified entry instead of re-reading and re-verifying every chain from genesis.
 //!
 //! Safety invariants:
-//! - Every saved checkpoint carries an RFC 8785 canonical SHA-256 digest over its body;
+//! - Every saved checkpoint carries a SHA-256 digest over its serialized snapshot;
 //!   any corrupt, truncated, or schema-mismatched checkpoint is discarded and rebuilt
 //!   from genesis against the pinned anchors in [`crate::pins`]. The digest is not
 //!   keyed: it detects corruption, not an editor with write access to Tower's store,
@@ -17,33 +17,24 @@
 //!   the source `history_truncated` if the runtime's head is behind the anchor.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::sync::Arc;
 
 use contextos_audit::AuditEntry;
-use contextos_contract::canonical::sha256_canonical;
-use contextos_store::{DocKey, DocKind, DocumentStore};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::approvals::Approvals;
 use crate::fleet::{AgentActivity, AgentKey, Change, Counts, Fleet, Hour, Open, Revoked, RunSummary, SourceState};
 use crate::inventory::SeenMap;
-use crate::pins::Pins;
-use crate::records::NAMESPACE;
 use crate::spend::AgentSpend;
 
-/// Snapshot schema version. Incompatible versions are ignored and rebuilt from genesis.
-pub const SCHEMA_VERSION: u32 = 2;
-/// Hard ceiling on a persisted checkpoint document (4 MiB). Larger fleets skip saving
-/// and fall back gracefully to pin-verified rebuild on restart.
-pub const MAX_CHECKPOINT_BYTES: usize = 4 * 1024 * 1024;
+pub use crate::checkpoint_store::{MAX_CHECKPOINT_BYTES, StoreCheckpoints};
 
-fn checkpoint_key() -> DocKey {
-    DocKey::new(NAMESPACE, DocKind::Governance, "collector_fleet_checkpoint")
-}
+/// Snapshot schema version. Incompatible versions are ignored and rebuilt from genesis.
+/// Version 3 stores the snapshot as chunked text ([`crate::checkpoint_store`]).
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct PersistedSource {
+pub(crate) struct PersistedSource {
     id: String,
     tenant_id: Option<String>,
     verified_to: u64,
@@ -124,6 +115,22 @@ pub(crate) struct FleetSnapshot {
     agents_per_tenant: Vec<((String, String), usize)>,
     #[serde(default)]
     escalated: crate::escalated::EscalatedRuns,
+}
+
+impl PersistedSource {
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn anchor(&self) -> Option<&AuditEntry> {
+        self.anchor.as_ref()
+    }
+}
+
+impl FleetSnapshot {
+    pub(crate) fn sources(&self) -> &[PersistedSource] {
+        &self.sources
+    }
 }
 
 impl From<&SourceState> for PersistedSource {
@@ -283,7 +290,7 @@ pub(crate) fn capture(fleet: &Fleet) -> FleetSnapshot {
     }
 }
 
-fn apply_snapshot(fleet: &mut Fleet, snap: FleetSnapshot) {
+pub(crate) fn apply_snapshot(fleet: &mut Fleet, snap: FleetSnapshot) {
     fleet.revision = snap.revision;
     fleet.sources = snap
         .sources
@@ -312,186 +319,8 @@ fn apply_snapshot(fleet: &mut Fleet, snap: FleetSnapshot) {
 /// re-linked by the collector, entry by signed entry, until the pin is reached, so an
 /// anchor that is not a real entry of the pinned chain breaks the source instead of
 /// being trusted. An anchor past its pin (or with no pin) cannot be checked that way.
-fn anchor_is_pinned(anchor: &AuditEntry, pin: Option<&crate::pins::Pin>) -> bool {
+pub(crate) fn anchor_is_pinned(anchor: &AuditEntry, pin: Option<&crate::pins::Pin>) -> bool {
     pin.is_some_and(|p| {
         anchor.sequence < p.sequence || (anchor.sequence == p.sequence && anchor.record_hash == p.record_hash)
     })
-}
-
-/// Persists and restores checksummed fleet checkpoints in a [`DocumentStore`].
-#[derive(Debug)]
-pub struct StoreCheckpoints<S> {
-    store: Arc<S>,
-}
-
-impl<S: DocumentStore + 'static> StoreCheckpoints<S> {
-    pub fn new(store: Arc<S>) -> Self {
-        Self { store }
-    }
-
-    /// Saves `fleet` as a checksummed checkpoint document. Skips (with a warning) if
-    /// the serialized document exceeds [`MAX_CHECKPOINT_BYTES`].
-    pub async fn save(&self, fleet: &Fleet) -> Result<bool, String> {
-        let snapshot = capture(fleet);
-        self.save_snapshot(snapshot).await
-    }
-
-    /// Saves a pre-captured `snapshot` so callers do not hold `fleet.read()` across I/O.
-    pub(crate) async fn save_snapshot(&self, snapshot: FleetSnapshot) -> Result<bool, String> {
-        let revision = snapshot.revision;
-        let payload = serde_json::to_value(&snapshot).map_err(|e| e.to_string())?;
-        let digest = sha256_canonical(&payload).map_err(|e| e.to_string())?;
-        let doc = json!({
-            "schema_version": SCHEMA_VERSION,
-            "digest": digest,
-            "snapshot": payload,
-        });
-        let size = serde_json::to_vec(&doc).map_err(|e| e.to_string())?.len();
-        if size > MAX_CHECKPOINT_BYTES {
-            tracing::warn!(bytes = size, "fleet checkpoint exceeds size cap; skipping save");
-            return Ok(false);
-        }
-        let key = checkpoint_key();
-        for _ in 0..4 {
-            let current = self.store.get(&key).await.map_err(|e| e.to_string())?;
-            let written = match &current {
-                Some(c) if c.body["snapshot"]["revision"].as_u64().is_some_and(|r| r >= revision) => {
-                    return Ok(true);
-                }
-                Some(c) => self.store.compare_and_swap(&key, c.revision, &doc).await.map(|_| ()),
-                None => self.store.create(&key, &doc).await.map(|_| ()),
-            };
-            match written {
-                Ok(()) => return Ok(true),
-                Err(e) if e.is_conflict() => {}
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        Ok(false)
-    }
-
-    /// Restores the last valid checkpoint into `fleet`, verifying its canonical digest
-    /// and checking every checkpointed anchor against `pins`. Returns how many sources
-    /// had verified anchors restored, or `0` if no valid checkpoint could be restored.
-    pub async fn restore(&self, fleet: &mut Fleet, pins: &dyn Pins) -> Result<usize, String> {
-        let Some(doc) = self.store.get(&checkpoint_key()).await.map_err(|e| e.to_string())? else {
-            return Ok(0);
-        };
-        if doc.body["schema_version"].as_u64() != Some(u64::from(SCHEMA_VERSION)) {
-            return Ok(0);
-        }
-        let Some(expected_digest) = doc.body["digest"].as_str() else {
-            return Ok(0);
-        };
-        let payload = &doc.body["snapshot"];
-        let Ok(actual_digest) = sha256_canonical(payload) else {
-            return Ok(0);
-        };
-        if actual_digest != expected_digest {
-            tracing::warn!("discarding fleet checkpoint with mismatched digest");
-            return Ok(0);
-        }
-        let Ok(snap) = serde_json::from_value::<FleetSnapshot>(payload.clone()) else {
-            tracing::warn!("discarding unreadable fleet checkpoint");
-            return Ok(0);
-        };
-        for src in &snap.sources {
-            let Some(anchor) = &src.anchor else {
-                continue;
-            };
-            if !anchor_is_pinned(anchor, pins.get(&src.id).await?.as_ref()) {
-                tracing::warn!(source = %src.id, "checkpoint anchor is not covered by its pin; rebuilding from genesis");
-                return Ok(0);
-            }
-        }
-        let restored_sources = snap.sources.iter().filter(|s| s.anchor.is_some()).count();
-        let known: Vec<String> = fleet.sources.keys().cloned().collect();
-        apply_snapshot(fleet, snap);
-        // Sources configured now but absent from the checkpoint start from genesis.
-        for id in known {
-            fleet.source(&id);
-        }
-        Ok(restored_sources)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use contextos_audit::{AuditSigner, AuditWriter};
-    use contextos_store::{MemoryLog, MemoryStore};
-
-    use super::*;
-    use crate::pins::{Pin, StorePins};
-
-    #[tokio::test]
-    async fn checkpoint_round_trips_fleet_and_rejects_tampered_digest() {
-        let store = Arc::new(MemoryStore::new());
-        let pins = StorePins::new(store.clone());
-        let cp = StoreCheckpoints::new(store.clone());
-
-        let writer = AuditWriter::new(MemoryLog::new(), AuditSigner::from_seed("k1", [3u8; 32]));
-        let e1 = writer
-            .append(
-                "tenant_a",
-                "run_admitted",
-                json!({"run_id": "r1", "trace_id": "t1", "pack_ref": "p@1", "agent": {"principal_id": "agt_1"}}),
-                "2026-11-27T10:00:00Z",
-            )
-            .await
-            .unwrap();
-        let mut fleet = Fleet::new(100, 48);
-        fleet.apply("eu", &e1);
-        fleet.source("eu").anchor = Some(e1.clone());
-        pins.advance(
-            "eu",
-            &Pin {
-                sequence: e1.sequence,
-                record_hash: e1.record_hash.clone(),
-            },
-        )
-        .await
-        .unwrap();
-
-        assert!(cp.save(&fleet).await.unwrap());
-
-        let mut restored = Fleet::new(100, 48);
-        assert_eq!(cp.restore(&mut restored, &pins).await.unwrap(), 1);
-        assert_eq!(restored.source("eu").verified_to, 1);
-        assert_eq!(restored.source("eu").event_counts.get("run_admitted"), Some(&1));
-        assert_eq!(restored.agents.len(), 1);
-
-        // A source configured now but absent from the checkpoint is kept.
-        let mut configured = Fleet::new(100, 48);
-        configured.source("us");
-        assert_eq!(cp.restore(&mut configured, &pins).await.unwrap(), 1);
-        assert!(configured.sources.contains_key("us"));
-
-        // An anchor past its pin cannot be re-linked to it -> refused.
-        let e2 = writer
-            .append(
-                "tenant_a",
-                "run_completed",
-                json!({"run_id": "r1"}),
-                "2026-11-27T10:01:00Z",
-            )
-            .await
-            .unwrap();
-        fleet.apply("eu", &e2);
-        fleet.source("eu").anchor = Some(e2.clone());
-        fleet.revision += 1;
-        assert!(cp.save(&fleet).await.unwrap());
-        let mut ahead = Fleet::new(100, 48);
-        assert_eq!(cp.restore(&mut ahead, &pins).await.unwrap(), 0);
-        assert!(ahead.agents.is_empty());
-
-        // Corrupt the stored checkpoint body -> restore safely refuses it.
-        let key = checkpoint_key();
-        let cur = store.get(&key).await.unwrap().unwrap();
-        let mut bad = cur.body.clone();
-        bad["snapshot"]["revision"] = json!(999);
-        store.compare_and_swap(&key, cur.revision, &bad).await.unwrap();
-        let mut fresh = Fleet::new(100, 48);
-        assert_eq!(cp.restore(&mut fresh, &pins).await.unwrap(), 0);
-        assert!(fresh.agents.is_empty());
-    }
 }

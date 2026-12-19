@@ -14,6 +14,11 @@ minor versions may break APIs and every break is listed.
   now run on their own task and record their outcome. On shutdown `contextosd`
   waits for them up to the new `[server] drain_timeout_ms` (default 25 s, inside
   the chart's 30 s termination grace).
+- Tower saves its fleet checkpoint for fleets of any realistic size. A checkpoint
+  used to be one document, refused by the store once the fleet passed its 10 000
+  value limit (a few busy agents), so every restart re-verified every chain from
+  genesis. Snapshots are now saved as checksummed chunks in two alternating slots,
+  up to 256 MiB. The first start after upgrading rebuilds the checkpoint once.
 
 ## 0.1.0-alpha.29 - 2026-12-17
 
