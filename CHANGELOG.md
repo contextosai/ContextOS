@@ -21,6 +21,10 @@ minor versions may break APIs and every break is listed.
   arguments to send as query parameters. Tools without a route keep
   `POST {endpoint}/{tool}`. Unsafe templates stop startup; arguments a route cannot
   place stop the call before it is sent.
+- `ctx init-tool --openapi <document> --tool <operationId>` drafts a capability
+  manifest and the matching `[[adapters.routes]]` entry from one OpenAPI 3
+  operation, leaving every authority decision to review. Operations a route cannot
+  call (header parameters, bodies on `GET`, remote `$ref`s) are refused.
 - Notification webhooks can subscribe to operational events with `events`:
   `circuit_breaker`, `revocation`, `break_glass`, `quarantine` and
   `approval_timeout`, alongside `escalation` (the default, so existing webhooks

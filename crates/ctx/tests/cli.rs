@@ -632,6 +632,38 @@ fn init_tool_drafts_a_manifest_that_cannot_be_pinned_unreviewed() {
 }
 
 #[test]
+fn init_tool_drafts_an_openapi_operation_and_its_route() {
+    let spec = write(
+        "openapi.json",
+        &json!({"openapi": "3.0.3", "paths": {"/orders/{order_id}/refunds": {"post": {
+            "operationId": "createRefund",
+            "parameters": [{"name": "order_id", "in": "path", "required": true, "schema": {"type": "string"}}],
+            "requestBody": {"content": {"application/json": {"schema": {"type": "object",
+                "properties": {"amount_minor": {"type": "integer"}}}}}},
+            "responses": {"201": {"description": "created"}}}}}}),
+    );
+    let (code, drafted) = ctx(&[
+        "init-tool",
+        "--openapi",
+        &spec,
+        "--tool",
+        "createRefund",
+        "--adapter",
+        "adp_payments",
+    ]);
+    assert_eq!(code, 0, "{drafted}");
+    assert_eq!(
+        drafted["adapter_route"],
+        json!({"tool": "createRefund", "method": "POST", "path": "orders/{order_id}/refunds", "query": []})
+    );
+    let (code, report) = ctx(&["manifest", &write("openapi-draft.json", &drafted["manifest"])]);
+    assert_eq!(code, 1);
+    assert!(report["unreviewed"].as_array().unwrap().contains(&json!("/purpose_id")));
+    // One source only.
+    assert_eq!(ctx(&["init-tool", "--tool", "createRefund", "--adapter", "adp"]).0, 2);
+}
+
+#[test]
 fn manifest_review_notes_what_a_reviewer_should_look_at_again() {
     let path = format!(
         "{}/../../examples/support-refund/capabilities/issue_refund.json",

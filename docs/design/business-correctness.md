@@ -61,7 +61,8 @@ refuses a server whose contract version differs, with a message naming both.
 left `REVIEW:`, so `ctx manifest` and contextosd refuse it until a person fills it in.
 OpenAPI was not supported when this was written: the HTTP adapter then sent only
 `POST {endpoint}/{protocol_tool}` with a JSON body. HTTP adapter routes (method, path
-template, query arguments) now let it call an existing REST API's operations. The
+template, query arguments) now let it call an existing REST API's operations, and `ctx init-tool --openapi`
+drafts one from an OpenAPI 3 operation. The
 README's "Govern your own agent" path becomes: install, `ctx init-tool`, review,
 run `examples/dev-server.sh`, trigger a refusal, read the refusal's
 `next_safe_step`, export the evidence.
