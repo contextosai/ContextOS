@@ -255,7 +255,12 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
     });
 
     report.push(match &config.store {
-        StoreConfig::Memory => "in-memory store (state is lost on restart)".into(),
+        StoreConfig::Memory => {
+            if let Some(refusal) = crate::config::startup_refusal(&config) {
+                return Err(refusal);
+            }
+            "in-memory store (state is lost on restart)".into()
+        }
         StoreConfig::Postgres { url_env, .. } => {
             if std::env::var_os(url_env).is_none() {
                 return Err(format!("{url_env} (the PostgreSQL URL) is not set"));

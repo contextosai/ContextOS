@@ -47,6 +47,12 @@ async fn main() {
     let listen = config.server.listen;
     let app = match config.store.clone() {
         StoreConfig::Memory => {
+            if !config.server.development {
+                fail(
+                    "the in-memory store loses declarations, reviews, guardrails, waivers and the journal on restart: \
+                     set [store] kind = \"postgres\", or [server] development = true to try Tower out",
+                );
+            }
             tracing::warn!("in-memory store: declarations, reviews, guardrails and waivers are lost on restart");
             let tower = Arc::new(
                 Tower::build(config, Arc::new(MemoryStore::new()), MemoryLog::new(), signer, model)

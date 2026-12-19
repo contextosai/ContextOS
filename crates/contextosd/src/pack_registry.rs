@@ -349,7 +349,7 @@ impl PackRegistry {
     }
 }
 
-fn now<S, L>(state: &AppState<S, L>) -> String
+pub(crate) fn now<S, L>(state: &AppState<S, L>) -> String
 where
     S: DocumentStore + 'static,
     L: AppendLog + 'static,

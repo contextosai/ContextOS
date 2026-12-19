@@ -3484,3 +3484,17 @@ jq -Rs '{toml: .}' contextosd.toml | curl -sf -H "authorization: Bearer $CONFIG_
 
 Files and environment variables a configuration names are checked only when a server
 starts with it.
+
+When a server starts with a configuration whose digest differs from the last one the
+deployment recorded, it appends `config_loaded` to every tenant's audit chain before
+serving: the new and previous digests, the number of posture warnings, and per
+top-level section how many settings tightened, loosened or changed (for example
+`{"guards": {"loosens": 1}}`). Section counts never name another tenant's keys or
+principals. So the signed chain shows which configuration was running when any later
+entry was written, and an auditor can match the digest to the reviewed file. A server
+that cannot write the entry does not start. Replicas starting together with the same
+new configuration may each record it.
+
+Production refuses the in-memory store (`[store] kind = "memory"`), which loses the
+audit chain, approvals and budgets on restart. Tenant ids starting with `_` are
+reserved for the deployment's own records.
