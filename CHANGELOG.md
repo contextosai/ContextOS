@@ -5,13 +5,6 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
-### Added
-
-- Notification webhooks can subscribe to operational events with `events`:
-  `circuit_breaker`, `revocation`, `break_glass`, `quarantine` and
-  `approval_timeout`, alongside `escalation` (the default, so existing webhooks
-  are unchanged). Each is a signed CloudEvent delivered from the audit chain at
-  least once, with identifiers and the acting operator but no free text.
 ### Changed
 
 - `contextosd` refuses `mode = "production"` with the in-memory store, and `towerd`
@@ -22,6 +15,11 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Notification webhooks can subscribe to operational events with `events`:
+  `circuit_breaker`, `revocation`, `break_glass`, `quarantine` and
+  `approval_timeout`, alongside `escalation` (the default, so existing webhooks
+  are unchanged). Each is a signed CloudEvent delivered from the audit chain at
+  least once, with identifiers and the acting operator but no free text.
 - Each new runtime configuration is recorded as `config_loaded` in every tenant's
   audit chain at startup: new and previous digests, posture warnings and per-section
   counts of settings that tightened, loosened or changed. `ctx evidence-pack` counts
