@@ -2145,6 +2145,13 @@
           },
           "type": "array"
         },
+        "drain_timeout_ms": {
+          "default": 25000,
+          "description": "On shutdown, how long to wait for tool calls already sent to finish and record their outcome. A tool call is never cancelled with its request; keep this below the orchestrator's termination grace period.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "listen": {
           "description": "Socket address to listen on, such as `0.0.0.0:8080`.",
           "type": "string"

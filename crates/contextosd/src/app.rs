@@ -178,6 +178,8 @@ pub struct AppState<S, L> {
     pub deployment: Value,
     /// The configuration this replica runs (see [`crate::configs`]).
     pub running: Arc<crate::configs::Running>,
+    /// Tool calls running on their own tasks (see [`crate::in_flight`]).
+    pub in_flight: Arc<crate::in_flight::InFlight>,
 }
 
 impl<S, L> std::fmt::Debug for AppState<S, L> {

@@ -188,7 +188,7 @@ async fn main() {
         }
     }
     let timeout = Duration::from_millis(config.server.request_timeout_ms);
-    let app = match &config.store {
+    let (app, in_flight) = match &config.store {
         StoreConfig::Memory => {
             tracing::warn!("using in-memory store: state is lost on restart");
             let state = build_state(
@@ -201,7 +201,7 @@ async fn main() {
             )
             .unwrap_or_else(|e| fail(e));
             bind_packs(&state).await;
-            router(state, timeout)
+            (router(state.clone(), timeout), state.in_flight.clone())
         }
         StoreConfig::Postgres {
             url_env,
@@ -232,7 +232,7 @@ async fn main() {
             let state = build_state(&config, store.clone(), (*store).clone(), signer, packs, dispatch)
                 .unwrap_or_else(|e| fail(e));
             bind_packs(&state).await;
-            router(state, timeout)
+            (router(state.clone(), timeout), state.in_flight.clone())
         }
     };
     let listener = tokio::net::TcpListener::bind(config.server.listen)
@@ -270,6 +270,18 @@ async fn main() {
             .with_graceful_shutdown(shutdown)
             .await
             .unwrap_or_else(|e| fail(e));
+    }
+    // Tool calls already sent finish and record their outcome before the process exits.
+    let pending = in_flight.count();
+    if pending > 0 {
+        tracing::info!(pending, "waiting for tool calls in progress");
+        let within = Duration::from_millis(config.server.drain_timeout_ms);
+        if !in_flight.drained(within).await {
+            tracing::warn!(
+                pending = in_flight.count(),
+                "drain timeout passed with tool calls in progress; their outcomes need reconciliation"
+            );
+        }
     }
     telemetry.shutdown().await;
 }
