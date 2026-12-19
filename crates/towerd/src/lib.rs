@@ -27,6 +27,7 @@ pub mod ops;
 pub mod pins;
 pub mod records;
 pub mod registry;
+pub mod revocation_outbox;
 pub mod revocations;
 pub mod source;
 pub mod sources_admin;
