@@ -209,6 +209,7 @@ impl Census {
             }
         }
         let mut escalations = 0;
+        let mut index_fill = BTreeMap::new();
         for tenant in &self.tenants {
             // Outcomes past their deadline are handed to a human once (see
             // `contextos_gateway::outcomes`), before they are counted.
@@ -218,8 +219,13 @@ impl Census {
             // So do approval requests nobody decided in time.
             self.approvals_timed_out += gateway.expire_approvals(tenant, MISSED_OUTCOMES_PER_PASS).await? as u64;
             escalations += gateway.open_escalation_count(tenant).await?;
+            for (index, fill) in gateway.index_fill(tenant).await? {
+                let fullest: &mut f64 = index_fill.entry(index).or_default();
+                *fullest = fullest.max(fill);
+            }
         }
-        let text = self.render(&gateway.now(), escalations, unix_seconds());
+        let mut text = self.render(&gateway.now(), escalations, unix_seconds());
+        text.push_str(&index_exposition(&index_fill));
         let pass = self.pass;
         self.known.retain(|_, k| k.pass == pass);
         self.pass += 1;
@@ -232,7 +238,9 @@ impl Census {
     /// only use metrics that exist.
     #[must_use]
     pub fn empty_exposition(guarantees: Vec<String>) -> String {
-        Self::new(Vec::new(), guarantees).render("", 0, 0.0)
+        let mut text = Self::new(Vec::new(), guarantees).render("", 0, 0.0);
+        text.push_str(&index_exposition(&BTreeMap::new()));
+        text
     }
 
     #[allow(clippy::cast_precision_loss)]
@@ -279,6 +287,21 @@ impl Census {
         );
         out
     }
+}
+
+/// Capped per-tenant indexes, as `index_fill` names them.
+const INDEXES: [&str; 3] = ["escalations", "approval_timeouts", "outcomes"];
+
+/// The fullest tenant's share of each capped index.
+fn index_exposition(fill: &BTreeMap<&'static str, f64>) -> String {
+    let mut out = String::from(
+        "# HELP contextos_index_fill_ratio Entries in the fullest tenant's capped index over its cap (leader only).\n# TYPE contextos_index_fill_ratio gauge\n",
+    );
+    for index in INDEXES {
+        let ratio = fill.get(index).copied().unwrap_or(0.0);
+        let _ = writeln!(out, "contextos_index_fill_ratio{{index=\"{index}\"}} {ratio}");
+    }
+    out
 }
 
 /// Sweeps on the leader replica and publishes into `metrics`; a replica that loses

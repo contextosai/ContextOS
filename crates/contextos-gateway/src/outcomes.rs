@@ -51,7 +51,10 @@ use crate::{Gateway, GatewayError, operation_ledger_key};
 pub const MAX_RUN_OUTCOMES: usize = 1024;
 
 /// Open (not yet witnessed, escalated or retired) outcomes a tenant may hold.
-pub const MAX_TENANT_OUTCOMES: usize = 10_000;
+/// 9 000 leaves the index document (one value per entry, plus its own fields) inside
+/// the store's 10 000-value limit, so a full index refuses an entry instead of failing
+/// the write.
+pub const MAX_TENANT_OUTCOMES: usize = 9_000;
 
 /// A witness's verified observation, as contextosd hands it over.
 #[derive(Debug, Clone, PartialEq, Eq)]

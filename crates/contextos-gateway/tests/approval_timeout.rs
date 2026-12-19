@@ -217,3 +217,37 @@ async fn a_mark_that_races_another_write_is_retried_and_audited_once() {
     assert_eq!(sweeper.expire_approvals(&tenant, 100).await.unwrap(), 0);
     assert_eq!(audited(&h, "approval_timed_out").await.len(), 1);
 }
+
+#[tokio::test]
+async fn a_full_watch_list_is_reported_not_silently_skipped() {
+    let mut h = harness("require_approval", Behavior::Confirm).await;
+    h.gateway.set_approval_timeout(Some(TimeoutPolicy {
+        timeout_seconds: 900,
+        on_timeout: OnTimeout::Deny,
+        capabilities: vec![],
+    }));
+    let tenant = h.admission.tenant_id.clone();
+    let ids: Vec<String> = (0..contextos_gateway::approval_timeout::MAX_TRACKED)
+        .map(|i| format!("apr_{i}"))
+        .collect();
+    h.store
+        .create(
+            &DocKey::new(&tenant, DocKind::ApprovalTimeouts, "open"),
+            &json!({"ids": ids}),
+        )
+        .await
+        .unwrap();
+    let fill = h.gateway.index_fill(&tenant).await.unwrap();
+    assert!(fill.contains(&("approval_timeouts", 1.0)), "{fill:?}");
+    assert!(fill.contains(&("escalations", 0.0)), "{fill:?}");
+
+    let paused = h
+        .gateway
+        .dispatch(&h.admission, &call("tc_1", Some("refund_big")))
+        .await
+        .unwrap();
+    assert_eq!(paused.result["status"], "paused");
+    let request_id = paused.report.approval_request_id.clone().unwrap();
+    let full = audited(&h, "index_full").await;
+    assert_eq!(full, [json!({"index": "approval_timeouts", "id": request_id})]);
+}
