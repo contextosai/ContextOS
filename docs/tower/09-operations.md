@@ -134,9 +134,10 @@ so map those). Keycloak: a group or realm-role mapper on the client.
 
 ### `[[endpoints.alerts]]`
 
-Webhooks told when a coding-agent risk finding opens, escalates or reopens at or above
-a severity. Each request is a CloudEvent (`io.contextos.endpoint_finding.opened`,
-`.escalated`, `.reopened`) signed `ContextOS-Signature: t=…,v1=<HMAC-SHA256 of
+Webhooks told when a coding-agent risk finding or an agent governance finding opens,
+escalates or reopens at or above a severity. Each request is a CloudEvent
+(`io.contextos.endpoint_finding.opened`, `.escalated`, `.reopened`, and the same for
+`io.contextos.agent_finding`) signed `ContextOS-Signature: t=…,v1=<HMAC-SHA256 of
 "<t>.<body>">`, the same as contextosd's escalation webhooks, so
 `examples/notify/relay.py` posts them to Slack or PagerDuty. The journal is the
 outbox: each webhook's cursor (`endpoint-alerts/<id>`) moves past an entry once it is

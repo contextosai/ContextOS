@@ -479,3 +479,63 @@ async fn a_restarted_collector_continues_from_its_anchor() {
     assert!(tower.sources.remove("eu-support"));
     assert!(tower.sources.get("eu-support").is_none());
 }
+
+#[tokio::test]
+async fn findings_are_tracked_assigned_and_alerted_once() {
+    let rt = runtime().await;
+    let (base, tower) = tower(&rt, None).await;
+    let opened = towerd::finding_ledger::sweep(&tower).await.unwrap();
+    assert!(opened >= 2, "the fleet's findings open");
+    assert_eq!(
+        towerd::finding_ledger::sweep(&tower).await.unwrap(),
+        0,
+        "nothing changed"
+    );
+
+    let (_, listed) = call(&base, "GET", "/api/findings", "viewer", None).await;
+    let first = listed["findings"][0].clone();
+    assert_eq!(first["status"], "open");
+    assert!(first["first_seen"].is_string());
+    let id = first["id"].as_str().unwrap();
+
+    let (status, _) = call(
+        &base,
+        "POST",
+        "/api/findings/assign",
+        "viewer",
+        Some(json!({"id": id, "owner": "maya"})),
+    )
+    .await;
+    assert_eq!(status, 403, "viewers cannot assign");
+    let (status, assigned) = call(
+        &base,
+        "POST",
+        "/api/findings/assign",
+        "risk-b",
+        Some(json!({"id": id, "owner": "maya"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{assigned}");
+    let (_, listed) = call(&base, "GET", "/api/findings", "viewer", None).await;
+    let again = listed["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == id)
+        .unwrap()
+        .clone();
+    assert_eq!(again["owner"], "maya");
+
+    // Each opening is journaled once, and a risk alert carries it.
+    let (_, journal) = call(&base, "GET", "/api/journal", "viewer", None).await;
+    let entries = journal["entries"].as_array().unwrap();
+    let opened_entries: Vec<&Value> = entries.iter().filter(|e| e["kind"] == "agent_finding_opened").collect();
+    assert_eq!(opened_entries.len(), opened);
+    assert!(entries.iter().any(|e| e["kind"] == "agent_finding_assigned"));
+    let webhook: towerd::endpoint_alerts::AlertWebhook =
+        toml::from_str("id = \"pager\"\nurl = \"https://relay.example\"\nsecret_env = \"S\"\nmin_severity = \"low\"")
+            .unwrap();
+    let event = towerd::endpoint_alerts::event(opened_entries[0], &webhook).unwrap();
+    assert_eq!(event["type"], "io.contextos.agent_finding.opened");
+    assert!(event["data"]["finding_id"].is_string());
+}
