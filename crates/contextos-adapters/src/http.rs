@@ -1,6 +1,7 @@
 //! HTTP/JSON (OpenAPI-style) adapter.
 //!
-//! `POST {endpoint}/{protocol_tool}` with the arguments as a JSON body, the provider
+//! `POST {endpoint}/{protocol_tool}` with the arguments as a JSON body, or the method,
+//! path and query a tool's [route](crate::http_routes) names, with the provider
 //! idempotency key in `Idempotency-Key`, W3C trace context and governance correlation
 //! headers. Status codes map to effect knowledge:
 //!
@@ -40,6 +41,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use crate::endpoints::{Endpoints, Retry};
+use crate::http_routes::Route;
 use crate::transport::{CredentialBroker, EndpointError, Exchange, TransportPolicy, client, governance_headers};
 
 const REJECTED_BEFORE_EXECUTION: [u16; 8] = [400, 401, 403, 404, 405, 413, 415, 422];
@@ -52,6 +54,7 @@ pub struct HttpAdapter {
     policy: TransportPolicy,
     client: reqwest::Client,
     credentials: std::sync::Arc<dyn CredentialBroker>,
+    routes: std::collections::HashMap<String, Route>,
 }
 
 impl std::fmt::Debug for HttpAdapter {
@@ -74,7 +77,15 @@ impl HttpAdapter {
             endpoints: Endpoints::new(endpoint, &[], &policy)?.map_urls(directory),
             policy,
             credentials,
+            routes: std::collections::HashMap::new(),
         })
+    }
+
+    /// How named tools map onto the provider's API (see [`crate::http_routes`]).
+    #[must_use]
+    pub fn with_routes(mut self, routes: impl IntoIterator<Item = (String, Route)>) -> Self {
+        self.routes.extend(routes);
+        self
     }
 
     /// Adds replicas of the same service, tried as [`Endpoints`] describes.
@@ -126,9 +137,24 @@ impl Adapter for HttpAdapter {
         } else {
             Retry::NotSentOnly
         };
+        let route = self.routes.get(&manifest.protocol_tool);
+        if route.is_some_and(|r| r.request(self.endpoints.primary(), &call.arguments).is_none()) {
+            return not_dispatched();
+        }
         let build = |endpoint: &Url| {
-            let url = endpoint.join(&manifest.protocol_tool).ok()?;
-            Some(self.client.post(url).headers(headers.clone()).json(&call.arguments))
+            let Some(route) = route else {
+                let url = endpoint.join(&manifest.protocol_tool).ok()?;
+                return Some(self.client.post(url).headers(headers.clone()).json(&call.arguments));
+            };
+            let request = route.request(endpoint, &call.arguments)?;
+            let builder = self
+                .client
+                .request(request.method.reqwest(), request.url)
+                .headers(headers.clone());
+            Some(match request.body {
+                Some(body) => builder.json(&body),
+                None => builder,
+            })
         };
         match self
             .endpoints

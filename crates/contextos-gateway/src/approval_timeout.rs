@@ -13,8 +13,9 @@
 //!   effect.
 //!
 //! Time is the gateway's own, from when it first asked (see [`crate::approval_events`]).
-//! At most [`MAX_TRACKED`] requests per tenant are watched; past that new requests are
-//! logged and not timed out until older ones leave.
+//! At most [`MAX_TRACKED`] requests per tenant are watched; past that a new request is
+//! not timed out, which is recorded as `index_full` in the tenant's audit chain and
+//! shows in `contextos_index_fill_ratio` before it happens.
 
 use contextos_contract::validation::{elapsed_millis, is_contract_timestamp};
 use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore};
@@ -27,8 +28,10 @@ use crate::{Gateway, GatewayError};
 
 pub const MIN_TIMEOUT_SECONDS: u64 = 60;
 pub const MAX_TIMEOUT_SECONDS: u64 = 7 * 86_400;
-/// Requests watched per tenant at most.
-pub const MAX_TRACKED: usize = 10_000;
+/// Requests watched per tenant at most. 9 000 leaves the index document (one value per entry, plus its own fields) inside
+/// the store's 10 000-value limit, so a full index refuses an entry instead of failing
+/// the write.
+pub const MAX_TRACKED: usize = 9_000;
 /// Compare-and-swap attempts on the watch list before giving up for this call.
 const ATTEMPTS: usize = 8;
 
@@ -132,18 +135,23 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         if !self.approval_timeout.as_ref().is_some_and(|p| p.applies(capability_id)) {
             return Ok(());
         }
+        let full = std::sync::atomic::AtomicBool::new(false);
         self.edit_watch(tenant_id, |ids| {
             if ids.iter().any(|id| id == request_id) {
                 return false;
             }
             if ids.len() >= MAX_TRACKED {
-                tracing::warn!(request_id, "approval timeout watch list is full; request not timed out");
+                full.store(true, std::sync::atomic::Ordering::Relaxed);
                 return false;
             }
             ids.push(request_id.to_owned());
             true
         })
-        .await
+        .await?;
+        if full.load(std::sync::atomic::Ordering::Relaxed) {
+            self.index_full(tenant_id, "approval_timeouts", request_id).await?;
+        }
+        Ok(())
     }
 
     /// Whether a decision on the request in `material` comes too late: the request timed

@@ -15,6 +15,8 @@ use contextos_contract::types::{
 };
 use contextos_gateway::upstream_drift::{description_digest, tool_digest};
 use contextos_gateway::{REVIEW_MARKER, RecoveryStrategy};
+use std::path::PathBuf;
+
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -180,6 +182,62 @@ pub fn draft(listed: &Value, tool_name: &str, adapter_id: &str, capability: Opti
         manifest["output_schema"] = output.clone();
     }
     Ok(manifest)
+}
+
+/// `ctx init-tool` arguments.
+#[derive(clap::Args)]
+pub struct Options {
+    /// The `tools/list` result: `{"tools": [...]}`, the JSON-RPC response, or an array.
+    #[arg(long, required_unless_present = "openapi", conflicts_with = "openapi")]
+    pub mcp: Option<PathBuf>,
+    /// An OpenAPI 3 document (JSON); `--tool` names the operation's `operationId`.
+    #[arg(long)]
+    pub openapi: Option<PathBuf>,
+    /// The tool's name on the MCP server, or the OpenAPI `operationId`.
+    #[arg(long)]
+    pub tool: String,
+    /// The adapter id the server is configured under in contextosd.
+    #[arg(long)]
+    pub adapter: String,
+    /// The capability's local name (default: the tool name).
+    #[arg(long)]
+    pub capability: Option<String>,
+    /// Label the draft's information flow from a preset for its tool set: github,
+    /// database or crm. Preset labels only tighten the defaults.
+    #[arg(long)]
+    pub preset: Option<String>,
+}
+
+/// `ctx init-tool`: the draft for an MCP tool, or (`--openapi`) the draft and route
+/// for an OpenAPI operation, labelled from `--preset` when given.
+pub(crate) fn run(options: Options) -> Result<Value, crate::Failure> {
+    let Options {
+        mcp,
+        openapi,
+        tool,
+        adapter,
+        capability,
+        preset,
+    } = options;
+    let path = mcp.as_ref().or(openapi.as_ref());
+    let source = crate::read(path.ok_or_else(|| crate::Failure::Usage("give --mcp or --openapi".into()))?)?;
+    let drafted = (|| {
+        let mut drafted = if openapi.is_some() {
+            crate::openapi_tool::draft(&source, &tool, &adapter, capability.as_deref())?
+        } else {
+            draft(&source, &tool, &adapter, capability.as_deref())?
+        };
+        if let Some(preset) = preset {
+            let manifest = if openapi.is_some() {
+                &mut drafted["manifest"]
+            } else {
+                &mut drafted
+            };
+            crate::flow_presets::apply(manifest, &preset, &tool)?;
+        }
+        Ok::<_, String>(drafted)
+    })();
+    drafted.map_err(crate::Failure::Usage)
 }
 
 #[cfg(test)]

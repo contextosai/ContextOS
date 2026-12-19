@@ -6,6 +6,7 @@
 
 pub mod endpoints;
 pub mod http;
+pub mod http_routes;
 pub mod mcp;
 pub mod oauth;
 pub mod remote;

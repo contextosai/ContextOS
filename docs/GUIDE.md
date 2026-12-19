@@ -1150,7 +1150,7 @@ second source, a witness, before the run counts the effect as done:
   outcome loses neither it nor its clock; while the ledger has not resolved the effect,
   `complete` still refuses; an effect the provider definitively did not apply (or that
   was never dispatched) retires its outcome (`not_applicable`) and frees its place in
-  the run's and tenant's limits (1,024 and 10,000 open outcomes). The outcome is owed
+  the run's and tenant's limits (1,024 and 9,000 open outcomes). The outcome is owed
   by one attempt at a time: a retry takes it over before it is claimed and arms it
   before anything is sent, so the earlier attempt's negative result never retires the
   retry's outcome. A dispatch that stops between recording the outcome and arming it
@@ -1392,7 +1392,25 @@ that loads still gets `notes` for what a reviewer should look at again: an effec
 tool with no `amount` or `resource_pointers`, a tool named like a destructive call
 (`delete`, `drop`, `replace`, ...) declared reversible or approved below
 `destructive`, and an effectful, non-repeatable tool with no `intent` key. contextosd
-logs the first two at startup. Adapters: MCP `2026-07-28` (stateless Streamable HTTP) or
+logs the first two at startup.
+
+For a REST API with an OpenAPI 3 document (JSON), draft one operation by its
+`operationId`:
+
+```sh
+ctx init-tool --openapi openapi.json --tool createRefund --adapter adp_payments > refund.json
+# → {"manifest": {...}, "adapter_route": {"tool": "createRefund", "method": "POST",
+#     "path": "orders/{order_id}/refunds", "query": ["notify"]}}
+```
+
+The manifest is drafted the same way, with path and query parameters and the JSON
+request body's properties as its input schema and the `200`/`201` JSON response as
+its output schema, but without upstream pins (they apply to MCP listings only). The
+HTTP method is offered only as a hint. Copy `adapter_route` into the adapter's
+`[[adapters.routes]]` (see HTTP adapter routes below). Operations a route cannot
+call are refused: header or cookie parameters, a body on `GET` or `DELETE`, a body
+that is not a JSON object, remote `$ref`s, and an `operationId` that is not a path
+segment. Adapters: MCP `2026-07-28` (stateless Streamable HTTP) or
 HTTP/JSON, HTTPS only, no redirects, credentials from your broker.
 
 Under `idempotent_retry`, the provider key (`Idempotency-Key`, MCP
@@ -1400,6 +1418,42 @@ Under `idempotent_retry`, the provider key (`Idempotency-Key`, MCP
 so runs reusing an `idempotency_key` never alias at a provider shared across runs or
 tenants; it is persisted with the operation and reused unchanged on every retry
 (operations claimed before this format keep their original `ctxos:<operation_id>` key).
+
+An HTTP adapter sends `POST {endpoint}/{protocol_tool}` with the arguments as the JSON
+body. To govern an existing REST API as it is, give a tool a route: the method, a path
+under the endpoint with `{argument}` placeholders, and the arguments to send as query
+parameters:
+
+```toml
+[[adapters]]
+id = "adp_crm"
+kind = "http"
+endpoint = "https://crm.internal/api/v3"
+
+[[adapters.routes]]
+tool = "get_customer"              # the manifest's protocol_tool
+method = "GET"
+path = "customers/{customer_id}"   # GET /api/v3/customers/cus_42?expand=orders
+
+[[adapters.routes]]
+tool = "add_note"
+method = "POST"
+path = "customers/{customer_id}/notes"
+query = ["notify"]                 # the remaining arguments are the JSON body
+```
+
+- **Placing arguments.** A path argument must be a non-empty string or an integer and is
+  encoded as one path segment, so an agent's value cannot add segments, climb out of
+  the endpoint's path or reach another host. `GET` and `DELETE` send every other
+  argument as a query parameter and no body; `POST`, `PUT` and `PATCH` send them as the
+  JSON body.
+- **Refusals.** A call whose arguments the route cannot place (a missing path
+  argument, an object where a query value is needed) is not sent (`not_dispatched`).
+  A route that is absolute, climbs (`..`), has a query or fragment, or repeats an
+  argument stops startup, as does a second route for the same tool.
+- **Everything else is unchanged.** Status mapping, `Idempotency-Key`, governance
+  headers, fallback endpoints and completion checks work as for unrouted tools; a route
+  change is classified as an adapter change in configuration review.
 
 An MCP adapter maps a finished tool result into the tool output with a selectable
 projection. `flat` (the default, for existing output schemas) puts `structuredContent`

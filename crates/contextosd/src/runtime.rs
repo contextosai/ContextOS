@@ -318,6 +318,9 @@ pub fn dispatch_setup_from_config(config: &crate::Config) -> Result<Option<Dispa
             None | Some(crate::config::ResultProjectionConfig::Flat) => ResultProjection::Flat,
             Some(crate::config::ResultProjectionConfig::McpResultV1) => ResultProjection::McpResultV1,
         };
+        if adapter.kind != crate::config::AdapterKind::Http && !adapter.routes.is_empty() {
+            return Err(format!("{}: routes apply only to http adapters", adapter.id));
+        }
         if adapter.kind != crate::config::AdapterKind::Mcp && adapter.result_projection.is_some() {
             return Err(format!(
                 "{}: result_projection applies only to mcp adapters",
@@ -334,7 +337,8 @@ pub fn dispatch_setup_from_config(config: &crate::Config) -> Result<Option<Dispa
             crate::config::AdapterKind::Http => Arc::new(
                 HttpAdapter::new(&adapter.endpoint, policy.clone(), broker)
                     .and_then(|a| a.with_fallback_endpoints(&adapter.fallback_endpoints))
-                    .map_err(|e| format!("{}: {e}", adapter.id))?,
+                    .map_err(|e| format!("{}: {e}", adapter.id))?
+                    .with_routes(adapter.http_routes()?),
             ),
         };
         adapters.push((adapter.id.clone(), built));
