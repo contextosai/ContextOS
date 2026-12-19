@@ -603,6 +603,17 @@ masking, ordering and retries are the same in every format:
 | `splunk_hec` | `https://splunk:8088/services/collector/event` | an HEC token | one HEC event per entry (`time` from `emitted_at`, `sourcetype` `contextos:audit`) |
 | `datadog` | `https://http-intake.logs.datadoghq.com/api/v2/logs` (your site) | an API key | a log per entry, tagged `tenant`, `kind`, `sink` |
 | `elastic_bulk` | `https://es:9200/contextos-audit/_bulk` | an API key (`id:key`, base64) | `create` actions with `_id` `<tenant>:<sequence>` |
+| `otlp_logs` | an OpenTelemetry collector, `https://otel-collector:4318/v1/logs` | a bearer token, if the collector wants one | one OTLP log record per entry: the entry as its body, `contextos.tenant_id`, `contextos.audit.kind` and `contextos.audit.sequence` attributes |
+| `cef` | a collector that accepts newline-delimited text over HTTPS | a bearer token, if it wants one | one ArcSight CEF line per entry: the kind as signature id and name, tenant in `cs1`, sequence in `cn1`, `rt` from `emitted_at`, the entry in `msg` |
+
+`otlp_logs` and `cef` set a severity from the kind: revocations, break-glass grants,
+tripped breakers, full indexes, failed audit verification and conflicting facts are
+high (CEF 8, OpenTelemetry `ERROR`), refusals, quarantines and timeouts are warnings
+(6, `WARN`), the rest informational (3, `INFO`). Through an OpenTelemetry collector the
+same records reach any logs backend, including those that store OCSF. There is no
+native OCSF format: its API Activity class requires cloud, source endpoint and
+threat-intelligence attributes that an audit entry does not have, and ContextOS does
+not invent them.
 
 ```toml
 [[audit_sinks]]

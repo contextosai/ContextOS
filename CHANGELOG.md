@@ -15,6 +15,9 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Audit sinks can send OpenTelemetry logs (`format = "otlp_logs"`, OTLP/HTTP JSON for a
+  collector's `/v1/logs`) and ArcSight CEF lines (`format = "cef"`), with a severity
+  derived from each entry's kind. Both take an optional bearer token.
 - HTTP adapters can call an existing REST API as it is. `[[adapters.routes]]` gives
   a tool its method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), a path under the
   endpoint with `{argument}` placeholders, each encoded as one segment, and the
