@@ -40,6 +40,10 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- Audit signing through Vault Transit survives an expiring token.
+  `[audit.kms] token_file` reads a token a Vault Agent keeps current, and
+  `renew_token = true` renews the token at half its TTL. Brief Vault outages and 5xx
+  answers are retried instead of failing the append.
 - Tower's fleet kill switch reaches runtimes that are down when it is used. Changes
   went to sources one at a time with no retry, so an unreachable runtime stayed
   unrevoked until someone noticed. Revocations and restores (including two-person
