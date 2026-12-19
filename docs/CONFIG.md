@@ -83,6 +83,8 @@ One tool's request on an HTTP adapter's provider.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `agent_ids` | array of string | unset | The agent ids this key is issued for (see `agent_binding`). |
+| `expires_at` | string | unset | RFC 3339 time after which the key no longer authenticates. |
+| `key_id` | string | unset | How listings, revocations and audit records name the key (unique). |
 | `key_sha256` | string | required | `sha256:<hex>` of the raw key. |
 | `principal_id` | string | required | Principal the key authenticates. |
 | `scopes` | array of string | required | API scopes granted, such as `admit`, `dispatch` or `audit:read`. |

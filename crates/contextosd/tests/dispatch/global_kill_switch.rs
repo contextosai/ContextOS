@@ -50,6 +50,8 @@ async fn a_global_revocation_stops_every_tenant_until_restored() {
                 principal_id: principal.into(),
                 scopes: vec!["control".into()],
                 agent_ids: None,
+                key_id: None,
+                expires_at: None,
             });
         }
     })
@@ -111,6 +113,8 @@ async fn only_named_releasers_may_lift_a_quarantine() {
             principal_id: "svc_other_ops".into(),
             scopes: vec!["control".into()],
             agent_ids: None,
+            key_id: None,
+            expires_at: None,
         });
     })
     .await;

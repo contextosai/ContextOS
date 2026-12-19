@@ -15,6 +15,10 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- API keys have a lifecycle. `key_id` names a key and `expires_at` ends it.
+  `GET /v1/api-keys` lists keys with their status, and `POST /v1/api-keys/revoke`
+  revokes a leaked key on every replica within seconds, without a restart, recorded
+  as `api_key_revoked` and sent to revocation webhooks.
 - HTTP adapters can call an existing REST API as it is. `[[adapters.routes]]` gives
   a tool its method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), a path under the
   endpoint with `{argument}` placeholders, each encoded as one segment, and the
