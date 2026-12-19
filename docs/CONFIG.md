@@ -516,6 +516,7 @@ One `[[guards.usage_ceilings]]` entry.
 | `limit` | integer | required |  |
 | `per` | `"agent"` \| `"tenant"` | required |  |
 | `resource` | `"tokens"` \| `"cost_cents"` | required |  |
+| `warn_at_percent` | integer | unset | Share of the limit (1 to 99 percent) at which `usage_ceiling_near` is recorded once per window; 80 when unset. |
 | `window_seconds` | integer | required | 60 seconds to 31 days. |
 
 ## `[identity]`
@@ -566,7 +567,7 @@ A principal in one tenant. Principal ids come from each tenant's own credentials
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `events` | array of `"escalation"` \| `"circuit_breaker"` \| `"revocation"` \| `"break_glass"` \| `"quarantine"` \| `"approval_timeout"` | `["escalation"]` | Which events this webhook receives: `escalation`, `circuit_breaker`, `revocation`, `break_glass`, `quarantine`, `approval_timeout`. Aged holds go to a guarantee's `owner_route` webhook regardless. |
+| `events` | array of `"escalation"` \| `"circuit_breaker"` \| `"revocation"` \| `"break_glass"` \| `"quarantine"` \| `"approval_timeout"` \| `"usage_ceiling"` | `["escalation"]` | Which events this webhook receives: `escalation`, `circuit_breaker`, `revocation`, `break_glass`, `quarantine`, `approval_timeout`. Aged holds go to a guarantee's `owner_route` webhook regardless. |
 | `id` | string | required | Webhook id, which guarantees name in `owner_route` and metrics label. |
 | `link_template` | string | unset | Link to the decision, with `{escalation_id}`, `{run_id}` and `{tenant_id}` replaced (for example your Tower URL). |
 | `max_attempts` | integer | `12` | Attempts per event before it is given up (logged and counted). |

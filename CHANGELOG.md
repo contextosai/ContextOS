@@ -15,6 +15,9 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Usage ceilings warn before they refuse. The first reservation in a window that
+  reaches a ceiling's `warn_at_percent` (80 by default) records `usage_ceiling_near`
+  in the audit chain, and webhooks can subscribe to it with the `usage_ceiling` event.
 - The Helm chart shuts pods down without stranding tool calls: a preStop sleep
   while the pod leaves endpoints, then a grace period that covers the server's
   drain (`shutdown.*`; the chart refuses a shorter one). It also creates a
