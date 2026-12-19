@@ -15,6 +15,10 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Tower tracks agent governance findings. Each finding has a status, a first-seen
+  time and an owner (`POST /api/findings/assign`), and each change is journaled
+  (opened, escalated, reopened, resolved as cleared or waived). Risk alerts now send
+  agent findings as well as coding-agent ones.
 - Usage ceilings warn before they refuse. The first reservation in a window that
   reaches a ceiling's `warn_at_percent` (80 by default) records `usage_ceiling_near`
   in the audit chain, and webhooks can subscribe to it with the `usage_ceiling` event.

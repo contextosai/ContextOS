@@ -10,7 +10,8 @@
 //! | `PUT /api/agents/{key}/declaration` | owner (team) or risk | declare owner, purpose, risk tier, models (a new agent at `proposed`) |
 //! | `POST /api/agents/{key}/lifecycle`, `GET /api/lifecycle-requests`, `POST /api/lifecycle-requests/{id}/approve\|reject\|cancel` | owner or risk; approve and reject: risk, not the requester (approve: nor the owner) | lifecycle changes ([`crate::ops::lifecycle`]) |
 //! | `POST /api/agents/{key}/review` | risk (not the declarer) | record a risk review of the current authority |
-//! | `GET /api/findings` | viewer | findings, most severe first |
+//! | `GET /api/findings` | viewer | findings, most severe first, with status, first seen and owner |
+//! | `POST /api/findings/assign` | operator or risk | record a finding's owner (`{"id", "owner"}`) |
 //! | `GET /api/anomalies` | viewer | behaviour against each agent's own baseline |
 //! | `GET /api/runs` | viewer | recent runs across the fleet |
 //! | `GET /api/runs/{source}/{run}/evidence` | viewer | a run's evidence, fetched from its runtime (journalled) |
@@ -291,6 +292,7 @@ where
         .route("/api/agents/{key}/review", post(decisions::review::<S, L>))
         .route("/api/agents/{key}/assess", post(intelligence::assess::<S, L>))
         .route("/api/findings", get(inventory::findings::<S, L>))
+        .route("/api/findings/assign", post(crate::finding_ledger::assign::<S, L>))
         .route("/api/anomalies", get(inventory::anomalies::<S, L>))
         .route("/api/anomalies/brief", post(intelligence::brief::<S, L>))
         .route("/api/runs", get(inventory::runs::<S, L>))
