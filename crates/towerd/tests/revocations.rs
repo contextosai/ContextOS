@@ -343,3 +343,70 @@ async fn a_request_can_be_withdrawn_and_one_person_restore_can_be_configured() {
     assert_eq!((status, &done["results"][0]["ok"]), (200, &json!(true)), "{done}");
     assert_eq!(runtime_revoked(&rt).await, Vec::<Value>::new());
 }
+
+/// A runtime that cannot be reached when the kill switch is used is queued and
+/// reached as soon as it is back, without anyone using the kill switch again.
+#[tokio::test]
+async fn a_kill_switch_change_reaches_a_runtime_that_was_down() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let rt = runtime().await;
+    // In front of the runtime: reads pass, changes fail while it is "down".
+    let down = Arc::new(AtomicBool::new(false));
+    let proxy = {
+        let (rt, down) = (rt.clone(), down.clone());
+        axum::Router::new().fallback(move |request: axum::extract::Request| {
+            let (rt, down) = (rt.clone(), down.clone());
+            async move {
+                let (parts, body) = request.into_parts();
+                if parts.method == axum::http::Method::POST && down.load(Ordering::SeqCst) {
+                    return (axum::http::StatusCode::SERVICE_UNAVAILABLE, String::new());
+                }
+                let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+                let mut forwarded = reqwest::Client::new()
+                    .request(parts.method.clone(), format!("{rt}{}", parts.uri))
+                    .body(body.to_vec());
+                for (name, value) in &parts.headers {
+                    if name != "host" {
+                        forwarded = forwarded.header(name, value);
+                    }
+                }
+                let answer = forwarded.send().await.unwrap();
+                let status = axum::http::StatusCode::from_u16(answer.status().as_u16()).unwrap();
+                (status, answer.text().await.unwrap())
+            }
+        })
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, proxy).await.unwrap() });
+    let (base, tower) = tower(&format!("http://{addr}"), "").await;
+
+    down.store(true, Ordering::SeqCst);
+    let (status, body) = call(
+        &base,
+        "POST",
+        "/api/fleet/revoke",
+        "oncall-a",
+        Some(json!({"kind": "capability", "target": TARGET, "reason": "INC-9: refunds misfiring"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["results"][0]["ok"], false);
+    assert_eq!(body["results"][0]["queued"], true);
+    let (_, queued) = call(&base, "GET", "/api/revocations/pending", "viewer", None).await;
+    assert_eq!(queued["pending"].as_array().unwrap().len(), 1, "{queued}");
+    assert_eq!(runtime_revoked(&rt).await.len(), 0);
+
+    // Still down: the retry waits out its backoff and keeps the item.
+    assert_eq!(towerd::revocation_outbox::retry_due(&tower).await.unwrap(), 0);
+
+    // Back up, and due: the retry delivers it and clears the queue.
+    down.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(towerd::revocation_outbox::retry_due(&tower).await.unwrap(), 1);
+    let revoked = runtime_revoked(&rt).await;
+    assert_eq!(revoked.len(), 1, "{revoked:?}");
+    assert_eq!(revoked[0]["target"], TARGET);
+    let (_, queued) = call(&base, "GET", "/api/revocations/pending", "viewer", None).await;
+    assert_eq!(queued["pending"], json!([]));
+}

@@ -7,6 +7,15 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- Tower's fleet kill switch reaches runtimes that are down when it is used. Changes
+  went to sources one at a time with no retry, so an unreachable runtime stayed
+  unrevoked until someone noticed. Revocations and restores (including two-person
+  restores and lifecycle suspensions) now go to every source at once; a source
+  that does not confirm is queued in a durable outbox and retried with backoff
+  until it does. `GET /api/revocations/pending` lists what has not arrived.
+
+### Fixed
+
 - A tool call is no longer cancelled with its request. When the request timeout
   fired, the client disconnected or the server shut down mid-call, the dispatch
   stopped between sending the call and recording the provider's answer, which left

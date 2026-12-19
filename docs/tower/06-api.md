@@ -476,9 +476,28 @@ t -X POST $TOWER/api/fleet/revoke -d '{"kind": "agent", "target": "agt_support",
 ```
 
 `kind`: `agent`, `capability`, `pack`, `adapter`, `principal`, `user`, `delegation`.
-Applies to every source with a control key (or the listed `sources`), each through its
-own `POST /v1/revocations`. Journal: `fleet_revoked` / `fleet_restored`, written before
-any runtime is called.
+Applies to every source with a control key (or the listed `sources`), all at once, each
+through its own `POST /v1/revocations`. Journal: `fleet_revoked` / `fleet_restored`,
+written before any runtime is called.
+
+A source that does not confirm (unreachable, timing out or answering with an error)
+gets `"ok": false, "queued": true`: the change waits in a durable outbox in Tower's
+store, and every replica retries it every 5 seconds, backing off to 5 minutes, until
+the runtime confirms. Revoking and restoring are idempotent at the runtime, so
+retries are safe. A later change for the same kind, target and source replaces the
+queued one, so a restore never overtakes the revocation it followed. Two-person
+restores and lifecycle suspensions are queued the same way.
+
+### `GET /api/revocations/pending` (viewer)
+
+```sh
+t $TOWER/api/revocations/pending
+# → {"pending": [{"source": "acme-support-us", "revoke": true, "kind": "agent",
+#     "target": "agt_support", "reason": "…", "queued_at": "…", "attempts": 3,
+#     "retry_after": 1766140000, "last_error": "…"}]}
+```
+
+Kill-switch changes not yet confirmed by a runtime, oldest first, at most 400.
 
 ### `GET /api/compliance`, `POST /api/compliance/report` (viewer)
 

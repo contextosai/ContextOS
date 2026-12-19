@@ -56,6 +56,7 @@ async fn main() {
             tower.spawn_journal_recovery();
             tower.spawn_sso();
             towerd::endpoint_alerts::spawn(&tower).unwrap_or_else(|e| fail(e));
+            towerd::revocation_outbox::spawn(&tower);
             api::router(tower)
         }
         StoreConfig::Postgres {
@@ -77,6 +78,7 @@ async fn main() {
             tower.spawn_journal_recovery();
             tower.spawn_sso();
             towerd::endpoint_alerts::spawn(&tower).unwrap_or_else(|e| fail(e));
+            towerd::revocation_outbox::spawn(&tower);
             api::router(tower)
         }
     };
