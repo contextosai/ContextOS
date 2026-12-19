@@ -27,6 +27,7 @@ come only from the replica leading the sweep.
 | `contextos_governance_sweep_completed_timestamp_seconds` | gauge | none | When the last full governance sweep completed. |
 | `contextos_http_request_duration_ms` | histogram | `route` | Request latency in milliseconds. |
 | `contextos_http_requests_total` | counter | `route`, `status` | HTTP requests by route and status. |
+| `contextos_index_fill_ratio` | gauge | `index` | Entries in the fullest tenant's capped index over its cap (leader only). |
 | `contextos_notifications_total` | counter | `webhook`, `outcome` | Escalation notification attempts by webhook and outcome. |
 | `contextos_pack_intent_mismatches_total` | counter | `mode` | Runs whose intent their Context Pack's rules do not name, by mode. |
 | `contextos_replicas` | gauge | none | Live replicas sharing tenant limits. |

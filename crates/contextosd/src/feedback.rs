@@ -13,8 +13,10 @@ use contextos_store::{DocKey, DocKind, DocumentStore, StoreError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// Open feedback records per tenant at most.
-pub const MAX_OPEN: usize = 10_000;
+/// Open feedback records per tenant at most. 9 000 leaves the index document (one value per entry, plus its own fields) inside
+/// the store's 10 000-value limit, so a full index refuses an entry instead of failing
+/// the write.
+pub const MAX_OPEN: usize = 9_000;
 
 pub const KINDS: [&str; 3] = ["correction", "override", "approval_verdict"];
 pub const SURFACES: [&str; 8] = [
@@ -198,4 +200,16 @@ pub async fn open_ids<S: DocumentStore>(store: &S, tenant_id: &str) -> Result<Ve
         .iter()
         .filter_map(|v| v.as_str().map(str::to_owned))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    /// A full open index is still one storable document, so it refuses with `Full`
+    /// instead of failing the write.
+    #[test]
+    fn a_full_open_index_fits_one_document() {
+        let ids: Vec<String> = (0..super::MAX_OPEN).map(|i| format!("fb_{i:064}")).collect();
+        let full = serde_json::json!({"ids": ids});
+        assert!(contextos_contract::canonical::canonicalize(&full).is_ok());
+    }
 }

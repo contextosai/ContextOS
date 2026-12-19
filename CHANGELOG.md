@@ -43,6 +43,13 @@ minor versions may break APIs and every break is listed.
   restores and lifecycle suspensions) now go to every source at once; a source
   that does not confirm is queued in a durable outbox and retried with backoff
   until it does. `GET /api/revocations/pending` lists what has not arrived.
+- Capped per-tenant indexes no longer fail or drop entries silently. The caps on open
+  escalations, approval requests watched for a timeout, open outcomes and open
+  feedback were 10 000, which their index document could never hold, so writes
+  failed with a resource-limit error as an index neared its cap. They are 9 000 now.
+  An escalation or approval timeout that a full index cannot track is recorded as
+  `index_full` in the tenant's audit chain. `contextos_index_fill_ratio{index}` and
+  the `ContextOSIndexNearCap` alert warn at 80%.
 - The PostgreSQL store survives a failover and bounds its waits. Reads retry twice
   after a lost connection; writes are never retried, so a change cannot apply
   twice. Pooled connections now wait at most `acquire_timeout_ms` (default 3 s,
