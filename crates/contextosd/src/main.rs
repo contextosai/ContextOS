@@ -2,6 +2,7 @@
 //! `contextosd --pin-mcp-tools <path>`, `contextosd --mcp-stdio <url>` or
 //! `contextosd --version`
 
+use contextosd::store_metrics::Measured;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -201,8 +202,8 @@ async fn main() {
             tracing::warn!("using in-memory store: state is lost on restart");
             let state = build_state(
                 &config,
-                Arc::new(MemoryStore::new()),
-                MemoryLog::new(),
+                Arc::new(Measured(Arc::new(MemoryStore::new()))),
+                Measured(Arc::new(MemoryLog::new())),
                 signer,
                 packs,
                 dispatch,
@@ -237,8 +238,16 @@ async fn main() {
                 });
             }
             let store = Arc::new(store);
-            let state = build_state(&config, store.clone(), (*store).clone(), signer, packs, dispatch)
-                .unwrap_or_else(|e| fail(e));
+            tokio::spawn(contextosd::store_metrics::sample_pool(store.clone()));
+            let state = build_state(
+                &config,
+                Arc::new(Measured(store.clone())),
+                Measured(store),
+                signer,
+                packs,
+                dispatch,
+            )
+            .unwrap_or_else(|e| fail(e));
             bind_packs(&state).await;
             (router(state.clone(), timeout), state.in_flight.clone())
         }

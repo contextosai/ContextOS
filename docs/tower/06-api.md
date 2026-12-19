@@ -224,9 +224,23 @@ matches the findings. Journal: `access_review_attested`.
   "detail": "Its authority requires contextos.durable-delegated+contextos.enterprise; runtime acme-support-eu does not declare: authority.revocation, …",
   "remediation": "Enable the controls on that runtime (and record conformance evidence), or narrow the agent's capabilities.",
   "evidence": {"source": "acme-support-eu", "missing": ["…"], "required_profile": "…"},
-  "waiver": null
+  "waiver": null,
+  "status": "open", "first_seen": "2026-12-19T10:00:00Z", "owner": "maya"
 }]}
 ```
+
+Findings are computed when read; every minute Tower records how each one changes in
+its journal: `agent_finding_opened`, `agent_finding_escalated` (more severe),
+`agent_finding_reopened`, and `agent_finding_resolved` with `resolution` `cleared` or
+`waived`. `status` is `open` or `resolved` (a waived finding is resolved), and
+resolved findings are kept for 30 days. Risk alerts (`[[endpoints.alerts]]`) send the
+openings, escalations and reopenings.
+
+### `POST /api/findings/assign` (operator or risk)
+
+`{"id": "<finding id>", "owner": "maya"}` records who works the finding
+(`agent_finding_assigned`). The id is in the body because finding ids name agents
+(`tenant/agent`).
 
 ### `GET /api/anomalies`
 

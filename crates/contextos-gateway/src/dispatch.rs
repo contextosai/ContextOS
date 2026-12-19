@@ -318,6 +318,18 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 "The arguments do not match the capability's input schema.",
             ));
         }
+        let tool_call = envelope["tool_call_id"].as_str().unwrap_or_default();
+        let (scanned, refused) = self
+            .scan_arguments(admission, manifest, tool_call, &envelope["args"], p.check)
+            .await?;
+        p.report.audit_sequences.extend(scanned);
+        if refused {
+            return Ok(p.stop(
+                "blocked",
+                vec!["secret_in_arguments".into()],
+                "The arguments carry a credential or card number; it was not sent.",
+            ));
+        }
         let mut evidence_refs = Vec::new();
         for evidence_ref in envelope["evidence_refs"].as_array().into_iter().flatten() {
             match admission.evidence.get(evidence_ref.as_str().unwrap_or_default()) {

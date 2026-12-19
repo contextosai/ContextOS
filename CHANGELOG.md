@@ -18,6 +18,26 @@ minor versions may break APIs and every break is listed.
 - HTTP adapter routes can send arguments as request headers
   (`headers = { "X-Region" = "region" }`). Credential and gateway headers cannot be
   mapped.
+- Built-in secret scanning (`[guards.secret_scan]`) catches private keys, cloud and
+  SaaS tokens, JWTs and card numbers. In tool-call arguments it is audited by default,
+  or refused before sending with `arguments = "block"`. In tool output it is redacted
+  with `results = "redact"`.
+- Tower tracks agent governance findings. Each finding has a status, a first-seen
+  time and an owner (`POST /api/findings/assign`), and each change is journaled
+  (opened, escalated, reopened, resolved as cleared or waived). Risk alerts now send
+  agent findings as well as coding-agent ones.
+- Adapter credentials. `[adapters.credential]` reads a secret from an environment
+  variable or from a file that rotates, and sends it in any header as `bearer`,
+  `basic` or `raw`, for API-key headers. `capability_credentials` gives single
+  capabilities their own credential.
+- Tower serves `GET /readyz` and `GET /metrics`. It also bounds each request by
+  `[server] request_timeout_ms` (504) and refuses requests past
+  `max_concurrent_requests` with 503 and `Retry-After`.
+- Metrics for the dependencies governed calls wait on:
+  `contextos_store_operation_duration_seconds{operation,outcome}` for the store and
+  audit log, `contextos_kms_sign_total{outcome}`, `contextos_store_pool_connections{state}`
+  and `contextos_leader`. New alerts `ContextOSAuditSigningFailing`,
+  `ContextOSStoreErrors` and `ContextOSNoLeader` come with runbook entries.
 - API keys have a lifecycle. `key_id` names a key and `expires_at` ends it.
   `GET /v1/api-keys` lists keys with their status, and `POST /v1/api-keys/revoke`
   revokes a leaked key on every replica within seconds, without a restart, recorded

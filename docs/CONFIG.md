@@ -274,6 +274,7 @@ Guards on agent behaviour.
 | `require_user_role` | boolean | unset | Refuse runs whose user claims carry no `role`, so policy never evaluates a role nobody asserted (the reference compiler defaults it; see the threat model). Unset: on in production, off in development. |
 | `required_release_refs` | array of string | unset | Release artifact types every run's execution contract must pin in `release_refs` (e.g. `["model_profile", "evaluator_suite"]`), so each decision records which model and evaluators produced it. Unset: `model_profile` and `evaluator_suite` in production, none in development; `[]` opts out explicitly. |
 | `risk_tiers` | table | unset | What each capability's risk tier (`low`, `limited`, `high`, `prohibited`) needs: allow, an approval of the exact action, or refusal; unclassified capabilities count as `high` (see `contextos_gateway::risk_tiers`). Unset: off. |
+| `secret_scan` | table | see below | Built-in secret scanning of arguments and tool results (see `contextos_gateway::content_scan`). |
 | `trust_supplied_memory` | boolean | `false` | Admit recalled memory (`deps.promoted_memory`) that no memory-governance service can verify. Without `[providers.memory]`, production refuses such memory unless this is set; with it, every item is verified against promoted state regardless. |
 | `usage_ceilings` | array of tables | unset | Model tokens or spend per agent or tenant per window, shared by every run (see `contextos_gateway::usage_ceilings`). Empty: none. |
 | `user_binding` | `"required"` \| `"observe"` \| `"off"` | unset | Whether a run's declared user must be the user its caller's delegated token acts for (`required`, `observe`, `off`; see `user_binding`). Unset: `observe`. |
@@ -522,6 +523,15 @@ One `[[guards.release_evaluations.rules]]` entry.
 | `low` | `"allow"` \| `"refuse"` \| `"approval"` | `"allow"` | What a tier needs. |
 | `mode` | `"enforce"` \| `"observe"` | `"enforce"` |  |
 | `unclassified` | `"low"` \| `"limited"` \| `"high"` \| `"prohibited"` | `"high"` | The tier of a capability neither its manifest nor `capabilities` classifies. |
+
+### `[guards.secret_scan]`
+
+`[guards.secret_scan]`: credentials and card numbers in what agents send and receive.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `arguments` | `"off"` \| `"observe"` \| `"block"` | `"observe"` | `observe` (default) audits a call whose arguments carry a secret (`secrets_in_arguments`); `block` also refuses it (`secret_in_arguments`); `off`. |
+| `results` | `"off"` \| `"redact"` | `"off"` | `redact` replaces secrets in tool output with `"[redacted]"` before the agent sees it; `off` (default) leaves output to `[providers.result_screening]`. |
 
 ### `[[guards.usage_ceilings]]`
 

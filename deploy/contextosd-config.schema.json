@@ -246,6 +246,15 @@
       ],
       "type": "object"
     },
+    "ArgumentScanMode": {
+      "description": "How arguments are scanned for secrets.",
+      "enum": [
+        "off",
+        "observe",
+        "block"
+      ],
+      "type": "string"
+    },
     "AuditConfig": {
       "additionalProperties": false,
       "properties": {
@@ -1364,6 +1373,14 @@
           "default": null,
           "description": "What each capability's risk tier (`low`, `limited`, `high`, `prohibited`) needs: allow, an approval of the exact action, or refusal; unclassified capabilities count as `high` (see `contextos_gateway::risk_tiers`). Unset: off."
         },
+        "secret_scan": {
+          "$ref": "#/$defs/SecretScanConfig",
+          "default": {
+            "arguments": "observe",
+            "results": "off"
+          },
+          "description": "Built-in secret scanning of arguments and tool results (see `contextos_gateway::content_scan`)."
+        },
         "trust_supplied_memory": {
           "default": false,
           "description": "Admit recalled memory (`deps.promoted_memory`) that no memory-governance service can verify. Without `[providers.memory]`, production refuses such memory unless this is set; with it, every item is verified against promoted state regardless.",
@@ -2184,6 +2201,14 @@
       ],
       "type": "string"
     },
+    "ResultScanMode": {
+      "description": "How tool output is scanned for secrets.",
+      "enum": [
+        "off",
+        "redact"
+      ],
+      "type": "string"
+    },
     "ResultSchemaConfig": {
       "additionalProperties": false,
       "description": "One registered result schema.",
@@ -2314,6 +2339,23 @@
         "policy_floor",
         "safety_floor"
       ],
+      "type": "object"
+    },
+    "SecretScanConfig": {
+      "additionalProperties": false,
+      "description": "`[guards.secret_scan]`: credentials and card numbers in what agents send and receive.",
+      "properties": {
+        "arguments": {
+          "$ref": "#/$defs/ArgumentScanMode",
+          "default": "observe",
+          "description": "`observe` (default) audits a call whose arguments carry a secret (`secrets_in_arguments`); `block` also refuses it (`secret_in_arguments`); `off`."
+        },
+        "results": {
+          "$ref": "#/$defs/ResultScanMode",
+          "default": "off",
+          "description": "`redact` replaces secrets in tool output with `\"[redacted]\"` before the agent sees it; `off` (default) leaves output to `[providers.result_screening]`."
+        }
+      },
       "type": "object"
     },
     "ServerConfig": {
@@ -3248,6 +3290,10 @@
         "require_user_role": null,
         "required_release_refs": null,
         "risk_tiers": null,
+        "secret_scan": {
+          "arguments": "observe",
+          "results": "off"
+        },
         "trust_supplied_memory": false,
         "user_binding": null
       },
