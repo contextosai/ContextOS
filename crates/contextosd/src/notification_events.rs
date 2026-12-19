@@ -25,6 +25,8 @@ pub enum NotifyEvent {
     Quarantine,
     /// `approval_timed_out`: an approval was not decided in time.
     ApprovalTimeout,
+    /// `usage_ceiling_near`: a usage ceiling reached its warning level this window.
+    UsageCeiling,
 }
 
 pub fn default_events() -> Vec<NotifyEvent> {
@@ -80,6 +82,19 @@ fn operational(kind: &str) -> Option<(NotifyEvent, &'static [&'static str])> {
                 "on_timeout",
             ],
         ),
+        "usage_ceiling_near" => (
+            NotifyEvent::UsageCeiling,
+            &[
+                "ceiling_id",
+                "per",
+                "agent_id",
+                "resource",
+                "limit",
+                "used",
+                "warn_at_percent",
+                "window_ends_unix",
+            ],
+        ),
         _ => return None,
     })
 }
@@ -101,6 +116,7 @@ pub fn event(entry: &Value, events: &[NotifyEvent]) -> Option<Value> {
         }
     }
     let subject = [
+        "ceiling_id",
         "breaker_id",
         "target",
         "grant_id",
@@ -154,6 +170,14 @@ mod tests {
         let e = event(&revoked, &[NotifyEvent::Revocation]).unwrap();
         assert_eq!(e["type"], "io.contextos.revocation");
         assert!(e["data"].get("reason").is_none());
+
+        let near = json!({"kind": "usage_ceiling_near", "tenant_id": "t1", "sequence": 12,
+            "payload": {"ceiling_id": "agent-tokens", "per": "agent", "agent_id": "agt_1", "resource": "tokens",
+                "limit": 100, "used": 80, "warn_at_percent": 80, "window_ends_unix": 1_766_188_800_u64}});
+        let e = event(&near, &[NotifyEvent::UsageCeiling]).unwrap();
+        assert_eq!(e["type"], "io.contextos.usage.ceiling.near");
+        assert_eq!(e["subject"], "agent-tokens");
+        assert_eq!(e["data"]["used"], 80);
         assert!(
             event(
                 &json!({"kind": "run_admitted", "tenant_id": "t1", "payload": {}}),

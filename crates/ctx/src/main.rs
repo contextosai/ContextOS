@@ -31,6 +31,7 @@ mod incident;
 mod init_tool;
 mod inspect;
 mod inventory;
+mod openapi_tool;
 mod pack_build;
 mod pack_sign;
 mod pack_tests;
@@ -519,20 +520,7 @@ fn run(command: Command) -> Result<Value, Failure> {
         Command::Coverage(options) => coverage::run(options),
         Command::EvaluationSign(options) => evaluation_sign::run(options),
         Command::WorkloadSign(options) => workload_sign::run(options),
-        Command::InitTool {
-            mcp,
-            tool,
-            adapter,
-            capability,
-            preset,
-        } => {
-            let mut draft =
-                init_tool::draft(&read(&mcp)?, &tool, &adapter, capability.as_deref()).map_err(Failure::Usage)?;
-            if let Some(preset) = preset {
-                flow_presets::apply(&mut draft, &preset, &tool).map_err(Failure::Usage)?;
-            }
-            Ok(draft)
-        }
+        Command::InitTool(options) => init_tool::run(options),
         Command::Profiles => Ok(serde_json::to_value(&*STANDARD_PROFILE_REGISTRY).unwrap_or(Value::Null)),
         Command::PackSign {
             pack,

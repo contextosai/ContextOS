@@ -61,24 +61,9 @@ pub enum Command {
     /// (for example `npx @modelcontextprotocol/inspector --cli <server> --method tools/list`).
     /// Copies the tool's schemas and upstream pins; every decision is left as a
     /// `REVIEW:` field that `ctx manifest` and contextosd refuse until a person fills it.
-    InitTool {
-        /// The `tools/list` result: `{"tools": [...]}`, the JSON-RPC response, or an array.
-        #[arg(long)]
-        mcp: PathBuf,
-        /// The tool's name on the MCP server.
-        #[arg(long)]
-        tool: String,
-        /// The adapter id the server is configured under in contextosd.
-        #[arg(long)]
-        adapter: String,
-        /// The capability's local name (default: the tool name).
-        #[arg(long)]
-        capability: Option<String>,
-        /// Label the draft's information flow from a preset for its tool set: github,
-        /// database or crm. Preset labels only tighten the defaults.
-        #[arg(long)]
-        preset: Option<String>,
-    },
+    /// With `--openapi`, drafts one operation of an OpenAPI 3 document instead and
+    /// prints `{"manifest", "adapter_route"}`, the route for `[[adapters.routes]]`.
+    InitTool(crate::init_tool::Options),
     /// Print the standard profile registry.
     Profiles,
     /// Hash an API key for the server configuration (reads the key from stdin).

@@ -628,6 +628,17 @@ masking, ordering and retries are the same in every format:
 | `splunk_hec` | `https://splunk:8088/services/collector/event` | an HEC token | one HEC event per entry (`time` from `emitted_at`, `sourcetype` `contextos:audit`) |
 | `datadog` | `https://http-intake.logs.datadoghq.com/api/v2/logs` (your site) | an API key | a log per entry, tagged `tenant`, `kind`, `sink` |
 | `elastic_bulk` | `https://es:9200/contextos-audit/_bulk` | an API key (`id:key`, base64) | `create` actions with `_id` `<tenant>:<sequence>` |
+| `otlp_logs` | an OpenTelemetry collector, `https://otel-collector:4318/v1/logs` | a bearer token, if the collector wants one | one OTLP log record per entry: the entry as its body, `contextos.tenant_id`, `contextos.audit.kind` and `contextos.audit.sequence` attributes |
+| `cef` | a collector that accepts newline-delimited text over HTTPS | a bearer token, if it wants one | one ArcSight CEF line per entry: the kind as signature id and name, tenant in `cs1`, sequence in `cn1`, `rt` from `emitted_at`, the entry in `msg` |
+
+`otlp_logs` and `cef` set a severity from the kind: revocations, break-glass grants,
+tripped breakers, full indexes, failed audit verification and conflicting facts are
+high (CEF 8, OpenTelemetry `ERROR`), refusals, quarantines and timeouts are warnings
+(6, `WARN`), the rest informational (3, `INFO`). Through an OpenTelemetry collector the
+same records reach any logs backend, including those that store OCSF. There is no
+native OCSF format: its API Activity class requires cloud, source endpoint and
+threat-intelligence attributes that an audit entry does not have, and ContextOS does
+not invent them.
 
 ```toml
 [[audit_sinks]]
@@ -1406,7 +1417,25 @@ that loads still gets `notes` for what a reviewer should look at again: an effec
 tool with no `amount` or `resource_pointers`, a tool named like a destructive call
 (`delete`, `drop`, `replace`, ...) declared reversible or approved below
 `destructive`, and an effectful, non-repeatable tool with no `intent` key. contextosd
-logs the first two at startup. Adapters: MCP `2026-07-28` (stateless Streamable HTTP) or
+logs the first two at startup.
+
+For a REST API with an OpenAPI 3 document (JSON), draft one operation by its
+`operationId`:
+
+```sh
+ctx init-tool --openapi openapi.json --tool createRefund --adapter adp_payments > refund.json
+# → {"manifest": {...}, "adapter_route": {"tool": "createRefund", "method": "POST",
+#     "path": "orders/{order_id}/refunds", "query": ["notify"]}}
+```
+
+The manifest is drafted the same way, with path and query parameters and the JSON
+request body's properties as its input schema and the `200`/`201` JSON response as
+its output schema, but without upstream pins (they apply to MCP listings only). The
+HTTP method is offered only as a hint. Copy `adapter_route` into the adapter's
+`[[adapters.routes]]` (see HTTP adapter routes below). Operations a route cannot
+call are refused: header or cookie parameters, a body on `GET` or `DELETE`, a body
+that is not a JSON object, remote `$ref`s, and an `operationId` that is not a path
+segment. Adapters: MCP `2026-07-28` (stateless Streamable HTTP) or
 HTTP/JSON, HTTPS only, no redirects, credentials from your broker.
 
 Under `idempotent_retry`, the provider key (`Idempotency-Key`, MCP
@@ -2252,6 +2281,12 @@ call has happened; the ceiling then refuses reservations for the rest of its win
 Self-reported usage is charged at the reservation, so for ceilings that must hold
 against callers who reserve too little, route model calls through a metering gateway.
 
+A ceiling warns before it refuses: the first reservation that brings a window's usage
+to `warn_at_percent` of its limit (80 when unset, 1 to 99) records `usage_ceiling_near`
+in the tenant's audit chain with the ceiling, the agent (for `per = "agent"`), the
+limit, the usage and when the window ends. It is recorded once per ceiling, agent or
+tenant, and window. A webhook subscribed to `usage_ceiling` receives it.
+
 Windows are fixed (aligned to the epoch), not sliding: a burst that straddles a window
 boundary can use up to twice the limit within one window's length, so choose the limit
 with that in mind. A hold never settled stays counted until its window ends. Replans
@@ -2730,6 +2765,7 @@ link_template = "https://tower.example/escalations/{escalation_id}"
   | `break_glass` | `break_glass_opened`, `break_glass_closed` | `io.contextos.break.glass.opened`, `.closed` |
   | `quarantine` | `upstream_quarantine_released` | `io.contextos.upstream.quarantine.released` |
   | `approval_timeout` | `approval_timed_out` | `io.contextos.approval.timed.out` |
+  | `usage_ceiling` | `usage_ceiling_near` | `io.contextos.usage.ceiling.near` |
 
   ```toml
   [[notifications]]
