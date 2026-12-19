@@ -15,6 +15,9 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Tower serves `GET /readyz` and `GET /metrics`. It also bounds each request by
+  `[server] request_timeout_ms` (504) and refuses requests past
+  `max_concurrent_requests` with 503 and `Retry-After`.
 - Audit sinks can send OpenTelemetry logs (`format = "otlp_logs"`, OTLP/HTTP JSON for a
   collector's `/v1/logs`) and ArcSight CEF lines (`format = "cef"`), with a severity
   derived from each entry's kind. Both take an optional bearer token.
