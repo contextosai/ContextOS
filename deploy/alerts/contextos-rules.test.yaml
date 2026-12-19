@@ -371,3 +371,61 @@ tests:
               summary: 'Imported exposure took a resource under refunds past its limit.'
               description: Exposure created outside ContextOS was imported and left a resource under refunds over its limit. The resource refuses every new effect until its limit is raised by a reviewed definition change. Confirm the imported rows and decide with the guarantee's owner.
               runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosresourceoverlimit
+
+  - name: a failed audit signature pages at once
+    interval: 1m
+    input_series:
+      - series: 'contextos_kms_sign_total{outcome="failed",pod="a"}'
+        values: '0x5 1x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ContextOSAuditSigningFailing
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: ContextOSAuditSigningFailing
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: The KMS refused or could not be reached to sign audit entries.
+              description: "Audit signing through the KMS failed after its retries in the last 5 minutes. Every action that needs an audit entry fails closed until signing works: check the Vault token (expired, or not renewed) and that Vault is reachable."
+              runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosauditsigningfailing
+
+  - name: failing store operations and a missing leader alert
+    interval: 1m
+    input_series:
+      - series: 'contextos_store_operation_duration_seconds_count{operation="get",outcome="error",pod="a"}'
+        values: '0x5 0+3x20'
+      - series: 'contextos_store_operation_duration_seconds_count{operation="get",outcome="ok",pod="a"}'
+        values: '0+10x25'
+      - series: 'contextos_leader{pod="a"}'
+        values: '1x5 0x20'
+      - series: 'contextos_leader{pod="b"}'
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ContextOSStoreErrors
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ContextOSStoreErrors
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              operation: get
+            exp_annotations:
+              summary: 'Store get operations are failing.'
+              description: get operations on the document store or audit log have failed for 5 minutes. Governed calls that need them fail closed. Check the database, the connection pool (contextos_store_pool_connections) and its limits.
+              runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosstoreerrors
+      - eval_time: 5m
+        alertname: ContextOSNoLeader
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ContextOSNoLeader
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: No contextosd replica is the leader.
+              description: No replica has held leadership for 5 minutes, so the governance sweep, approval timeouts, notifications, audit export and retention are not running.
+              runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosnoleader
+

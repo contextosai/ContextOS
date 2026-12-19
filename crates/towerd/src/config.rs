@@ -44,6 +44,21 @@ pub struct ServerConfig {
     pub listen: SocketAddr,
     #[serde(default)]
     pub development: bool,
+    /// Longest a request may run before it gets 504, in milliseconds (model calls
+    /// included).
+    #[serde(default = "default_request_timeout")]
+    pub request_timeout_ms: u64,
+    /// Requests in progress at most; past this a request gets 503 with `Retry-After`.
+    #[serde(default = "default_max_concurrent")]
+    pub max_concurrent_requests: usize,
+}
+
+fn default_request_timeout() -> u64 {
+    120_000
+}
+
+fn default_max_concurrent() -> usize {
+    256
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -478,6 +493,11 @@ impl Config {
                     key.principal_id
                 )));
             }
+        }
+        if self.server.request_timeout_ms < 1_000 || self.server.max_concurrent_requests == 0 {
+            return Err(ConfigError::Invalid(
+                "[server] request_timeout_ms must be at least 1000 and max_concurrent_requests at least 1".into(),
+            ));
         }
         // The example keys are published; only a development Tower accepts them.
         if !self.server.development {

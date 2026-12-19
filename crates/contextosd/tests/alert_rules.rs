@@ -39,8 +39,13 @@ fn exposition() -> String {
 fn assert_exported(names: &BTreeSet<String>, source: &str) {
     let exposition = exposition();
     for name in names {
+        // A histogram's series carry `_bucket`, `_sum` and `_count` after its name.
+        let histogram = ["_bucket", "_sum", "_count"].iter().any(|suffix| {
+            name.strip_suffix(suffix)
+                .is_some_and(|base| exposition.contains(&format!("# TYPE {base} histogram")))
+        });
         assert!(
-            exposition.contains(&format!("# TYPE {name} ")),
+            histogram || exposition.contains(&format!("# TYPE {name} ")),
             "{source} references {name}, which /metrics does not export"
         );
     }

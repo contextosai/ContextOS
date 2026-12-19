@@ -218,7 +218,19 @@ pub(super) async fn findings<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     caller(&t, &headers, "viewer")?;
     let snap = snapshot(&t).await?;
-    ok(json!({"findings": filter_findings(&snap.findings, &q).collect::<Vec<_>>()}))
+    let ledger = t.records.load(crate::finding_ledger::COLLECTION).await?;
+    let findings: Vec<Value> = filter_findings(&snap.findings, &q)
+        .map(|f| {
+            let mut v = json!(f);
+            let tracked = &ledger[&f.id];
+            // Not yet swept: open since now.
+            v["status"] = tracked.get("status").cloned().unwrap_or_else(|| json!("open"));
+            v["first_seen"] = tracked["first_seen"].clone();
+            v["owner"] = tracked["owner"].clone();
+            v
+        })
+        .collect();
+    ok(json!({"findings": findings}))
 }
 
 pub(super) async fn anomalies<S: DocumentStore, L: AppendLog>(

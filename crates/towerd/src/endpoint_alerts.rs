@@ -32,10 +32,13 @@ use crate::records::{NAMESPACE, RecordError};
 
 /// Severity ranks, lowest first, as findings name them.
 const SEVERITIES: [&str; 4] = ["low", "medium", "high", "critical"];
-const KINDS: [&str; 3] = [
+const KINDS: [&str; 6] = [
     "endpoint_finding_opened",
     "endpoint_finding_escalated",
     "endpoint_finding_reopened",
+    "agent_finding_opened",
+    "agent_finding_escalated",
+    "agent_finding_reopened",
 ];
 const MAX_WEBHOOKS: usize = 8;
 /// Journal pages a digest reads in one go.
@@ -178,12 +181,12 @@ pub fn event(entry: &Value, webhook: &AlertWebhook) -> Option<Value> {
     }
     let id = p["id"].as_str()?;
     let link = webhook.link_template.as_ref().map(|t| t.replace("{finding_id}", id));
-    let change = kind.trim_start_matches("endpoint_finding_");
+    let (family, change) = kind.rsplit_once("_finding_")?;
     Some(json!({
         "specversion": "1.0",
         "id": entry["record_hash"],
         "source": "contextos/tower",
-        "type": format!("io.contextos.endpoint_finding.{change}"),
+        "type": format!("io.contextos.{family}_finding.{change}"),
         "subject": id,
         "time": entry["emitted_at"],
         "datacontenttype": "application/json",

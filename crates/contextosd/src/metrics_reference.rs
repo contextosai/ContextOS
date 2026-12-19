@@ -42,7 +42,12 @@ pub fn full_exposition() -> String {
         )]
         .into(),
     )));
-    format!("{}{}", metrics.render(), replicas())
+    format!(
+        "{}{}{}",
+        metrics.render(),
+        replicas(),
+        crate::store_metrics::reference_exposition()
+    )
 }
 
 fn replicas() -> String {
