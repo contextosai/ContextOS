@@ -28,6 +28,7 @@ pub mod findings;
 pub mod governance_sweep;
 pub mod guards;
 pub mod http;
+pub mod in_flight;
 pub mod kms;
 pub mod limits;
 pub mod mcp;
@@ -363,6 +364,7 @@ where
             config.server.public_url.as_deref(),
             &config.server.allowed_origins,
         ),
+        in_flight: Arc::default(),
     });
     if config.pack_reload_secs > 0
         && let Ok(runtime) = tokio::runtime::Handle::try_current()

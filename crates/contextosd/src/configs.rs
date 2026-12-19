@@ -334,7 +334,7 @@ fn classify(path: &str, from: &Value, to: &Value) -> (&'static str, Option<&'sta
                 ("tightens", None)
             }
         }
-        "server.max_body_bytes" | "server.request_timeout_ms" => {
+        "server.max_body_bytes" | "server.request_timeout_ms" | "server.drain_timeout_ms" => {
             (if more() == Some(true) { "loosens" } else { "tightens" }, None)
         }
         "retention.run_content_days" => {

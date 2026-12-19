@@ -26,6 +26,11 @@ pub struct ServerConfig {
     /// Time a request may take before the server answers 504.
     #[serde(default = "default_timeout")]
     pub request_timeout_ms: u64,
+    /// On shutdown, how long to wait for tool calls already sent to finish and record
+    /// their outcome. A tool call is never cancelled with its request; keep this below
+    /// the orchestrator's termination grace period.
+    #[serde(default = "default_drain")]
+    pub drain_timeout_ms: u64,
     /// `production` refuses development-only conveniences and warns about weak settings.
     #[serde(default)]
     pub mode: Mode,
@@ -48,6 +53,10 @@ fn default_max_body() -> usize {
 
 fn default_timeout() -> u64 {
     15_000
+}
+
+fn default_drain() -> u64 {
+    25_000
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
