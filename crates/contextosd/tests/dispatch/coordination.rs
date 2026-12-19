@@ -17,6 +17,8 @@ async fn peer_work_is_shared_through_trusted_lineage_and_claimed_atomically_over
             principal_id: "different-principal".into(),
             scopes: vec!["dispatch".into()],
             agent_ids: None,
+            key_id: None,
+            expires_at: None,
         });
     })
     .await;
@@ -236,6 +238,8 @@ async fn shared_guarantees_coordinate_replicas_and_expose_only_tenant_scoped_rea
             principal_id: "other_reader".into(),
             scopes: vec!["audit:read".into()],
             agent_ids: None,
+            key_id: None,
+            expires_at: None,
         });
     })
     .await;

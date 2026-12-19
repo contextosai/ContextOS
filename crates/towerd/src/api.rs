@@ -279,7 +279,7 @@ where
     L: AppendLog + 'static,
 {
     let console = tower.console.clone().map_or_else(Router::new, crate::console::routes);
-    Router::new()
+    let router = Router::new()
         .merge(console)
         .merge(crate::ops::routes::<S, L>())
         .route("/healthz", get(|| async { "ok" }))
@@ -326,5 +326,6 @@ where
         ))
         .layer(tower_http::limit::RequestBodyLimitLayer::new(1024 * 1024))
         .layer(tower_http::catch_panic::CatchPanicLayer::new())
-        .with_state(tower)
+        .with_state(tower.clone());
+    crate::operations::wrap(router, &tower)
 }

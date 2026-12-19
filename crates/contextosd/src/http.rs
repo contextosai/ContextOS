@@ -228,9 +228,10 @@ pub(crate) async fn metrics<S, L>(State(state): State<Arc<AppState<S, L>>>) -> R
     (
         [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
         format!(
-            "{}{}",
+            "{}{}{}",
             state.metrics.render(),
-            crate::metrics::replicas_exposition(state.limits.replicas())
+            crate::metrics::replicas_exposition(state.limits.replicas()),
+            crate::store_metrics::exposition(state.leader.load(std::sync::atomic::Ordering::Relaxed))
         ),
     )
         .into_response()

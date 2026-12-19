@@ -15,6 +15,22 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Adapter credentials. `[adapters.credential]` reads a secret from an environment
+  variable or from a file that rotates, and sends it in any header as `bearer`,
+  `basic` or `raw`, for API-key headers. `capability_credentials` gives single
+  capabilities their own credential.
+- Tower serves `GET /readyz` and `GET /metrics`. It also bounds each request by
+  `[server] request_timeout_ms` (504) and refuses requests past
+  `max_concurrent_requests` with 503 and `Retry-After`.
+- Metrics for the dependencies governed calls wait on:
+  `contextos_store_operation_duration_seconds{operation,outcome}` for the store and
+  audit log, `contextos_kms_sign_total{outcome}`, `contextos_store_pool_connections{state}`
+  and `contextos_leader`. New alerts `ContextOSAuditSigningFailing`,
+  `ContextOSStoreErrors` and `ContextOSNoLeader` come with runbook entries.
+- API keys have a lifecycle. `key_id` names a key and `expires_at` ends it.
+  `GET /v1/api-keys` lists keys with their status, and `POST /v1/api-keys/revoke`
+  revokes a leaked key on every replica within seconds, without a restart, recorded
+  as `api_key_revoked` and sent to revocation webhooks.
 - Usage ceilings warn before they refuse. The first reservation in a window that
   reaches a ceiling's `warn_at_percent` (80 by default) records `usage_ceiling_near`
   in the audit chain, and webhooks can subscribe to it with the `usage_ceiling` event.
@@ -49,6 +65,10 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- Audit signing through Vault Transit survives an expiring token.
+  `[audit.kms] token_file` reads a token a Vault Agent keeps current, and
+  `renew_token = true` renews the token at half its TTL. Brief Vault outages and 5xx
+  answers are retried instead of failing the append.
 - Tower's fleet kill switch reaches runtimes that are down when it is used. Changes
   went to sources one at a time with no retry, so an unreachable runtime stayed
   unrevoked until someone noticed. Revocations and restores (including two-person

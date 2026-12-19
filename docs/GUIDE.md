@@ -262,6 +262,31 @@ have loaded. Tokens need `kid`, `iss`, `aud`, `sub` and `exp`. Scopes recognized
 `meter`, `config`, `authorize`, `attest`, `exposure:import`, `outcome:report`,
 `break_glass`.
 
+API keys can be named, given an expiry, and revoked without a restart:
+
+```toml
+[[api_keys]]
+key_sha256 = "sha256:…"
+tenant_id = "tenant_acme_prod"
+principal_id = "svc_orchestrator"
+scopes = ["admit", "dispatch"]
+key_id = "orchestrator-2026-12"          # unique; names the key in listings and audit
+expires_at = "2027-03-31T00:00:00Z"       # refused after this time
+```
+
+- **Expiry.** A key past `expires_at` is refused like an unknown key. Startup logs a
+  warning for each key that has expired or expires within two weeks; rotate by adding
+  the new key, moving callers, then removing the old one.
+- **Listing.** `GET /v1/api-keys` (`config` scope) lists each configured key's id,
+  tenant, principal, scopes, expiry and status (`active`, `expired`, `revoked`) with a
+  hash prefix, never the full hash.
+- **Revocation.** `POST /v1/api-keys/revoke` (`config`) with `{"key_id": …}` or
+  `{"key_sha256": …}` refuses the key at once on the replica that took the request and
+  within five seconds on every other one. The revocation is kept in the store, so it
+  survives restarts, and is recorded as `api_key_revoked` in the key's tenant chain
+  (webhooks subscribed to `revocation` receive it). It cannot be undone: issue a new
+  key. Remove a revoked key from the configuration at the next change.
+
 #### Bind runs to the agent the credential is issued for
 
 A token proves the principal; the agent a run declares (`run_context.agent.agent_id`)
@@ -1496,8 +1521,37 @@ scope = "payments.refund"          # optional
 - **Failure.** A token that cannot be obtained fails the call before anything is sent
   (`not_dispatched`), so it is safe to retry.
 - **Rules.** The token endpoint follows the same transport rules as provider
-  endpoints: HTTPS, no redirects, bounded responses. Set either `token_env` or
-  `oauth`, not both.
+  endpoints: HTTPS, no redirects, bounded responses. Set one of `token_env`, `oauth`
+  and `credential`.
+
+Providers with API keys in their own header, Basic authentication, or secrets mounted
+as files take a `credential`. A capability can hold its own credential, so the key
+that issues refunds is not the key every read uses:
+
+```toml
+[[adapters]]
+id = "adp_payments"
+kind = "http"
+endpoint = "https://payments.internal/api"
+[adapters.credential]
+file = "/var/run/secrets/payments/read-key"   # or env = "PAYMENTS_READ_KEY"
+header = "X-API-Key"                          # default Authorization
+scheme = "raw"                                # bearer (default), basic or raw
+[adapters.capability_credentials."adp_payments.refund"]
+file = "/var/run/secrets/payments/refund-key"
+```
+
+- **Sources.** `env` is read at startup. `file` (a mounted Kubernetes secret, or a
+  Vault Agent or CSI driver sink) is read again whenever the file changes, so a
+  rotated secret takes effect without a restart. A missing or empty secret stops
+  startup, and one that disappears later fails the call before anything is sent.
+- **Schemes.** `bearer` sends `Bearer <secret>`, `basic` sends `Basic` with the
+  base64 of a `user:password` secret, and `raw` sends the secret as is. Headers the
+  gateway sets itself (`Host`, `Content-Type`, `Idempotency-Key`, `traceparent`,
+  `X-ContextOS-*`, MCP's own) cannot carry a credential.
+- **Per capability.** `capability_credentials` keys are capability ids of this
+  adapter. Their calls use that credential, while every other call and tool
+  discovery use the adapter's.
 
 A provider that runs as several replicas (or in several regions) can list them, so
 one being down does not stop governed work:
@@ -3272,7 +3326,8 @@ Production refuses runs without `user.role` (see the threat model's residual ris
   kind = "vault_transit"          # HashiCorp Vault / OpenBao Transit, ed25519 key
   url = "https://vault.internal:8200"
   key_name = "contextos-audit"
-  token_env = "VAULT_TOKEN"
+  token_env = "VAULT_TOKEN"        # or token_file = "/vault/secrets/token"
+  # renew_token = true             # renew it at half its TTL when no agent does
   key_version = 1                  # pinned: a rotation inside Vault does not change this key_id
   public_key = "<base64url Ed25519 public key of that version>"
   ```
@@ -3281,6 +3336,15 @@ Production refuses runs without `user.role` (see the threat model's residual ris
   misconfigured endpoint cannot substitute its own), the URL must be HTTPS outside
   development, and a signature from any other key version is refused. To rotate in
   Vault, add the new version under a new `key_id` and retire the old one.
+
+  A Vault token expires; once it has, every audit append fails. Keep it valid one of
+  two ways. With a Vault Agent (or the agent injector) writing the token to a file,
+  name it in `token_file`: the server reads it again every 30 seconds and whenever
+  Vault refuses the token. Without an agent, set `renew_token = true` with a renewable
+  token: the server renews it (`auth/token/renew-self`) at half its remaining TTL,
+  which needs the default policy's `auth/token/renew-self` and `lookup-self`. Up to
+  the token's maximum TTL only, so a periodic token suits this better. Signing calls
+  that cannot reach Vault or get a 5xx are tried three times before the append fails.
 
   Each group commit signs all its entries in one Transit `batch_input` call, and every
   signature is checked against the key's public key before anything is written; a KMS

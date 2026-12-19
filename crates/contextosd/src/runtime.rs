@@ -200,28 +200,6 @@ where
     Ok(features)
 }
 
-/// A broker that hands adapters one credential from the environment. Deployments with
-/// a real broker (per-call, capability-scoped tokens) implement `CredentialBroker`.
-#[derive(Debug, Clone)]
-struct EnvCredential(contextos_adapters::Credential);
-
-#[async_trait::async_trait]
-impl contextos_adapters::CredentialBroker for EnvCredential {
-    async fn credential(
-        &self,
-        _: &CapabilityManifest,
-        _: &contextos_gateway::AdapterCall,
-    ) -> Result<Option<contextos_adapters::Credential>, contextos_gateway::PortError> {
-        Ok(Some(self.0.clone()))
-    }
-
-    async fn discovery_credential(
-        &self,
-    ) -> Result<Option<contextos_adapters::Credential>, contextos_gateway::PortError> {
-        Ok(Some(self.0.clone()))
-    }
-}
-
 /// The adapter's OAuth client-credentials broker, with the secret from the environment.
 pub fn oauth_broker(
     adapter: &crate::config::AdapterConfig,
@@ -257,8 +235,8 @@ fn env_credential(var: Option<&String>) -> Result<Option<contextos_adapters::Cre
 /// Builds dispatch wiring from configuration; `None` when no providers are configured.
 pub fn dispatch_setup_from_config(config: &crate::Config) -> Result<Option<DispatchSetup>, String> {
     use contextos_adapters::{
-        HttpAdapter, McpAdapter, NoCredentials, RemoteApprovals, RemoteAuthority, RemoteConstraints, RemoteFacts,
-        RemoteIdempotency, ResultProjection, TransportPolicy,
+        HttpAdapter, McpAdapter, RemoteApprovals, RemoteAuthority, RemoteConstraints, RemoteFacts, RemoteIdempotency,
+        ResultProjection, TransportPolicy,
     };
     let Some(providers) = &config.providers else {
         if !config.guarantees.is_empty() {
@@ -307,13 +285,7 @@ pub fn dispatch_setup_from_config(config: &crate::Config) -> Result<Option<Dispa
     };
     let mut adapters: Vec<(String, Arc<dyn Adapter>)> = Vec::new();
     for adapter in &config.adapters {
-        let broker: Arc<dyn contextos_adapters::CredentialBroker> = match &adapter.oauth {
-            Some(oauth) => Arc::new(oauth_broker(adapter, oauth, &policy)?),
-            None => match env_credential(adapter.token_env.as_ref())? {
-                Some(credential) => Arc::new(EnvCredential(credential)),
-                None => Arc::new(NoCredentials),
-            },
-        };
+        let broker = crate::credentials::broker(adapter, &policy)?;
         let projection = match adapter.result_projection {
             None | Some(crate::config::ResultProjectionConfig::Flat) => ResultProjection::Flat,
             Some(crate::config::ResultProjectionConfig::McpResultV1) => ResultProjection::McpResultV1,
