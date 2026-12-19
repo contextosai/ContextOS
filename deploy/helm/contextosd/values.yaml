@@ -95,6 +95,25 @@ migration:
   backoffLimit: 3
   activeDeadlineSeconds: 600
 
+# Shutdown: the pod keeps serving for preStopSleepSeconds while it is removed from
+# endpoints and load balancers (Kubernetes 1.30+ preStop sleep; 0 turns it off), then
+# stops accepting and waits up to drainSeconds for tool calls already sent. Keep
+# drainSeconds equal to the config's server.drain_timeout_ms / 1000 (default 25). The
+# grace period must cover both plus 5 seconds; the chart refuses less.
+shutdown:
+  preStopSleepSeconds: 5
+  drainSeconds: 25
+  terminationGracePeriodSeconds: 40
+
+# The pod's ServiceAccount. Its token is mounted only when automountToken is true, for
+# example for Vault's Kubernetes auth; annotations bind cloud identities (IRSA,
+# Workload Identity) for a KMS signer.
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountToken: false
+
 resources:
   requests: { cpu: 500m, memory: 256Mi }
   limits: { memory: 1Gi }
@@ -102,6 +121,15 @@ resources:
 service:
   type: ClusterIP
   port: 8080
+
+# An Ingress to the service, for callers outside the cluster. Terminate TLS here or at
+# your gateway; contextosd itself serves HTTP or TLS as its config says.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []          # required when enabled
+  tls: []            # [{secretName, hosts}]
 
 podDisruptionBudget:
   enabled: true
@@ -143,4 +171,6 @@ podAnnotations: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+# Explicit constraints replace the default spread across zones and nodes.
 topologySpreadConstraints: []
+spreadReplicas: true

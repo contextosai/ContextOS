@@ -11,7 +11,21 @@ helm install contextosd deploy/helm/contextosd -f my-values.yaml
 Defaults are hardened: non-root (65532), read-only root filesystem, all capabilities
 dropped, `RuntimeDefault` seccomp, no service-account token, zero-unavailable rolling
 updates, a PodDisruptionBudget and a NetworkPolicy. Readiness waits for the store and
-every OIDC issuer's keys.
+every OIDC issuer's keys. Replicas spread across zones and nodes when the scheduler can
+(`spreadReplicas`; explicit `topologySpreadConstraints` replace it). Kubernetes 1.30 or
+later.
+
+**Shutdown without stranded calls.** On termination a pod keeps serving for
+`shutdown.preStopSleepSeconds` (5) while it leaves the Service's endpoints, then stops
+accepting requests and waits up to `server.drain_timeout_ms` (25 s by default) for tool
+calls already sent to finish and record their outcome. Set `shutdown.drainSeconds` to
+the same value: the chart refuses a `terminationGracePeriodSeconds` (40) shorter than
+the two plus 5 seconds, since a pod killed mid-drain leaves effects to reconcile.
+
+**Identity and ingress.** The chart creates a ServiceAccount (`serviceAccount.*`) whose
+token is not mounted unless `automountToken: true` (Vault's Kubernetes auth needs it);
+put IRSA or Workload Identity annotations on it for a cloud KMS signer. `ingress.*`
+adds an Ingress for callers outside the cluster (`hosts` required).
 
 The default `config` starts a server nobody can call: it has no API keys or OIDC
 issuer, no packs and no providers. A values file for a first deployment:

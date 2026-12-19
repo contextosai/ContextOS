@@ -262,6 +262,8 @@ where
             get(crate::exposure::exposure_holds::<S, L>),
         )
         .route("/v1/config", get(running_config::<S, L>))
+        .route("/v1/api-keys", get(crate::api_keys::list::<S, L>))
+        .route("/v1/api-keys/revoke", post(crate::api_keys::revoke::<S, L>))
         .route("/v1/config/validate", post(validate_config::<S, L>))
         .route("/v1/revocations", get(list_revocations::<S, L>).post(revoke::<S, L>))
         .route("/v1/revocations/restore", post(restore::<S, L>))
