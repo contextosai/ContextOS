@@ -1381,7 +1381,25 @@ that loads still gets `notes` for what a reviewer should look at again: an effec
 tool with no `amount` or `resource_pointers`, a tool named like a destructive call
 (`delete`, `drop`, `replace`, ...) declared reversible or approved below
 `destructive`, and an effectful, non-repeatable tool with no `intent` key. contextosd
-logs the first two at startup. Adapters: MCP `2026-07-28` (stateless Streamable HTTP) or
+logs the first two at startup.
+
+For a REST API with an OpenAPI 3 document (JSON), draft one operation by its
+`operationId`:
+
+```sh
+ctx init-tool --openapi openapi.json --tool createRefund --adapter adp_payments > refund.json
+# → {"manifest": {...}, "adapter_route": {"tool": "createRefund", "method": "POST",
+#     "path": "orders/{order_id}/refunds", "query": ["notify"]}}
+```
+
+The manifest is drafted the same way, with path and query parameters and the JSON
+request body's properties as its input schema and the `200`/`201` JSON response as
+its output schema, but without upstream pins (they apply to MCP listings only). The
+HTTP method is offered only as a hint. Copy `adapter_route` into the adapter's
+`[[adapters.routes]]` (see HTTP adapter routes below). Operations a route cannot
+call are refused: header or cookie parameters, a body on `GET` or `DELETE`, a body
+that is not a JSON object, remote `$ref`s, and an `operationId` that is not a path
+segment. Adapters: MCP `2026-07-28` (stateless Streamable HTTP) or
 HTTP/JSON, HTTPS only, no redirects, credentials from your broker.
 
 Under `idempotent_retry`, the provider key (`Idempotency-Key`, MCP
