@@ -15,6 +15,9 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Tower serves `GET /readyz` and `GET /metrics`. It also bounds each request by
+  `[server] request_timeout_ms` (504) and refuses requests past
+  `max_concurrent_requests` with 503 and `Retry-After`.
 - Metrics for the dependencies governed calls wait on:
   `contextos_store_operation_duration_seconds{operation,outcome}` for the store and
   audit log, `contextos_kms_sign_total{outcome}`, `contextos_store_pool_connections{state}`
