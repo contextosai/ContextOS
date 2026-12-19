@@ -39,6 +39,24 @@
     "AdapterConfig": {
       "additionalProperties": false,
       "properties": {
+        "capability_credentials": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CredentialConfig"
+          },
+          "description": "Credentials for single capabilities (by capability id), used in place of the adapter's for their calls.",
+          "type": "object"
+        },
+        "credential": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CredentialConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The provider credential from an environment variable or a file, in any header (see `credentials`). Instead of `token_env` or `oauth`."
+        },
         "endpoint": {
           "description": "The provider's URL.",
           "type": "string"
@@ -640,6 +658,57 @@
         }
       },
       "type": "object"
+    },
+    "CredentialConfig": {
+      "additionalProperties": false,
+      "description": "A provider credential: where the secret is and how it is sent.",
+      "properties": {
+        "env": {
+          "description": "Environment variable holding the secret. Name it or `file`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "file": {
+          "description": "File holding the secret, such as a mounted Kubernetes secret or a Vault Agent sink: read again whenever it changes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "header": {
+          "default": "Authorization",
+          "description": "The header that carries it.",
+          "type": "string"
+        },
+        "scheme": {
+          "$ref": "#/$defs/CredentialScheme",
+          "default": "bearer",
+          "description": "How the secret is written into the header."
+        }
+      },
+      "type": "object"
+    },
+    "CredentialScheme": {
+      "description": "How a credential's secret is written into its header.",
+      "oneOf": [
+        {
+          "const": "bearer",
+          "description": "`Bearer <secret>`.",
+          "type": "string"
+        },
+        {
+          "const": "basic",
+          "description": "`Basic <base64 of the secret>`; the secret is `user:password`.",
+          "type": "string"
+        },
+        {
+          "const": "raw",
+          "description": "The secret as is (API-key headers such as `X-API-Key`).",
+          "type": "string"
+        }
+      ]
     },
     "DataCategory": {
       "enum": [

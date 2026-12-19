@@ -288,6 +288,50 @@ pub struct AdapterConfig {
     /// route is sent as `POST {endpoint}/{protocol_tool}` with its arguments as the body.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub routes: Vec<HttpRouteConfig>,
+    /// The provider credential from an environment variable or a file, in any header
+    /// (see [`crate::credentials`]). Instead of `token_env` or `oauth`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<CredentialConfig>,
+    /// Credentials for single capabilities (by capability id), used in place of the
+    /// adapter's for their calls.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub capability_credentials: std::collections::BTreeMap<String, CredentialConfig>,
+}
+
+/// A provider credential: where the secret is and how it is sent.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialConfig {
+    /// Environment variable holding the secret. Name it or `file`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<String>,
+    /// File holding the secret, such as a mounted Kubernetes secret or a Vault Agent
+    /// sink: read again whenever it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The header that carries it.
+    #[serde(default = "default_credential_header")]
+    pub header: String,
+    /// How the secret is written into the header.
+    #[serde(default)]
+    pub scheme: CredentialScheme,
+}
+
+fn default_credential_header() -> String {
+    "Authorization".into()
+}
+
+/// How a credential's secret is written into its header.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialScheme {
+    /// `Bearer <secret>`.
+    #[default]
+    Bearer,
+    /// `Basic <base64 of the secret>`; the secret is `user:password`.
+    Basic,
+    /// The secret as is (API-key headers such as `X-API-Key`).
+    Raw,
 }
 
 impl AdapterConfig {

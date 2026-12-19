@@ -15,6 +15,10 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Adapter credentials. `[adapters.credential]` reads a secret from an environment
+  variable or from a file that rotates, and sends it in any header as `bearer`,
+  `basic` or `raw`, for API-key headers. `capability_credentials` gives single
+  capabilities their own credential.
 - The Helm chart shuts pods down without stranding tool calls: a preStop sleep
   while the pod leaves endpoints, then a grace period that covers the server's
   drain (`shutdown.*`; the chart refuses a shorter one). It also creates a

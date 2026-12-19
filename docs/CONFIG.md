@@ -45,6 +45,8 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `capability_credentials` | table of any | unset | Credentials for single capabilities (by capability id), used in place of the adapter's for their calls. |
+| `credential` | table | unset | The provider credential from an environment variable or a file, in any header (see `credentials`). Instead of `token_env` or `oauth`. |
 | `endpoint` | string | required | The provider's URL. |
 | `fallback_endpoints` | array of string | `[]` | Replicas of the same provider, tried after `endpoint`. A call moves on only when its request never left, or (read-only capabilities) when its response was lost or the endpoint answered 502, 503 or 504, each attempt getting an equal share of the remaining `timeout_ms`; three consecutive failures (any 5xx included) eject an endpoint for 30 seconds, doubling up to five minutes. Each must serve the same tools and share the provider's state; OAuth tokens name `endpoint` as their resource unless `oauth.resource` is set. Every endpoint is sent the provider credential, so list only endpoints in the provider's trust domain (another origin is logged at startup). |
 | `id` | string | required | Adapter id that capability manifests name. |
@@ -53,6 +55,17 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `result_projection` | `"flat"` \| `"mcp_result_v1"` | unset | MCP only: how a tool result becomes the tool output. `flat` (the default) is the original mapping; `mcp_result_v1` preserves structured content losslessly. |
 | `routes` | array of tables | unset | HTTP only: how tools map onto the provider's existing API. A tool without a route is sent as `POST {endpoint}/{protocol_tool}` with its arguments as the body. |
 | `token_env` | string | unset | Environment variable holding the provider credential issued by your broker. |
+
+### `[adapters.credential]`
+
+A provider credential: where the secret is and how it is sent.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `env` | string | unset | Environment variable holding the secret. Name it or `file`. |
+| `file` | string | unset | File holding the secret, such as a mounted Kubernetes secret or a Vault Agent sink: read again whenever it changes. |
+| `header` | string | `"Authorization"` | The header that carries it. |
+| `scheme` | `"bearer"` \| `"basic"` \| `"raw"` | `"bearer"` | How the secret is written into the header. |
 
 ### `[adapters.oauth]`
 
