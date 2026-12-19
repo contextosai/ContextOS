@@ -94,8 +94,9 @@
     {
      "id": "CC8.1",
      "title": "Change management",
-     "runtime": "Pack versions are immutable and released through gates; rollouts, conformance assessments and task amendments are recorded.",
+     "runtime": "Pack versions are immutable and released through gates; each new runtime configuration, rollouts, conformance assessments and task amendments are recorded.",
      "events": [
+      "config_loaded",
       "pack_loaded",
       "rollout_set",
       "conformance_assessed",

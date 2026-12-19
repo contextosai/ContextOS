@@ -47,6 +47,12 @@ async fn main() {
     let listen = config.server.listen;
     let app = match config.store.clone() {
         StoreConfig::Memory => {
+            if !config.server.development {
+                fail(
+                    "the in-memory store loses declarations, reviews, guardrails, waivers and the journal on restart: \
+                     set [store] kind = \"postgres\", or [server] development = true to try Tower out",
+                );
+            }
             tracing::warn!("in-memory store: declarations, reviews, guardrails and waivers are lost on restart");
             let tower = Arc::new(
                 Tower::build(config, Arc::new(MemoryStore::new()), MemoryLog::new(), signer, model)
@@ -61,9 +67,16 @@ async fn main() {
         StoreConfig::Postgres {
             url_env,
             max_connections,
+            acquire_timeout_ms,
+            statement_timeout_ms,
         } => {
             let url = std::env::var(&url_env).unwrap_or_else(|_| fail(format!("{url_env} is not set")));
-            let store = contextos_store::postgres::PostgresStore::connect(&url, max_connections)
+            let settings = contextos_store::postgres::PoolSettings {
+                max_connections,
+                acquire_timeout: std::time::Duration::from_millis(acquire_timeout_ms),
+                statement_timeout: std::time::Duration::from_millis(statement_timeout_ms),
+            };
+            let store = contextos_store::postgres::PostgresStore::connect_with(&url, settings)
                 .await
                 .unwrap_or_else(|e| fail(e));
             store.migrate().await.unwrap_or_else(|e| fail(e));

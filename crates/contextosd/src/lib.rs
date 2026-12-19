@@ -11,6 +11,7 @@ pub mod break_glass_api;
 pub mod check;
 pub mod compensation;
 pub mod config;
+pub mod config_record;
 pub mod config_schema;
 pub mod configs;
 pub mod conformance_acceptance;

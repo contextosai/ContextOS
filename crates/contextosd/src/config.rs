@@ -118,6 +118,14 @@ pub enum ConfigError {
     Invalid(String),
 }
 
+/// Why a configuration may not start a server: production on the in-memory store,
+/// which loses the audit chain, approvals and budgets on restart.
+pub fn startup_refusal(config: &Config) -> Option<String> {
+    (config.server.mode == Mode::Production && matches!(config.store, StoreConfig::Memory)).then(|| {
+        "production needs a durable store: set [store] kind = \"postgres\", or [server] mode = \"development\" to try ContextOS out (the in-memory store loses the audit chain on restart)".to_owned()
+    })
+}
+
 impl Config {
     /// `[guards] required_release_refs`, with the mode's default when unset.
     pub fn required_release_refs(&self) -> Vec<String> {
@@ -279,6 +287,14 @@ impl Config {
                     key.principal_id
                 )));
             }
+        }
+        // Tenant ids starting with `_` are reserved for the deployment's own records
+        // (cluster membership, the running configuration).
+        if let Some(key) = self.api_keys.iter().find(|k| k.tenant_id.starts_with('_')) {
+            return Err(ConfigError::Invalid(format!(
+                "api key for {} names tenant {:?}: tenant ids starting with \"_\" are reserved",
+                key.principal_id, key.tenant_id
+            )));
         }
         // The example keys are published; a production deployment must not accept them.
         if self.server.mode == Mode::Production {
@@ -463,6 +479,28 @@ mod tests {
         let empty_global =
             format!("{EXAMPLE}\n[kill_switch]\nglobal_principals = [{{ tenant_id = \"\", principal_id = \"ops\" }}]\n");
         assert!(Config::parse(&empty_global).is_err());
+    }
+
+    #[test]
+    fn a_production_server_does_not_start_on_the_memory_store() {
+        let memory = EXAMPLE.replace(
+            "kind = \"postgres\"\nurl_env = \"CONTEXTOS_DATABASE_URL\"\nmax_connections = 32",
+            "kind = \"memory\"",
+        );
+        assert_ne!(memory, EXAMPLE);
+        let production = Config::parse(&memory).unwrap();
+        assert!(startup_refusal(&production).is_some_and(|r| r.contains("durable store")));
+        let development = Config::parse(&memory.replace("mode = \"production\"", "mode = \"development\"")).unwrap();
+        assert!(startup_refusal(&development).is_none());
+        assert!(startup_refusal(&Config::parse(EXAMPLE).unwrap()).is_none());
+    }
+
+    #[test]
+    fn reserved_tenants_are_refused() {
+        let reserved = EXAMPLE.replace("tenant_id = \"tenant_acme_prod\"", "tenant_id = \"_cluster\"");
+        assert_ne!(reserved, EXAMPLE);
+        let error = Config::parse(&reserved).unwrap_err().to_string();
+        assert!(error.contains("reserved"), "{error}");
     }
 }
 
