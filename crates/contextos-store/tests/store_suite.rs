@@ -353,3 +353,30 @@ async fn postgres_store_suite() {
     concurrent_budget_is_conserved(store.clone(), &tenant).await;
     concurrent_claims_admit_one(store, &tenant).await;
 }
+
+#[cfg(feature = "postgres")]
+#[tokio::test]
+async fn postgres_sessions_carry_the_statement_timeout() {
+    use contextos_store::postgres::{PoolSettings, PostgresStore};
+    let Ok(url) = std::env::var("CONTEXTOS_TEST_DATABASE_URL") else {
+        eprintln!("skipped: CONTEXTOS_TEST_DATABASE_URL not set");
+        return;
+    };
+    let settings = PoolSettings {
+        statement_timeout: std::time::Duration::from_millis(200),
+        ..PoolSettings::new(2)
+    };
+    let store = PostgresStore::connect_with(&url, settings).await.unwrap();
+    // Migrations are exempt from the limit.
+    store.migrate().await.unwrap();
+    let shown: String = sqlx::query_scalar("SHOW statement_timeout")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(shown, "200ms");
+    let slow = sqlx::query("SELECT pg_sleep(2)").execute(store.pool()).await;
+    let Err(sqlx::Error::Database(e)) = slow else {
+        panic!("a slow statement must be cancelled: {slow:?}");
+    };
+    assert_eq!(e.code().as_deref(), Some("57014"));
+}

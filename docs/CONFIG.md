@@ -743,6 +743,7 @@ One registered result schema.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `allowed_origins` | array of string | `[]` | Browser origins, besides `public_url`'s, that may call the MCP endpoint. |
+| `drain_timeout_ms` | integer | `25000` | On shutdown, how long to wait for tool calls already sent to finish and record their outcome. A tool call is never cancelled with its request; keep this below the orchestrator's termination grace period. |
 | `listen` | string | required | Socket address to listen on, such as `0.0.0.0:8080`. |
 | `max_body_bytes` | integer | `4194304` | Largest request body accepted, in bytes. |
 | `mode` | `"production"` \| `"development"` | `"production"` | `production` refuses development-only conveniences and warns about weak settings. |
@@ -777,8 +778,10 @@ One registered result schema.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `acquire_timeout_ms` | integer | `3000` | Longest wait for a pooled connection before the request fails with 503. Keep it below the request timeout. |
 | `kind` | `"postgres"` | required |  |
 | `max_connections` | integer | `32` | PostgreSQL connection pool size. |
+| `statement_timeout_ms` | integer | `10000` | Server-side limit on one statement (`statement_timeout`); migrations are exempt. |
 | `url_env` | string | required | Environment variable holding the connection URL. |
 
 ## `[support]`

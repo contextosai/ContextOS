@@ -193,7 +193,7 @@ async fn main() {
         }
     }
     let timeout = Duration::from_millis(config.server.request_timeout_ms);
-    let app = match &config.store {
+    let (app, in_flight) = match &config.store {
         StoreConfig::Memory => {
             if let Some(refusal) = contextosd::config::startup_refusal(&config) {
                 fail(refusal);
@@ -209,14 +209,21 @@ async fn main() {
             )
             .unwrap_or_else(|e| fail(e));
             bind_packs(&state).await;
-            router(state, timeout)
+            (router(state.clone(), timeout), state.in_flight.clone())
         }
         StoreConfig::Postgres {
             url_env,
             max_connections,
+            acquire_timeout_ms,
+            statement_timeout_ms,
         } => {
             let url = std::env::var(url_env).unwrap_or_else(|_| fail(format!("{url_env} is not set")));
-            let store = contextos_store::postgres::PostgresStore::connect(&url, *max_connections)
+            let settings = contextos_store::postgres::PoolSettings {
+                max_connections: *max_connections,
+                acquire_timeout: Duration::from_millis(*acquire_timeout_ms),
+                statement_timeout: Duration::from_millis(*statement_timeout_ms),
+            };
+            let store = contextos_store::postgres::PostgresStore::connect_with(&url, settings)
                 .await
                 .unwrap_or_else(|e| fail(e));
             // A current schema needs no DDL, so the runtime role may lack the right to
@@ -233,7 +240,7 @@ async fn main() {
             let state = build_state(&config, store.clone(), (*store).clone(), signer, packs, dispatch)
                 .unwrap_or_else(|e| fail(e));
             bind_packs(&state).await;
-            router(state, timeout)
+            (router(state.clone(), timeout), state.in_flight.clone())
         }
     };
     let listener = tokio::net::TcpListener::bind(config.server.listen)
@@ -271,6 +278,18 @@ async fn main() {
             .with_graceful_shutdown(shutdown)
             .await
             .unwrap_or_else(|e| fail(e));
+    }
+    // Tool calls already sent finish and record their outcome before the process exits.
+    let pending = in_flight.count();
+    if pending > 0 {
+        tracing::info!(pending, "waiting for tool calls in progress");
+        let within = Duration::from_millis(config.server.drain_timeout_ms);
+        if !in_flight.drained(within).await {
+            tracing::warn!(
+                pending = in_flight.count(),
+                "drain timeout passed with tool calls in progress; their outcomes need reconciliation"
+            );
+        }
     }
     telemetry.shutdown().await;
 }

@@ -215,6 +215,10 @@ pub(crate) async fn world_setup(controls: &[&str]) -> (Config, Arc<AtomicUsize>)
                         "requestedSchema": {"type": "object", "required": ["reason"],
                             "properties": {"reason": {"type": "string", "enum": ["damaged", "late"]}}}}}}}}));
             }
+            if r["params"]["arguments"]["amount_minor"] == 120_888 {
+                // A slow provider: outlives a short request timeout, then refunds.
+                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            }
             if r["params"]["arguments"]["amount_minor"] == 777 {
                 return axum::Json(json!({"jsonrpc": "2.0", "id": r["id"], "result": {
                     "resultType": "task", "task": {"taskId": "task_e2e_1", "status": "working"}}}));

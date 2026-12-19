@@ -26,6 +26,11 @@ pub struct ServerConfig {
     /// Time a request may take before the server answers 504.
     #[serde(default = "default_timeout")]
     pub request_timeout_ms: u64,
+    /// On shutdown, how long to wait for tool calls already sent to finish and record
+    /// their outcome. A tool call is never cancelled with its request; keep this below
+    /// the orchestrator's termination grace period.
+    #[serde(default = "default_drain")]
+    pub drain_timeout_ms: u64,
     /// `production` refuses development-only conveniences and warns about weak settings.
     #[serde(default)]
     pub mode: Mode,
@@ -50,6 +55,10 @@ fn default_timeout() -> u64 {
     15_000
 }
 
+fn default_drain() -> u64 {
+    25_000
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "snake_case")]
 pub enum StoreConfig {
@@ -60,11 +69,26 @@ pub enum StoreConfig {
         /// PostgreSQL connection pool size.
         #[serde(default = "default_connections")]
         max_connections: u32,
+        /// Longest wait for a pooled connection before the request fails with 503.
+        /// Keep it below the request timeout.
+        #[serde(default = "default_acquire_timeout")]
+        acquire_timeout_ms: u64,
+        /// Server-side limit on one statement (`statement_timeout`); migrations are exempt.
+        #[serde(default = "default_statement_timeout")]
+        statement_timeout_ms: u64,
     },
 }
 
 fn default_connections() -> u32 {
     32
+}
+
+fn default_acquire_timeout() -> u64 {
+    3_000
+}
+
+fn default_statement_timeout() -> u64 {
+    10_000
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
