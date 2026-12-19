@@ -16,7 +16,7 @@ where
 {
     let started = std::time::Instant::now();
     let caller = authorize(&state, &headers, Some("dispatch"))?;
-    let _dispatch_slot = state.limits.dispatch_permit(&caller.tenant_id).ok_or_else(|| {
+    let dispatch_slot = state.limits.dispatch_permit(&caller.tenant_id).ok_or_else(|| {
         ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "dispatch_concurrency_limited",
@@ -28,11 +28,21 @@ where
     let envelope = parse_body(&state, &body)?;
     let admission = load_owned_admission(&state, &caller, &run_id).await?;
     let generation = executor_generation(&headers)?;
+    // The dispatch runs on its own task: cancelling this request must not stop a call
+    // between sending it and recording its outcome.
+    let dispatched = {
+        let gateway = gateway.clone();
+        let admission = admission.clone();
+        state.in_flight.run(async move {
+            let _held = dispatch_slot;
+            gateway.dispatch_as(&admission, &envelope, generation).await
+        })
+    };
     let (outcome, notices) = tokio::join!(
-        gateway.dispatch_as(&admission, &envelope, generation),
+        dispatched,
         gateway.notices_for_result(&admission, &caller.principal_id, generation)
     );
-    let mut outcome = outcome.map_err(|_| {
+    let mut outcome = outcome.ok_or(()).and_then(|o| o.map_err(|_| ())).map_err(|()| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "dispatch_unavailable",
@@ -161,7 +171,7 @@ where
 {
     let started = std::time::Instant::now();
     let caller = authorize(&state, &headers, Some("dispatch"))?;
-    let _dispatch_slot = state.limits.dispatch_permit(&caller.tenant_id).ok_or_else(|| {
+    let dispatch_slot = state.limits.dispatch_permit(&caller.tenant_id).ok_or_else(|| {
         ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "dispatch_concurrency_limited",
@@ -184,10 +194,21 @@ where
         responder_id: caller.principal_id.clone(),
         executor_generation: Some(executor_generation(&headers)?),
     };
-    let outcome = gateway
-        .continue_with_input(&admission, &request.tool_call, &continuation)
+    // Continuing sends the call again; like a dispatch it runs on its own task.
+    let continued = {
+        let gateway = gateway.clone();
+        state.in_flight.run(async move {
+            let _held = dispatch_slot;
+            gateway
+                .continue_with_input(&admission, &request.tool_call, &continuation)
+                .await
+        })
+    };
+    let outcome = continued
         .await
-        .map_err(|_| {
+        .ok_or(())
+        .and_then(|o| o.map_err(|_| ()))
+        .map_err(|()| {
             ApiError::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "dispatch_unavailable",
@@ -255,7 +276,7 @@ where
         return Ok(crate::mcp::parse_error());
     };
     let admission = load_owned_admission(&state, &caller, &run_id).await?;
-    let _dispatch_slot = state.limits.dispatch_permit(&caller.tenant_id).ok_or_else(|| {
+    let dispatch_slot = state.limits.dispatch_permit(&caller.tenant_id).ok_or_else(|| {
         ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "dispatch_concurrency_limited",
@@ -263,15 +284,24 @@ where
         )
         .retry_after(std::time::Duration::from_secs(1))
     })?;
-    let mut response = crate::mcp::handle(
-        gateway,
-        &state.metrics,
-        &admission,
-        &caller.principal_id,
-        &headers,
-        &request,
-    )
-    .await;
+    // As for tool calls: the message is handled on its own task, so a cancelled
+    // request cannot interrupt a dispatch.
+    let handled = {
+        let gateway = gateway.clone();
+        let metrics = state.metrics.clone();
+        let principal_id = caller.principal_id.clone();
+        state.in_flight.run(async move {
+            let _held = dispatch_slot;
+            crate::mcp::handle(&gateway, &metrics, &admission, &principal_id, &headers, &request).await
+        })
+    };
+    let Some(mut response) = handled.await else {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "dispatch_unavailable",
+            "Governed dispatch is temporarily unavailable.",
+        ));
+    };
     crate::mcp_transport::set_version(&mut response, requested_version);
     Ok(response)
 }

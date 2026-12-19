@@ -5,6 +5,16 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Fixed
+
+- A tool call is no longer cancelled with its request. When the request timeout
+  fired, the client disconnected or the server shut down mid-call, the dispatch
+  stopped between sending the call and recording the provider's answer, which left
+  an effect of unknown outcome for manual reconciliation. Dispatches (REST and MCP)
+  now run on their own task and record their outcome. On shutdown `contextosd`
+  waits for them up to the new `[server] drain_timeout_ms` (default 25 s, inside
+  the chart's 30 s termination grace).
+
 ## 0.1.0-alpha.29 - 2026-12-17
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.29.md) cover the Tower-only upgrade,
