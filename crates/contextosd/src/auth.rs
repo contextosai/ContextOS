@@ -62,7 +62,10 @@ impl Caller {
 
 #[derive(Debug, Clone)]
 pub struct Authenticator {
-    keys: Vec<([u8; 32], Caller)>,
+    /// Each key's digest, caller and expiry (Unix seconds).
+    keys: Vec<([u8; 32], Caller, Option<u64>)>,
+    configured: Arc<Vec<ApiKey>>,
+    revoked: Arc<crate::api_keys::Revoked>,
     issuers: Vec<Arc<OidcIssuer>>,
 }
 
@@ -76,11 +79,12 @@ fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
 
 impl Authenticator {
     pub fn new(keys: &[ApiKey]) -> Self {
+        let configured = Arc::new(keys.to_vec());
         let keys = keys
             .iter()
             .filter_map(|k| {
-                let bytes = hex::decode(k.key_sha256.strip_prefix("sha256:")?).ok()?;
-                let digest: [u8; 32] = bytes.try_into().ok()?;
+                let digest = crate::api_keys::digest(k)?;
+                let expires = k.expires_at.as_deref().and_then(crate::api_keys::unix_seconds);
                 Some((
                     digest,
                     Caller {
@@ -92,13 +96,26 @@ impl Authenticator {
                         agent_source: k.agent_ids.as_ref().map(|_| "api_key".to_owned()),
                         user: None,
                     },
+                    expires,
                 ))
             })
             .collect();
         Self {
             keys,
+            configured,
+            revoked: Arc::default(),
             issuers: Vec::new(),
         }
+    }
+
+    /// The configured API keys.
+    pub fn configured(&self) -> &[ApiKey] {
+        &self.configured
+    }
+
+    /// The keys revoked at runtime (see [`crate::api_keys`]).
+    pub fn revoked(&self) -> &crate::api_keys::Revoked {
+        &self.revoked
     }
 
     #[must_use]
@@ -128,12 +145,17 @@ impl Authenticator {
         let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
         // Scan every key so timing does not reveal which entry matched.
         let mut found = None;
-        for (candidate, caller) in &self.keys {
+        for (candidate, caller, expires) in &self.keys {
             if constant_time_eq(candidate, &digest) {
-                found = Some(caller.clone());
+                found = Some((caller.clone(), *expires));
             }
         }
-        found
+        let (caller, expires) = found?;
+        // An expired or revoked key is refused like an unknown one.
+        if expires.is_some_and(|at| at <= crate::api_keys::now_unix()) || self.revoked.contains(&digest) {
+            return None;
+        }
+        Some(caller)
     }
 }
 
