@@ -2694,6 +2694,28 @@ link_template = "https://tower.example/escalations/{escalation_id}"
 - **Aged holds.** A shared guarantee's `owner_route` webhook also receives
   `io.contextos.hold.aged` for each of its holds older than `owner_after_seconds`
   (see `SHARED_GUARANTEES.md`, "Tell the business owner"); no other webhook does.
+- **Operational events.** `events` chooses what a webhook receives (default
+  `["escalation"]`). Add the incidents an on-call team acts on:
+
+  | `events` entry | Audit entries | CloudEvent `type` |
+  |---|---|---|
+  | `escalation` | `escalation_opened`, `escalation_resolved` | `io.contextos.escalation.opened`, `.resolved` |
+  | `circuit_breaker` | `circuit_breaker_tripped` | `io.contextos.circuit.breaker.tripped` |
+  | `revocation` | `revocation`, `revocation_restored` | `io.contextos.revocation`, `io.contextos.revocation.restored` |
+  | `break_glass` | `break_glass_opened`, `break_glass_closed` | `io.contextos.break.glass.opened`, `.closed` |
+  | `quarantine` | `upstream_quarantine_released` | `io.contextos.upstream.quarantine.released` |
+  | `approval_timeout` | `approval_timed_out` | `io.contextos.approval.timed.out` |
+
+  ```toml
+  [[notifications]]
+  id = "security-oncall"
+  url = "https://hooks.internal.example/security"
+  secret_env = "CONTEXTOS_SECURITY_NOTIFY_SECRET"
+  events = ["revocation", "break_glass", "circuit_breaker", "quarantine"]
+  ```
+
+  Events carry identifiers, counts and the operator who acted. Free text such as a
+  revocation reason or break-glass justification stays in the audit chain.
 
 ### Require scores before a run completes
 

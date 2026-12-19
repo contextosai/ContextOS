@@ -566,6 +566,7 @@ A principal in one tenant. Principal ids come from each tenant's own credentials
 
 | Key | Type | Default | Description |
 |---|---|---|---|
+| `events` | array of `"escalation"` \| `"circuit_breaker"` \| `"revocation"` \| `"break_glass"` \| `"quarantine"` \| `"approval_timeout"` | `["escalation"]` | Which events this webhook receives: `escalation`, `circuit_breaker`, `revocation`, `break_glass`, `quarantine`, `approval_timeout`. Aged holds go to a guarantee's `owner_route` webhook regardless. |
 | `id` | string | required | Webhook id, which guarantees name in `owner_route` and metrics label. |
 | `link_template` | string | unset | Link to the decision, with `{escalation_id}`, `{run_id}` and `{tenant_id}` replaced (for example your Tower URL). |
 | `max_attempts` | integer | `12` | Attempts per event before it is given up (logged and counted). |
