@@ -288,3 +288,40 @@ groups:
             Server errors have been above 1% of requests for 10 minutes.
             Governed calls fail closed, so agents see errors, not unchecked effects.
           runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosservererrors
+
+      - alert: ContextOSAuditSigningFailing
+        expr: sum(increase(contextos_kms_sign_total{outcome="failed"}[5m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: The KMS refused or could not be reached to sign audit entries.
+          description: >-
+            Audit signing through the KMS failed after its retries in the last 5 minutes.
+            Every action that needs an audit entry fails closed until signing works:
+            check the Vault token (expired, or not renewed) and that Vault is reachable.
+          runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosauditsigningfailing
+
+      - alert: ContextOSStoreErrors
+        expr: sum by (operation) (rate(contextos_store_operation_duration_seconds_count{outcome="error"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Store {{ $labels.operation }} operations are failing.'
+          description: >-
+            {{ $labels.operation }} operations on the document store or audit log have
+            failed for 5 minutes. Governed calls that need them fail closed. Check the
+            database, the connection pool (contextos_store_pool_connections) and its limits.
+          runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosstoreerrors
+
+      - alert: ContextOSNoLeader
+        expr: max(contextos_leader) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: No contextosd replica is the leader.
+          description: >-
+            No replica has held leadership for 5 minutes, so the governance sweep, approval
+            timeouts, notifications, audit export and retention are not running.
+          runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosnoleader
