@@ -15,6 +15,12 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- The Helm chart shuts pods down without stranding tool calls: a preStop sleep
+  while the pod leaves endpoints, then a grace period that covers the server's
+  drain (`shutdown.*`; the chart refuses a shorter one). It also creates a
+  ServiceAccount (token unmounted unless asked, annotations for cloud identity),
+  offers an Ingress, and spreads replicas across zones and nodes by default. The
+  chart now requires Kubernetes 1.30 or later.
 - Audit sinks can send OpenTelemetry logs (`format = "otlp_logs"`, OTLP/HTTP JSON for a
   collector's `/v1/logs`) and ArcSight CEF lines (`format = "cef"`), with a severity
   derived from each entry's kind. Both take an optional bearer token.

@@ -385,6 +385,18 @@ jobs:
           helm template t deploy/helm/contextosd --set packSync.enabled=true --set packSync.repo=https://git.example.com/p.git \
             --show-only templates/deployment.yaml | grep -q -- '--one-time'
           ! helm template t deploy/helm/contextosd --set packSync.enabled=true >/dev/null 2>&1
+          # Shutdown covers the drain, the ServiceAccount token stays unmounted, and an
+          # Ingress renders only with hosts.
+          helm template t deploy/helm/contextosd --show-only templates/deployment.yaml \
+            | grep -q 'sleep: { seconds: 5 }'
+          ! helm template t deploy/helm/contextosd --set shutdown.terminationGracePeriodSeconds=20 >/dev/null 2>&1
+          helm template t deploy/helm/contextosd --show-only templates/serviceaccount.yaml \
+            | grep -q 'automountServiceAccountToken: false'
+          helm template t deploy/helm/contextosd --set ingress.enabled=true \
+            --set-json 'ingress.hosts=["ctx.example.com"]' \
+            --set-json 'ingress.tls=[{"secretName":"ctx-tls","hosts":["ctx.example.com"]}]' \
+            | ./kubeconform -strict -summary -skip ServiceMonitor
+          ! helm template t deploy/helm/contextosd --set ingress.enabled=true >/dev/null 2>&1
           helm template t deploy/helm/contextosd \
             --set-json 'extraVolumes=[{"name":"corp-ca","configMap":{"name":"corp-ca"}}]' \
             --set-json 'extraVolumeMounts=[{"name":"corp-ca","mountPath":"/etc/contextos/ca","readOnly":true}]' \
