@@ -16,7 +16,7 @@ credential is named by an environment variable.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `kind` | `memory` | `memory` (records lost on restart) or `postgres` |
+| `kind` | `memory` | `memory` (records lost on restart; refused unless `[server] development = true`) or `postgres` |
 | `url_env` | (postgres) | Environment variable holding the PostgreSQL URL |
 | `max_connections` | `8` | Pool size |
 

@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 use crate::limits::Limiter;
 
 /// Membership is cluster-wide, not per tenant.
-const SYSTEM_TENANT: &str = "_cluster";
+pub(crate) const SYSTEM_TENANT: &str = "_cluster";
 
 fn key() -> DocKey {
     DocKey::new(SYSTEM_TENANT, DocKind::Replicas, "replicas")

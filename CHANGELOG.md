@@ -5,6 +5,21 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Changed
+
+- `contextosd` refuses `mode = "production"` with the in-memory store, and `towerd`
+  refuses the in-memory store unless `[server] development = true`. Both used to
+  start with a warning and lose the audit chain or the journal on restart.
+- Tenant ids starting with `_` are refused in `[[api_keys]]`; they are reserved
+  for the deployment's own records.
+
+### Added
+
+- Each new runtime configuration is recorded as `config_loaded` in every tenant's
+  audit chain at startup: new and previous digests, posture warnings and per-section
+  counts of settings that tightened, loosened or changed. `ctx evidence-pack` counts
+  it toward SOC 2 CC8.1 (change management).
+
 ### Fixed
 
 - Tower saves its fleet checkpoint for fleets of any realistic size. A checkpoint

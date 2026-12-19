@@ -45,6 +45,11 @@ where
     contextosd::pack_registry::bind_startup(state)
         .await
         .unwrap_or_else(|e| fail(format!("context pack {e}")));
+    match contextosd::config_record::record_startup(state).await {
+        Ok(true) => tracing::info!(digest = %state.running.digest, "recorded configuration in the audit chain"),
+        Ok(false) => {}
+        Err(e) => fail(format!("could not record the configuration in the audit chain: {e}")),
+    }
 }
 
 #[tokio::main]
@@ -190,6 +195,9 @@ async fn main() {
     let timeout = Duration::from_millis(config.server.request_timeout_ms);
     let app = match &config.store {
         StoreConfig::Memory => {
+            if let Some(refusal) = contextosd::config::startup_refusal(&config) {
+                fail(refusal);
+            }
             tracing::warn!("using in-memory store: state is lost on restart");
             let state = build_state(
                 &config,
