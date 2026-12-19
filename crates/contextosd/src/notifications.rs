@@ -1,7 +1,8 @@
-//! Escalation notifications: signed webhooks that tell people a decision is waiting.
-//! Every webhook receives escalations; a shared guarantee's `owner_route` webhook also
-//! receives its aged holds (`shared_hold_aged`, see `contextos_gateway::hold_owners`),
-//! and no other webhook does.
+//! Notifications: signed webhooks that tell people a decision is waiting or an
+//! operational control acted. A webhook receives escalations unless its `events` leave
+//! them out, and the operational events it lists (see [`crate::notification_events`]);
+//! a shared guarantee's `owner_route` webhook also receives its aged holds
+//! (`shared_hold_aged`, see `contextos_gateway::hold_owners`), and no other webhook does.
 //!
 //! The audit chain is the outbox. `escalation_opened` and `escalation_resolved` are
 //! appended exactly when the transition commits, in order, and never change, so the
@@ -53,6 +54,11 @@ pub struct WebhookConfig {
     /// Attempts per event before it is given up (logged and counted).
     #[serde(default = "default_attempts")]
     pub max_attempts: u32,
+    /// Which events this webhook receives: `escalation`, `circuit_breaker`,
+    /// `revocation`, `break_glass`, `quarantine`, `approval_timeout`. Aged holds go to a
+    /// guarantee's `owner_route` webhook regardless.
+    #[serde(default = "crate::notification_events::default_events")]
+    pub events: Vec<crate::notification_events::NotifyEvent>,
 }
 
 fn default_attempts() -> u32 {
@@ -193,7 +199,14 @@ pub fn event_for(entry: &Value, webhook: &WebhookConfig) -> Option<Value> {
             .then(|| hold_event(entry))
             .flatten();
     }
-    event(entry, webhook.link_template.as_deref())
+    if webhook
+        .events
+        .contains(&crate::notification_events::NotifyEvent::Escalation)
+        && let Some(escalation) = event(entry, webhook.link_template.as_deref())
+    {
+        return Some(escalation);
+    }
+    crate::notification_events::event(entry, &webhook.events)
 }
 
 /// The CloudEvent for an audit entry, or `None` if it is not a notified kind.

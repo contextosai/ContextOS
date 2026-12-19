@@ -50,6 +50,7 @@ async fn escalations_in_the_chain_reach_the_webhook_signed_and_once() {
             secret_env: "CONTEXTOS_TEST_NOTIFY_SECRET".into(),
             link_template: Some("https://tower.example/escalations/{escalation_id}".into()),
             max_attempts: 3,
+            events: contextosd::notification_events::default_events(),
         },
         SECRET.as_bytes(),
     )
@@ -146,6 +147,7 @@ async fn a_cursor_kept_by_an_earlier_release_is_carried_over() {
             secret_env: "CONTEXTOS_TEST_NOTIFY_SECRET".into(),
             link_template: None,
             max_attempts: 3,
+            events: contextosd::notification_events::default_events(),
         },
         SECRET.as_bytes(),
     )
@@ -185,4 +187,57 @@ async fn a_cursor_kept_by_an_earlier_release_is_carried_over() {
     let received = received.lock().unwrap();
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].1["subject"], "esc_pending");
+}
+
+#[tokio::test]
+async fn a_kill_switch_revocation_reaches_subscribed_webhooks_only() {
+    use contextosd::notification_events::NotifyEvent;
+    let (url, received) = receiver(Arc::new(AtomicBool::new(false))).await;
+    let (other_url, other_received) = receiver(Arc::new(AtomicBool::new(false))).await;
+    let hook = |id: &str, url: String, events: Vec<NotifyEvent>| {
+        Webhook::new(
+            WebhookConfig {
+                id: id.into(),
+                url,
+                secret_env: "CONTEXTOS_TEST_NOTIFY_SECRET".into(),
+                link_template: None,
+                max_attempts: 3,
+                events,
+            },
+            SECRET.as_bytes(),
+        )
+        .unwrap()
+    };
+    let w = world(&ALL_CONTROLS).await;
+    let mut dispatcher = Dispatcher::new(
+        w.state.store.clone(),
+        w.state.audit.clone(),
+        w.state.metrics.clone(),
+        vec![
+            hook("security", url, vec![NotifyEvent::Revocation, NotifyEvent::BreakGlass]),
+            hook("approvers", other_url, vec![NotifyEvent::Escalation]),
+        ],
+        vec![TENANT.into()],
+        true,
+    );
+    dispatcher.tick().await; // both start at the head
+
+    let revoked = reqwest::Client::new()
+        .post(format!("{}/v1/revocations", w.base))
+        .bearer_auth("ops-key")
+        .json(&json!({"kind": "principal", "target": "svc_suspect", "reason": "INC-7: leaked key"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(revoked.status().is_success(), "{}", revoked.text().await.unwrap());
+    dispatcher.tick().await;
+
+    let received = received.lock().unwrap();
+    assert_eq!(received.len(), 1);
+    let event = &received[0].1;
+    assert_eq!(event["type"], "io.contextos.revocation");
+    assert_eq!(event["subject"], "svc_suspect");
+    assert_eq!(event["data"]["operator"], "svc_oncall");
+    assert!(event["data"].get("reason").is_none(), "free text stays in the chain");
+    assert!(other_received.lock().unwrap().is_empty(), "not subscribed");
 }
