@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct GuardsConfig {
+    /// Built-in secret scanning of arguments and tool results (see
+    /// `contextos_gateway::content_scan`).
+    #[serde(default)]
+    pub secret_scan: SecretScanConfig,
     /// Identical tool calls (same capability and arguments, new operation) a run may
     /// make before the next is refused with `loop_detected`; 0 disables the guard.
     #[serde(default = "default_identical_calls")]
@@ -194,6 +198,7 @@ fn default_identical_calls() -> u64 {
 impl Default for GuardsConfig {
     fn default() -> Self {
         Self {
+            secret_scan: SecretScanConfig::default(),
             identical_tool_calls: default_identical_calls(),
             refuse_repeated_effects: true,
             model_call_min_tokens: default_model_call_tokens(),
@@ -230,4 +235,53 @@ impl Default for GuardsConfig {
 
 fn quarantine_default() -> bool {
     true
+}
+
+/// `[guards.secret_scan]`: credentials and card numbers in what agents send and receive.
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SecretScanConfig {
+    /// `observe` (default) audits a call whose arguments carry a secret
+    /// (`secrets_in_arguments`); `block` also refuses it (`secret_in_arguments`); `off`.
+    #[serde(default)]
+    pub arguments: ArgumentScanMode,
+    /// `redact` replaces secrets in tool output with `"[redacted]"` before the agent sees
+    /// it; `off` (default) leaves output to `[providers.result_screening]`.
+    #[serde(default)]
+    pub results: ResultScanMode,
+}
+
+/// How arguments are scanned for secrets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ArgumentScanMode {
+    Off,
+    #[default]
+    Observe,
+    Block,
+}
+
+/// How tool output is scanned for secrets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultScanMode {
+    #[default]
+    Off,
+    Redact,
+}
+
+impl SecretScanConfig {
+    /// The gateway's setting.
+    #[must_use]
+    pub fn scan(self) -> contextos_gateway::content_scan::SecretScan {
+        use contextos_gateway::content_scan::{ArgumentScan, SecretScan};
+        SecretScan {
+            arguments: match self.arguments {
+                ArgumentScanMode::Off => ArgumentScan::Off,
+                ArgumentScanMode::Observe => ArgumentScan::Observe,
+                ArgumentScanMode::Block => ArgumentScan::Block,
+            },
+            results: self.results == ResultScanMode::Redact,
+        }
+    }
 }

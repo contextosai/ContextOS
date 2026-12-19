@@ -32,6 +32,7 @@ pub mod change_windows;
 mod checkpoints;
 pub mod circuit_breakers;
 mod compensation;
+pub mod content_scan;
 mod coordination;
 mod decisions;
 mod delegation;
@@ -305,6 +306,8 @@ pub struct Gateway<S, L> {
     quarantine_drifted: bool,
     /// Judges confirmed effects' output before the agent sees it (see [`result_screening`]).
     result_screening: Option<Arc<dyn result_screening::ResultScreeningProvider>>,
+    /// Built-in secret scanning of arguments and results (see [`content_scan`]).
+    secret_scan: content_scan::SecretScan,
     /// Maps resource identifiers to canonical ids (see [`resource_identity`]).
     resource_identity: Option<Arc<dyn resource_identity::ResourceIdentityProvider>>,
     /// Approvals that count only after the approver's step-up (see [`step_up`]).

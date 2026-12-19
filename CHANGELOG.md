@@ -15,6 +15,10 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Built-in secret scanning (`[guards.secret_scan]`) catches private keys, cloud and
+  SaaS tokens, JWTs and card numbers. In tool-call arguments it is audited by default,
+  or refused before sending with `arguments = "block"`. In tool output it is redacted
+  with `results = "redact"`.
 - API keys have a lifecycle. `key_id` names a key and `expires_at` ends it.
   `GET /v1/api-keys` lists keys with their status, and `POST /v1/api-keys/revoke`
   revokes a leaked key on every replica within seconds, without a restart, recorded
