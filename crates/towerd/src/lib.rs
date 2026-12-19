@@ -8,6 +8,7 @@ pub mod authority;
 pub mod callers;
 pub mod chargeback;
 pub mod checkpoint;
+pub mod checkpoint_store;
 pub mod collector;
 pub mod compliance;
 pub mod config;

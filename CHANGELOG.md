@@ -5,6 +5,14 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Fixed
+
+- Tower saves its fleet checkpoint for fleets of any realistic size. A checkpoint
+  used to be one document, refused by the store once the fleet passed its 10 000
+  value limit (a few busy agents), so every restart re-verified every chain from
+  genesis. Snapshots are now saved as checksummed chunks in two alternating slots,
+  up to 256 MiB. The first start after upgrading rebuilds the checkpoint once.
+
 ## 0.1.0-alpha.29 - 2026-12-17
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.29.md) cover the Tower-only upgrade,
