@@ -22,6 +22,10 @@ minor versions may break APIs and every break is listed.
 - Usage ceilings warn before they refuse. The first reservation in a window that
   reaches a ceiling's `warn_at_percent` (80 by default) records `usage_ceiling_near`
   in the audit chain, and webhooks can subscribe to it with the `usage_ceiling` event.
+- Adapter credentials. `[adapters.credential]` reads a secret from an environment
+  variable or from a file that rotates, and sends it in any header as `bearer`,
+  `basic` or `raw`, for API-key headers. `capability_credentials` gives single
+  capabilities their own credential.
 - The Helm chart shuts pods down without stranding tool calls: a preStop sleep
   while the pod leaves endpoints, then a grace period that covers the server's
   drain (`shutdown.*`; the chart refuses a shorter one). It also creates a

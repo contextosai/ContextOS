@@ -274,8 +274,8 @@ impl McpAdapter {
                     .header(ACCEPT, "application/json, text/event-stream")
                     .header("mcp-protocol-version", PROTOCOL_VERSION)
                     .json(&message);
-                if let Some(value) = credential.as_ref().and_then(Credential::header) {
-                    request = request.header(reqwest::header::AUTHORIZATION, value);
+                if let Some((name, value)) = credential.as_ref().and_then(Credential::header) {
+                    request = request.header(name, value);
                 }
                 Some(request)
             };
