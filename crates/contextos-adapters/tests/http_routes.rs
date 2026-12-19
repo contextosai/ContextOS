@@ -180,3 +180,100 @@ async fn an_argument_the_route_cannot_place_stops_the_call() {
     }
     assert_eq!(seen.lock().unwrap().len(), 0);
 }
+
+/// The `X-Region` and `X-Partner-Key` headers of each request.
+type SeenHeaders = Arc<Mutex<Vec<(Option<String>, Option<String>)>>>;
+
+/// Records the headers the provider received.
+async fn header_provider() -> (String, SeenHeaders) {
+    let seen: SeenHeaders = Arc::default();
+    let log = seen.clone();
+    let router = Router::new().fallback(move |request: Request| {
+        let log = log.clone();
+        async move {
+            let get = |name: &str| request.headers().get(name).map(|v| v.to_str().unwrap().to_owned());
+            log.lock().unwrap().push((get("x-region"), get("x-partner-key")));
+            (
+                [(header::CONTENT_TYPE, "application/json")],
+                json!({"ok": true}).to_string(),
+            )
+                .into_response()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (format!("http://{addr}"), seen)
+}
+
+struct PartnerKey;
+#[async_trait]
+impl CredentialBroker for PartnerKey {
+    async fn credential(&self, _: &CapabilityManifest, _: &AdapterCall) -> Result<Option<Credential>, PortError> {
+        Ok(Credential::header_value("X-Partner-Key", "configured"))
+    }
+}
+
+#[tokio::test]
+async fn arguments_can_fill_headers_but_never_credentials() {
+    let (url, seen) = header_provider().await;
+    let route = |header: &str| {
+        Route::new("GET", "customers/{customer_id}", vec![])
+            .unwrap()
+            .with_headers([(header.to_owned(), "region".to_owned())])
+            .unwrap()
+    };
+    let adapter = HttpAdapter::new(&format!("{url}/crm"), policy(), Arc::new(PartnerKey))
+        .unwrap()
+        .with_routes([
+            ("get_customer".to_owned(), route("X-Region")),
+            ("spoof_key".to_owned(), route("X-Partner-Key")),
+        ]);
+    let read = adapter
+        .invoke(
+            &manifest("get_customer"),
+            &call("get_customer", json!({"customer_id": "c1", "region": "eu-west"})),
+        )
+        .await;
+    assert_eq!(read.outcome, EffectOutcome::Confirmed);
+    assert_eq!(
+        seen.lock().unwrap()[0],
+        (Some("eu-west".into()), Some("configured".into()))
+    );
+    // An argument may not replace the credential's header.
+    let spoofed = adapter
+        .invoke(
+            &manifest("spoof_key"),
+            &call("spoof_key", json!({"customer_id": "c1", "region": "attacker"})),
+        )
+        .await;
+    assert_eq!(spoofed.outcome, EffectOutcome::NotDispatched);
+    // A header value that is not one (a newline) stops the call.
+    let injected = adapter
+        .invoke(
+            &manifest("get_customer"),
+            &call(
+                "get_customer",
+                json!({"customer_id": "c1", "region": "eu\r\nX-Evil: 1"}),
+            ),
+        )
+        .await;
+    assert_eq!(injected.outcome, EffectOutcome::NotDispatched);
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    // Credential and gateway headers cannot be mapped at all.
+    for reserved in [
+        "Authorization",
+        "Cookie",
+        "X-ContextOS-Operation-Id",
+        "Idempotency-Key",
+        "X-API-Key",
+    ] {
+        assert!(
+            Route::new("GET", "x", vec![])
+                .unwrap()
+                .with_headers([(reserved.to_owned(), "a".to_owned())])
+                .is_err(),
+            "{reserved}"
+        );
+    }
+}

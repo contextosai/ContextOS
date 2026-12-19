@@ -20,6 +20,13 @@
 //!   boolean.
 //! - `GET` and `DELETE` send every other argument in the query string too, and no
 //!   body; `POST`, `PUT` and `PATCH` send the other arguments as the JSON body.
+//! - `headers` maps request headers to arguments (`{"X-Customer-Id" = "customer_id"}`);
+//!   each value must be a string, number or boolean that is a valid header value.
+//!   Headers that carry credentials or that the gateway sets itself (`Authorization`,
+//!   `Cookie`, `Host`, `Content-Type`, `Idempotency-Key`, `traceparent`,
+//!   `X-ContextOS-*`, ...) cannot be mapped, and a call whose mapped header the
+//!   adapter's credential already sets is not sent, so arguments never choose
+//!   credentials.
 //! - An argument the route cannot place (missing path argument, an object where a
 //!   query value is needed) means the call is not sent (definitive).
 //!
@@ -81,6 +88,8 @@ pub struct Route {
     method: Method,
     segments: Vec<Segment>,
     query: Vec<String>,
+    /// Header name (lowercase) and the argument it carries.
+    headers: Vec<(String, String)>,
 }
 
 /// A request a route produced.
@@ -89,6 +98,36 @@ pub struct Request {
     pub method: Method,
     pub url: Url,
     pub body: Option<Map<String, Value>>,
+    /// Headers taken from arguments.
+    pub headers: Vec<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+}
+
+/// Headers an argument may never set: credentials, and those the gateway or the
+/// HTTP stack sets itself.
+fn reserved_for_arguments(name: &str) -> bool {
+    matches!(
+        name,
+        "authorization"
+            | "proxy-authorization"
+            | "cookie"
+            | "set-cookie"
+            | "host"
+            | "content-length"
+            | "content-type"
+            | "accept"
+            | "transfer-encoding"
+            | "connection"
+            | "te"
+            | "upgrade"
+            | "traceparent"
+            | "tracestate"
+            | "idempotency-key"
+            | "mcp-protocol-version"
+            | "mcp-session-id"
+            | "x-api-key"
+            | "forwarded"
+    ) || name.starts_with("x-contextos-")
+        || name.starts_with("x-forwarded-")
 }
 
 fn is_argument_name(name: &str) -> bool {
@@ -133,7 +172,37 @@ impl Route {
             method,
             segments,
             query,
+            headers: Vec::new(),
         })
+    }
+
+    /// Adds headers taken from arguments: `(header name, argument name)`.
+    pub fn with_headers(mut self, headers: impl IntoIterator<Item = (String, String)>) -> Result<Self, String> {
+        let mut names: BTreeSet<String> = self
+            .segments
+            .iter()
+            .filter_map(|s| match s {
+                Segment::Argument(n) => Some(n.clone()),
+                Segment::Literal(_) => None,
+            })
+            .chain(self.query.iter().cloned())
+            .collect();
+        for (header, argument) in headers {
+            let lower = header.to_ascii_lowercase();
+            if reqwest::header::HeaderName::from_bytes(lower.as_bytes()).is_err() || reserved_for_arguments(&lower) {
+                return Err(format!("header {header:?} cannot be taken from an argument"));
+            }
+            if self.headers.iter().any(|(h, _)| *h == lower) {
+                return Err(format!("header {header:?} is mapped twice"));
+            }
+            if !is_argument_name(&argument) || !names.insert(argument.clone()) {
+                return Err(format!(
+                    "header {header:?}: argument {argument:?} is not a usable, unique argument name"
+                ));
+            }
+            self.headers.push((lower, argument));
+        }
+        Ok(self)
     }
 
     pub fn method(&self) -> Method {
@@ -164,6 +233,13 @@ impl Route {
         let mut url = endpoint.clone();
         url.set_path(&path);
         url.set_query(None);
+        let mut headers = Vec::new();
+        for (header, argument) in &self.headers {
+            if let Some(value) = rest.remove(argument) {
+                let value = reqwest::header::HeaderValue::from_str(&scalar(&value)?).ok()?;
+                headers.push((reqwest::header::HeaderName::from_bytes(header.as_bytes()).ok()?, value));
+            }
+        }
         let mut pairs = Vec::new();
         for name in &self.query {
             if let Some(value) = rest.remove(name) {
@@ -185,6 +261,7 @@ impl Route {
             method: self.method,
             url,
             body,
+            headers,
         })
     }
 }

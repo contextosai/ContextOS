@@ -1412,6 +1412,13 @@
       "additionalProperties": false,
       "description": "One tool's request on an HTTP adapter's provider.",
       "properties": {
+        "headers": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Request headers taken from arguments: header name to argument name (`{\"X-Customer-Id\" = \"customer_id\"}`). Credential headers and those the gateway sets cannot be mapped.",
+          "type": "object"
+        },
         "method": {
           "description": "`GET`, `POST`, `PUT`, `PATCH` or `DELETE`. `GET` and `DELETE` send the arguments not in the path as query parameters and no body.",
           "type": "string"

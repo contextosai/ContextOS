@@ -352,6 +352,7 @@ impl AdapterConfig {
                 ));
             }
             let route = contextos_adapters::http_routes::Route::new(&r.method, &r.path, r.query.clone())
+                .and_then(|route| route.with_headers(r.headers.clone()))
                 .map_err(|e| format!("{}: route {}: {e}", self.id, r.tool))?;
             routes.push((r.tool.clone(), route));
         }
@@ -375,6 +376,11 @@ pub struct HttpRouteConfig {
     /// Arguments sent as query parameters; the rest form the JSON body.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub query: Vec<String>,
+    /// Request headers taken from arguments: header name to argument name
+    /// (`{"X-Customer-Id" = "customer_id"}`). Credential headers and those the gateway
+    /// sets cannot be mapped.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 /// OAuth 2.0 client credentials for one adapter's provider.

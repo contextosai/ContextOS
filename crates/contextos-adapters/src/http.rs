@@ -138,8 +138,13 @@ impl Adapter for HttpAdapter {
             Retry::NotSentOnly
         };
         let route = self.routes.get(&manifest.protocol_tool);
-        if route.is_some_and(|r| r.request(self.endpoints.primary(), &call.arguments).is_none()) {
-            return not_dispatched();
+        match route.map(|r| r.request(self.endpoints.primary(), &call.arguments)) {
+            Some(None) => return not_dispatched(),
+            // An argument may not replace a header the gateway or the credential sets.
+            Some(Some(request)) if request.headers.iter().any(|(name, _)| headers.contains_key(name)) => {
+                return not_dispatched();
+            }
+            _ => {}
         }
         let build = |endpoint: &Url| {
             let Some(route) = route else {
@@ -147,10 +152,9 @@ impl Adapter for HttpAdapter {
                 return Some(self.client.post(url).headers(headers.clone()).json(&call.arguments));
             };
             let request = route.request(endpoint, &call.arguments)?;
-            let builder = self
-                .client
-                .request(request.method.reqwest(), request.url)
-                .headers(headers.clone());
+            let mut all = headers.clone();
+            all.extend(request.headers);
+            let builder = self.client.request(request.method.reqwest(), request.url).headers(all);
             Some(match request.body {
                 Some(body) => builder.json(&body),
                 None => builder,
