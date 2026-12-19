@@ -15,6 +15,12 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- HTTP adapters can call an existing REST API as it is. `[[adapters.routes]]` gives
+  a tool its method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), a path under the
+  endpoint with `{argument}` placeholders, each encoded as one segment, and the
+  arguments to send as query parameters. Tools without a route keep
+  `POST {endpoint}/{tool}`. Unsafe templates stop startup; arguments a route cannot
+  place stop the call before it is sent.
 - Notification webhooks can subscribe to operational events with `events`:
   `circuit_breaker`, `revocation`, `break_glass`, `quarantine` and
   `approval_timeout`, alongside `escalation` (the default, so existing webhooks

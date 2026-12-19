@@ -1390,6 +1390,42 @@ so runs reusing an `idempotency_key` never alias at a provider shared across run
 tenants; it is persisted with the operation and reused unchanged on every retry
 (operations claimed before this format keep their original `ctxos:<operation_id>` key).
 
+An HTTP adapter sends `POST {endpoint}/{protocol_tool}` with the arguments as the JSON
+body. To govern an existing REST API as it is, give a tool a route: the method, a path
+under the endpoint with `{argument}` placeholders, and the arguments to send as query
+parameters:
+
+```toml
+[[adapters]]
+id = "adp_crm"
+kind = "http"
+endpoint = "https://crm.internal/api/v3"
+
+[[adapters.routes]]
+tool = "get_customer"              # the manifest's protocol_tool
+method = "GET"
+path = "customers/{customer_id}"   # GET /api/v3/customers/cus_42?expand=orders
+
+[[adapters.routes]]
+tool = "add_note"
+method = "POST"
+path = "customers/{customer_id}/notes"
+query = ["notify"]                 # the remaining arguments are the JSON body
+```
+
+- **Placing arguments.** A path argument must be a non-empty string or an integer and is
+  encoded as one path segment, so an agent's value cannot add segments, climb out of
+  the endpoint's path or reach another host. `GET` and `DELETE` send every other
+  argument as a query parameter and no body; `POST`, `PUT` and `PATCH` send them as the
+  JSON body.
+- **Refusals.** A call whose arguments the route cannot place (a missing path
+  argument, an object where a query value is needed) is not sent (`not_dispatched`).
+  A route that is absolute, climbs (`..`), has a query or fragment, or repeats an
+  argument stops startup, as does a second route for the same tool.
+- **Everything else is unchanged.** Status mapping, `Idempotency-Key`, governance
+  headers, fallback endpoints and completion checks work as for unrouted tools; a route
+  change is classified as an adapter change in configuration review.
+
 An MCP adapter maps a finished tool result into the tool output with a selectable
 projection. `flat` (the default, for existing output schemas) puts `structuredContent`
 members at the top level and presentation under `content`, so a structured member named

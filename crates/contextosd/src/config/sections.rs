@@ -284,6 +284,47 @@ pub struct AdapterConfig {
     /// original mapping; `mcp_result_v1` preserves structured content losslessly.
     #[serde(default)]
     pub result_projection: Option<ResultProjectionConfig>,
+    /// HTTP only: how tools map onto the provider's existing API. A tool without a
+    /// route is sent as `POST {endpoint}/{protocol_tool}` with its arguments as the body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<HttpRouteConfig>,
+}
+
+impl AdapterConfig {
+    /// The adapter's routes, checked: one per tool, each a safe template.
+    pub fn http_routes(&self) -> Result<Vec<(String, contextos_adapters::http_routes::Route)>, String> {
+        let mut routes: Vec<(String, contextos_adapters::http_routes::Route)> = Vec::new();
+        for r in &self.routes {
+            if !contextos_gateway::is_path_segment(&r.tool) || routes.iter().any(|(tool, _)| tool == &r.tool) {
+                return Err(format!(
+                    "{}: route tool {:?} is not a unique tool name",
+                    self.id, r.tool
+                ));
+            }
+            let route = contextos_adapters::http_routes::Route::new(&r.method, &r.path, r.query.clone())
+                .map_err(|e| format!("{}: route {}: {e}", self.id, r.tool))?;
+            routes.push((r.tool.clone(), route));
+        }
+        Ok(routes)
+    }
+}
+
+/// One tool's request on an HTTP adapter's provider.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HttpRouteConfig {
+    /// The manifest's `protocol_tool`.
+    pub tool: String,
+    /// `GET`, `POST`, `PUT`, `PATCH` or `DELETE`. `GET` and `DELETE` send the
+    /// arguments not in the path as query parameters and no body.
+    pub method: String,
+    /// Path under the endpoint, with `{argument}` placeholders filled from top-level
+    /// string or integer arguments, each encoded as one path segment
+    /// (`orders/{order_id}/refunds`).
+    pub path: String,
+    /// Arguments sent as query parameters; the rest form the JSON body.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub query: Vec<String>,
 }
 
 /// OAuth 2.0 client credentials for one adapter's provider.
