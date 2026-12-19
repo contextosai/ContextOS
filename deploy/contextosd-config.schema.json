@@ -1427,9 +1427,24 @@
           "description": "The expected Ed25519 public key (base64url, unpadded) of that version. Startup fails if the KMS reports another, so a hijacked endpoint cannot substitute its own.",
           "type": "string"
         },
+        "renew_token": {
+          "default": false,
+          "description": "Renew the token at half its TTL (`auth/token/renew-self`). Leave off when an agent renews it.",
+          "type": "boolean"
+        },
         "token_env": {
-          "description": "Environment variable holding the Vault token.",
-          "type": "string"
+          "description": "Environment variable holding the Vault token. Name it or `token_file`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token_file": {
+          "description": "A file holding the Vault token, such as a Vault Agent sink: read again every 30 seconds and whenever Vault refuses the token.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "url": {
           "description": "Base URL, e.g. `https://vault.internal:8200` (HTTPS outside development).",
@@ -1440,7 +1455,6 @@
         "kind",
         "url",
         "key_name",
-        "token_env",
         "key_version",
         "public_key"
       ],

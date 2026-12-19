@@ -11,9 +11,12 @@
 //!   `POST {url}/v1/transit/sign/{key}` using `batch_input` and the pinned
 //!   `key_version`, and each signature must carry that version's `vault:vN:` prefix.
 //!
-//! The token comes from an environment variable and is sent only to the configured
-//! URL. A signer that fails, or returns a signature that does not verify, fails the
-//! append; nothing is written unsigned.
+//! The token comes from an environment variable or a file a Vault Agent keeps current,
+//! and is sent only to the configured URL; see [`crate::kms_token`] for how it stays
+//! valid. A signing call that cannot reach Vault or gets a 5xx is tried three times;
+//! one refused with 403 is tried again after the token file is read. A signer that
+//! still fails, or returns a signature that does not verify, fails the append; nothing
+//! is written unsigned.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,8 +35,17 @@ pub struct KmsConfig {
     pub url: String,
     /// The Transit key name (an `ed25519` key).
     pub key_name: String,
-    /// Environment variable holding the Vault token.
-    pub token_env: String,
+    /// Environment variable holding the Vault token. Name it or `token_file`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_env: Option<String>,
+    /// A file holding the Vault token, such as a Vault Agent sink: read again every 30
+    /// seconds and whenever Vault refuses the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_file: Option<String>,
+    /// Renew the token at half its TTL (`auth/token/renew-self`). Leave off when an
+    /// agent renews it.
+    #[serde(default)]
+    pub renew_token: bool,
     /// The Transit key version that signs (pinned: a rotation inside Vault does not
     /// silently change what this `key_id` means).
     pub key_version: u64,
@@ -52,8 +64,43 @@ fn default_mount() -> String {
 struct VaultTransit {
     http: reqwest::Client,
     sign_url: String,
-    token: String,
+    token: Arc<crate::kms_token::Token>,
     key_version: u64,
+}
+
+/// Signing attempts for a transport failure or a 5xx.
+const ATTEMPTS: u32 = 3;
+
+impl VaultTransit {
+    async fn post(&self, body: &Value) -> Result<reqwest::Response, String> {
+        let mut attempt = 0;
+        let mut reloaded = false;
+        loop {
+            attempt += 1;
+            let sent = self
+                .http
+                .post(&self.sign_url)
+                .header("X-Vault-Token", self.token.get())
+                .json(body)
+                .send()
+                .await;
+            match sent {
+                Ok(r) if r.status().is_success() => return Ok(r),
+                Ok(r) if r.status() == reqwest::StatusCode::FORBIDDEN && !reloaded && self.token.from_file() => {
+                    // The agent may have replaced an expired token.
+                    reloaded = true;
+                    if !self.token.reload() {
+                        return Err(format!("the KMS refused to sign ({})", r.status()));
+                    }
+                }
+                Ok(r) if r.status().is_server_error() && attempt < ATTEMPTS => {}
+                Ok(r) => return Err(format!("the KMS refused to sign ({})", r.status())),
+                Err(_) if attempt < ATTEMPTS => {}
+                Err(_) => return Err("the KMS is unreachable".to_owned()),
+            }
+            tokio::time::sleep(Duration::from_millis(200 * u64::from(attempt))).await;
+        }
+    }
 }
 
 const STD: base64::engine::GeneralPurpose = base64::engine::general_purpose::STANDARD;
@@ -66,16 +113,8 @@ impl RemoteSigner for VaultTransit {
             .map(|m| json!({"input": STD.encode(m.as_bytes())}))
             .collect();
         let response = self
-            .http
-            .post(&self.sign_url)
-            .header("X-Vault-Token", &self.token)
-            .json(&json!({"batch_input": batch, "key_version": self.key_version}))
-            .send()
-            .await
-            .map_err(|_| "the KMS is unreachable".to_owned())?;
-        if !response.status().is_success() {
-            return Err(format!("the KMS refused to sign ({})", response.status()));
-        }
+            .post(&json!({"batch_input": batch, "key_version": self.key_version}))
+            .await?;
         let body: Value = response
             .json()
             .await
@@ -118,7 +157,12 @@ pub async fn vault_transit_signer(config: &KmsConfig, key_id: &str, development:
         .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
         .and_then(|b| ed25519_dalek::VerifyingKey::from_bytes(&b).ok())
         .ok_or_else(|| "[audit.kms] public_key must be a base64url Ed25519 public key".to_owned())?;
-    let token = std::env::var(&config.token_env).map_err(|_| format!("{} is not set", config.token_env))?;
+    let source = match (&config.token_env, &config.token_file) {
+        (Some(name), None) => crate::kms_token::Source::Env(name.clone()),
+        (None, Some(path)) => crate::kms_token::Source::File(path.clone()),
+        _ => return Err("[audit.kms] needs exactly one of token_env and token_file".into()),
+    };
+    let token = crate::kms_token::Token::load(source)?;
     let http = contextos_adapters::tls::builder()
         .https_only(!development)
         .timeout(Duration::from_secs(10))
@@ -128,7 +172,7 @@ pub async fn vault_transit_signer(config: &KmsConfig, key_id: &str, development:
     let base = config.url.trim_end_matches('/');
     let key: Value = http
         .get(format!("{base}/v1/{}/keys/{}", config.mount, config.key_name))
-        .header("X-Vault-Token", &token)
+        .header("X-Vault-Token", token.get())
         .send()
         .await
         .map_err(|_| "the KMS is unreachable".to_owned())?
@@ -149,6 +193,16 @@ pub async fn vault_transit_signer(config: &KmsConfig, key_id: &str, development:
         .ok_or_else(|| format!("the KMS has no Ed25519 public key for version {version}"))?;
     if public != pinned {
         return Err("the KMS public key does not match [audit.kms] public_key".into());
+    }
+    if token.from_file() {
+        tokio::spawn(crate::kms_token::reload_file(Arc::downgrade(&token)));
+    }
+    if config.renew_token {
+        tokio::spawn(crate::kms_token::renew(
+            http.clone(),
+            base.to_owned(),
+            Arc::downgrade(&token),
+        ));
     }
     let remote = VaultTransit {
         http,

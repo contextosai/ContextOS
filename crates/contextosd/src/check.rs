@@ -66,7 +66,11 @@ fn named_env(config: &Config) -> Vec<(&str, String)> {
         vars.push((var.as_str(), "the subject key: 64 hex characters".into()));
     }
     match &config.audit.kms {
-        Some(kms) => vars.push((kms.token_env.as_str(), "the KMS token".into())),
+        Some(kms) => {
+            if let Some(var) = &kms.token_env {
+                vars.push((var.as_str(), "the KMS token".into()));
+            }
+        }
         None => vars.push((
             config.audit.signing_seed_env.as_str(),
             "the audit signing seed: 64 hex characters".into(),
@@ -238,9 +242,12 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
     }
 
     report.push(if let Some(kms) = &config.audit.kms {
-        if std::env::var_os(&kms.token_env).is_none() {
-            return Err(format!("{} (the KMS token) is not set", kms.token_env));
-        }
+        let source = match (&kms.token_env, &kms.token_file) {
+            (Some(var), None) => crate::kms_token::Source::Env(var.clone()),
+            (None, Some(path)) => crate::kms_token::Source::File(path.clone()),
+            _ => return Err("[audit.kms] needs exactly one of token_env and token_file".into()),
+        };
+        source.read().map_err(|e| format!("{e} (the KMS token)"))?;
         format!("audit signing via {} at {} (not contacted)", kms.kind, kms.url)
     } else {
         signer_from_env(&config.audit.signing_seed_env, &config.audit.key_id)?;

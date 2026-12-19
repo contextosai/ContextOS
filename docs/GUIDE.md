@@ -3297,7 +3297,8 @@ Production refuses runs without `user.role` (see the threat model's residual ris
   kind = "vault_transit"          # HashiCorp Vault / OpenBao Transit, ed25519 key
   url = "https://vault.internal:8200"
   key_name = "contextos-audit"
-  token_env = "VAULT_TOKEN"
+  token_env = "VAULT_TOKEN"        # or token_file = "/vault/secrets/token"
+  # renew_token = true             # renew it at half its TTL when no agent does
   key_version = 1                  # pinned: a rotation inside Vault does not change this key_id
   public_key = "<base64url Ed25519 public key of that version>"
   ```
@@ -3306,6 +3307,15 @@ Production refuses runs without `user.role` (see the threat model's residual ris
   misconfigured endpoint cannot substitute its own), the URL must be HTTPS outside
   development, and a signature from any other key version is refused. To rotate in
   Vault, add the new version under a new `key_id` and retire the old one.
+
+  A Vault token expires; once it has, every audit append fails. Keep it valid one of
+  two ways. With a Vault Agent (or the agent injector) writing the token to a file,
+  name it in `token_file`: the server reads it again every 30 seconds and whenever
+  Vault refuses the token. Without an agent, set `renew_token = true` with a renewable
+  token: the server renews it (`auth/token/renew-self`) at half its remaining TTL,
+  which needs the default policy's `auth/token/renew-self` and `lookup-self`. Up to
+  the token's maximum TTL only, so a periodic token suits this better. Signing calls
+  that cannot reach Vault or get a 5xx are tried three times before the append fails.
 
   Each group commit signs all its entries in one Transit `batch_input` call, and every
   signature is checked against the key's public key before anything is written; a KMS

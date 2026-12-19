@@ -108,7 +108,9 @@ One tool's request on an HTTP adapter's provider.
 | `kind` | string | required | `vault_transit`. |
 | `mount` | string | `"transit"` | Transit mount path (default `transit`). |
 | `public_key` | string | required | The expected Ed25519 public key (base64url, unpadded) of that version. Startup fails if the KMS reports another, so a hijacked endpoint cannot substitute its own. |
-| `token_env` | string | required | Environment variable holding the Vault token. |
+| `renew_token` | boolean | `false` | Renew the token at half its TTL (`auth/token/renew-self`). Leave off when an agent renews it. |
+| `token_env` | string | unset | Environment variable holding the Vault token. Name it or `token_file`. |
+| `token_file` | string | unset | A file holding the Vault token, such as a Vault Agent sink: read again every 30 seconds and whenever Vault refuses the token. |
 | `url` | string | required | Base URL, e.g. `https://vault.internal:8200` (HTTPS outside development). |
 
 ### `[[audit.retired_keys]]`
