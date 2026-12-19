@@ -1,8 +1,8 @@
 //! Gateway configuration, capabilities and provider registration.
 use super::{
     Adapter, AppendLog, Arc, AuditWriter, CapabilityManifest, DocumentStore, Gateway, GatewayError, HashMap,
-    ManifestError, Ports, Value, change_windows, circuit_breakers, environment_guard, guard_policy, information_flow,
-    json, result_screening, risk_tiers, step_up, upstream_drift,
+    ManifestError, Ports, Value, change_windows, circuit_breakers, content_scan, environment_guard, guard_policy,
+    information_flow, json, result_screening, risk_tiers, step_up, upstream_drift,
 };
 
 impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
@@ -26,6 +26,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             drift: upstream_drift::DriftState::default(),
             quarantine_drifted: true,
             result_screening: None,
+            secret_scan: content_scan::SecretScan::default(),
             resource_identity: None,
             approval_step_up: None,
             information_flow: None,
@@ -91,6 +92,11 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
     /// agent (see [`result_screening`]).
     pub fn set_result_screening(&mut self, provider: Arc<dyn result_screening::ResultScreeningProvider>) {
         self.result_screening = Some(provider);
+    }
+
+    /// Sets the built-in secret scanning of arguments and results (see [`content_scan`]).
+    pub fn set_secret_scan(&mut self, scan: content_scan::SecretScan) {
+        self.secret_scan = scan;
     }
 
     /// Enables the loop guard: after `limit` identical tool calls in a run, the next is

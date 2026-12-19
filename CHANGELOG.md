@@ -15,6 +15,10 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Built-in secret scanning (`[guards.secret_scan]`) catches private keys, cloud and
+  SaaS tokens, JWTs and card numbers. In tool-call arguments it is audited by default,
+  or refused before sending with `arguments = "block"`. In tool output it is redacted
+  with `results = "redact"`.
 - Tower tracks agent governance findings. Each finding has a status, a first-seen
   time and an owner (`POST /api/findings/assign`), and each change is journaled
   (opened, escalated, reopened, resolved as cleared or waived). Risk alerts now send

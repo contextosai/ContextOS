@@ -291,6 +291,14 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 mutations,
             ));
         }
+        // Secrets are redacted before any other screening sees the output.
+        if let Some(sequence) = self
+            .redact_result_secrets(admission, manifest, &operation_id, &mut response.output)
+            .await?
+        {
+            p.report.audit_sequences.push(sequence);
+            p.report.reason_codes.push("result_redacted".into());
+        }
         // Any non-empty tool output about to reach the agent — including input requests
         // and non-confirmed error/pending payloads — is screened first.
         if !response.output.is_empty()

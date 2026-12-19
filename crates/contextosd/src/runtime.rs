@@ -83,6 +83,8 @@ pub struct DispatchSetup {
     pub change_windows: Vec<contextos_gateway::change_windows::ChangeWindow>,
     /// `[[guards.circuit_breakers]]`.
     pub circuit_breakers: Vec<contextos_gateway::circuit_breakers::BreakerRule>,
+    /// `[guards.secret_scan]`.
+    pub secret_scan: contextos_gateway::content_scan::SecretScan,
     /// `[providers.action_monitor]` with `[guards.action_monitor]`.
     pub action_monitor: Option<(
         Arc<dyn contextos_gateway::action_monitor::ActionMonitorProvider>,
@@ -151,6 +153,7 @@ where
     gateway.set_usage_ceilings(setup.usage_ceilings);
     gateway.set_quarantine_drifted_tools(setup.quarantine_drifted_tools);
     gateway.set_circuit_breakers(setup.circuit_breakers);
+    gateway.set_secret_scan(setup.secret_scan);
     gateway.set_action_monitor(setup.action_monitor);
     if let Some(screening) = setup.result_screening {
         gateway.set_result_screening(screening);
@@ -470,6 +473,7 @@ pub fn dispatch_setup_from_config(config: &crate::Config) -> Result<Option<Dispa
         usage_ceilings: config.guards.usage_ceilings.clone(),
         quarantine_drifted_tools: config.guards.quarantine_drifted_tools,
         circuit_breakers: config.guards.circuit_breakers.clone(),
+        secret_scan: config.guards.secret_scan.scan(),
         action_monitor: match &providers.action_monitor {
             Some(p) => Some((
                 Arc::new(contextos_adapters::remote::RemoteActionMonitor(remote(p)?)) as _,

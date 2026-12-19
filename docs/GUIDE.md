@@ -1344,6 +1344,27 @@ minimal, development-only implementation):
   - A failing or malformed answer withholds.
   - Every non-`pass` verdict is audited (`result_screened`) with pointers and reasons,
     never content.
+- **Built-in secret scanning** (`[guards.secret_scan]`, no service needed) — finds
+  credentials and card numbers in what agents send and receive: PEM private keys, AWS
+  access keys, GitHub, Slack, Stripe live and Anthropic keys, JWTs, and card numbers
+  (with a card prefix and a valid Luhn digit). Patterns are anchored on their prefixes,
+  so ordinary ids do not match.
+
+  ```toml
+  [guards.secret_scan]
+  arguments = "block"   # observe (default) | block | off
+  results = "redact"    # off (default) | redact
+  ```
+
+  - **Arguments.** `observe` audits a call whose arguments carry a secret
+    (`secrets_in_arguments`, with JSON pointers and kinds) and sends it. `block` refuses
+    it before anything is sent (`blocked`, `secret_in_arguments`), so an agent cannot
+    pass on a credential it read. Every call is scanned, reads included, because a
+    read can send data out too.
+  - **Results.** `redact` replaces each string in a tool's output that carries a
+    secret with `"[redacted]"` before the agent or the result-screening service sees
+    it, audited as `result_screened` with verdict `redact` and the kinds as reasons.
+  - The chain records where a secret was and what kind it was, never its value.
 - **Action monitor** (optional, `[providers.action_monitor]`, thresholds in
   `[guards.action_monitor]`) — before every effectful or data-sending call, receives the
   run, the capability, the action binding (arguments, resources, recipients, amount) and
