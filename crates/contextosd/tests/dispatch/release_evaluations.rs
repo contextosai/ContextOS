@@ -243,6 +243,8 @@ async fn evidence_is_scoped_to_the_tenant_and_exact_build() {
             principal_id: "other_reader".into(),
             scopes: vec!["audit:read".into()],
             agent_ids: None,
+            key_id: None,
+            expires_at: None,
         });
     })
     .await;

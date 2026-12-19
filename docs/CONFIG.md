@@ -83,6 +83,8 @@ One tool's request on an HTTP adapter's provider.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `agent_ids` | array of string | unset | The agent ids this key is issued for (see `agent_binding`). |
+| `expires_at` | string | unset | RFC 3339 time after which the key no longer authenticates. |
+| `key_id` | string | unset | How listings, revocations and audit records name the key (unique). |
 | `key_sha256` | string | required | `sha256:<hex>` of the raw key. |
 | `principal_id` | string | required | Principal the key authenticates. |
 | `scopes` | array of string | required | API scopes granted, such as `admit`, `dispatch` or `audit:read`. |
@@ -124,7 +126,7 @@ One tool's request on an HTTP adapter's provider.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `batch` | integer | `100` | Entries per request. |
-| `format` | `"contextos"` \| `"splunk_hec"` \| `"datadog"` \| `"elastic_bulk"` | `"contextos"` | The wire format: `contextos` (default), `splunk_hec`, `datadog` or `elastic_bulk` (see `audit_sink_formats`). |
+| `format` | `"contextos"` \| `"splunk_hec"` \| `"datadog"` \| `"elastic_bulk"` \| `"otlp_logs"` \| `"cef"` | `"contextos"` | The wire format: `contextos` (default), `splunk_hec`, `datadog` or `elastic_bulk` (see `audit_sink_formats`). |
 | `id` | string | required | Sink id, used in metrics and delivery cursors. |
 | `kinds` | array of string | `[]` | Entry kinds to deliver; every kind when empty. |
 | `mask` | array of string | `[]` | Payload fields to mask (see the module documentation). |
@@ -518,6 +520,7 @@ One `[[guards.usage_ceilings]]` entry.
 | `limit` | integer | required |  |
 | `per` | `"agent"` \| `"tenant"` | required |  |
 | `resource` | `"tokens"` \| `"cost_cents"` | required |  |
+| `warn_at_percent` | integer | unset | Share of the limit (1 to 99 percent) at which `usage_ceiling_near` is recorded once per window; 80 when unset. |
 | `window_seconds` | integer | required | 60 seconds to 31 days. |
 
 ## `[identity]`
@@ -568,7 +571,7 @@ A principal in one tenant. Principal ids come from each tenant's own credentials
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `events` | array of `"escalation"` \| `"circuit_breaker"` \| `"revocation"` \| `"break_glass"` \| `"quarantine"` \| `"approval_timeout"` | `["escalation"]` | Which events this webhook receives: `escalation`, `circuit_breaker`, `revocation`, `break_glass`, `quarantine`, `approval_timeout`. Aged holds go to a guarantee's `owner_route` webhook regardless. |
+| `events` | array of `"escalation"` \| `"circuit_breaker"` \| `"revocation"` \| `"break_glass"` \| `"quarantine"` \| `"approval_timeout"` \| `"usage_ceiling"` | `["escalation"]` | Which events this webhook receives: `escalation`, `circuit_breaker`, `revocation`, `break_glass`, `quarantine`, `approval_timeout`. Aged holds go to a guarantee's `owner_route` webhook regardless. |
 | `id` | string | required | Webhook id, which guarantees name in `owner_route` and metrics label. |
 | `link_template` | string | unset | Link to the decision, with `{escalation_id}`, `{run_id}` and `{tenant_id}` replaced (for example your Tower URL). |
 | `max_attempts` | integer | `12` | Attempts per event before it is given up (logged and counted). |

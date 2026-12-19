@@ -262,6 +262,31 @@ have loaded. Tokens need `kid`, `iss`, `aud`, `sub` and `exp`. Scopes recognized
 `meter`, `config`, `authorize`, `attest`, `exposure:import`, `outcome:report`,
 `break_glass`.
 
+API keys can be named, given an expiry, and revoked without a restart:
+
+```toml
+[[api_keys]]
+key_sha256 = "sha256:…"
+tenant_id = "tenant_acme_prod"
+principal_id = "svc_orchestrator"
+scopes = ["admit", "dispatch"]
+key_id = "orchestrator-2026-12"          # unique; names the key in listings and audit
+expires_at = "2027-03-31T00:00:00Z"       # refused after this time
+```
+
+- **Expiry.** A key past `expires_at` is refused like an unknown key. Startup logs a
+  warning for each key that has expired or expires within two weeks; rotate by adding
+  the new key, moving callers, then removing the old one.
+- **Listing.** `GET /v1/api-keys` (`config` scope) lists each configured key's id,
+  tenant, principal, scopes, expiry and status (`active`, `expired`, `revoked`) with a
+  hash prefix, never the full hash.
+- **Revocation.** `POST /v1/api-keys/revoke` (`config`) with `{"key_id": …}` or
+  `{"key_sha256": …}` refuses the key at once on the replica that took the request and
+  within five seconds on every other one. The revocation is kept in the store, so it
+  survives restarts, and is recorded as `api_key_revoked` in the key's tenant chain
+  (webhooks subscribed to `revocation` receive it). It cannot be undone: issue a new
+  key. Remove a revoked key from the configuration at the next change.
+
 #### Bind runs to the agent the credential is issued for
 
 A token proves the principal; the agent a run declares (`run_context.agent.agent_id`)
@@ -603,6 +628,17 @@ masking, ordering and retries are the same in every format:
 | `splunk_hec` | `https://splunk:8088/services/collector/event` | an HEC token | one HEC event per entry (`time` from `emitted_at`, `sourcetype` `contextos:audit`) |
 | `datadog` | `https://http-intake.logs.datadoghq.com/api/v2/logs` (your site) | an API key | a log per entry, tagged `tenant`, `kind`, `sink` |
 | `elastic_bulk` | `https://es:9200/contextos-audit/_bulk` | an API key (`id:key`, base64) | `create` actions with `_id` `<tenant>:<sequence>` |
+| `otlp_logs` | an OpenTelemetry collector, `https://otel-collector:4318/v1/logs` | a bearer token, if the collector wants one | one OTLP log record per entry: the entry as its body, `contextos.tenant_id`, `contextos.audit.kind` and `contextos.audit.sequence` attributes |
+| `cef` | a collector that accepts newline-delimited text over HTTPS | a bearer token, if it wants one | one ArcSight CEF line per entry: the kind as signature id and name, tenant in `cs1`, sequence in `cn1`, `rt` from `emitted_at`, the entry in `msg` |
+
+`otlp_logs` and `cef` set a severity from the kind: revocations, break-glass grants,
+tripped breakers, full indexes, failed audit verification and conflicting facts are
+high (CEF 8, OpenTelemetry `ERROR`), refusals, quarantines and timeouts are warnings
+(6, `WARN`), the rest informational (3, `INFO`). Through an OpenTelemetry collector the
+same records reach any logs backend, including those that store OCSF. There is no
+native OCSF format: its API Activity class requires cloud, source endpoint and
+threat-intelligence attributes that an audit entry does not have, and ContextOS does
+not invent them.
 
 ```toml
 [[audit_sinks]]
@@ -2245,6 +2281,12 @@ call has happened; the ceiling then refuses reservations for the rest of its win
 Self-reported usage is charged at the reservation, so for ceilings that must hold
 against callers who reserve too little, route model calls through a metering gateway.
 
+A ceiling warns before it refuses: the first reservation that brings a window's usage
+to `warn_at_percent` of its limit (80 when unset, 1 to 99) records `usage_ceiling_near`
+in the tenant's audit chain with the ceiling, the agent (for `per = "agent"`), the
+limit, the usage and when the window ends. It is recorded once per ceiling, agent or
+tenant, and window. A webhook subscribed to `usage_ceiling` receives it.
+
 Windows are fixed (aligned to the epoch), not sliding: a burst that straddles a window
 boundary can use up to twice the limit within one window's length, so choose the limit
 with that in mind. A hold never settled stays counted until its window ends. Replans
@@ -2723,6 +2765,7 @@ link_template = "https://tower.example/escalations/{escalation_id}"
   | `break_glass` | `break_glass_opened`, `break_glass_closed` | `io.contextos.break.glass.opened`, `.closed` |
   | `quarantine` | `upstream_quarantine_released` | `io.contextos.upstream.quarantine.released` |
   | `approval_timeout` | `approval_timed_out` | `io.contextos.approval.timed.out` |
+  | `usage_ceiling` | `usage_ceiling_near` | `io.contextos.usage.ceiling.near` |
 
   ```toml
   [[notifications]]

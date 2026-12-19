@@ -4,3 +4,4 @@ description: ContextOS runtime server - governed compilation, admission, tool di
 type: application
 version: 0.1.0-alpha.29
 appVersion: "0.1.0-alpha.29"
+kubeVersion: ">=1.30.0-0"

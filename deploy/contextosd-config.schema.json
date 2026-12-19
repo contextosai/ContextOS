@@ -186,6 +186,20 @@
             "null"
           ]
         },
+        "expires_at": {
+          "description": "RFC 3339 time after which the key no longer authenticates.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key_id": {
+          "description": "How listings, revocations and audit records name the key (unique).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "key_sha256": {
           "description": "`sha256:<hex>` of the raw key.",
           "type": "string"
@@ -1590,7 +1604,7 @@
         },
         {
           "const": "revocation",
-          "description": "`revocation`, `revocation_restored`: the kill switch stopped or restored a target.",
+          "description": "`revocation`, `revocation_restored`: the kill switch stopped or restored a target; `api_key_revoked`: an API key was revoked.",
           "type": "string"
         },
         {
@@ -1606,6 +1620,11 @@
         {
           "const": "approval_timeout",
           "description": "`approval_timed_out`: an approval was not decided in time.",
+          "type": "string"
+        },
+        {
+          "const": "usage_ceiling",
+          "description": "`usage_ceiling_near`: a usage ceiling reached its warning level this window.",
           "type": "string"
         }
       ]
@@ -2385,7 +2404,9 @@
         "contextos",
         "splunk_hec",
         "datadog",
-        "elastic_bulk"
+        "elastic_bulk",
+        "otlp_logs",
+        "cef"
       ],
       "type": "string"
     },
@@ -2876,6 +2897,16 @@
         },
         "resource": {
           "$ref": "#/$defs/CeilingResource"
+        },
+        "warn_at_percent": {
+          "description": "Share of the limit (1 to 99 percent) at which `usage_ceiling_near` is recorded once per window; 80 when unset.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "window_seconds": {
           "description": "60 seconds to 31 days.",

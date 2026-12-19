@@ -19,7 +19,8 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         {{- with .Values.podAnnotations }}{{ toYaml . | nindent 8 }}{{- end }}
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: {{ include "contextosd.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountToken }}
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
@@ -27,7 +28,12 @@ spec:
         runAsGroup: 65532
         fsGroup: 65532
         seccompProfile: { type: RuntimeDefault }
-      terminationGracePeriodSeconds: 30
+      {{- $drain := .Values.shutdown.drainSeconds | int }}
+      {{- $preStop := .Values.shutdown.preStopSleepSeconds | int }}
+      {{- if lt (int .Values.shutdown.terminationGracePeriodSeconds) (add $drain $preStop 5) }}
+      {{- fail "shutdown.terminationGracePeriodSeconds must exceed preStopSleepSeconds + drainSeconds by at least 5" }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.shutdown.terminationGracePeriodSeconds }}
       {{- if .Values.packSync.enabled }}
       initContainers:
         - name: pack-sync-init
@@ -63,6 +69,13 @@ spec:
             httpGet: { path: /healthz, port: http }
             periodSeconds: 2
             failureThreshold: 30
+          {{- if gt (int .Values.shutdown.preStopSleepSeconds) 0 }}
+          # Keep serving while endpoints and load balancers stop routing here, then
+          # stop accepting and let calls in flight finish (server.drain_timeout_ms).
+          lifecycle:
+            preStop:
+              sleep: { seconds: {{ .Values.shutdown.preStopSleepSeconds }} }
+          {{- end }}
           resources: {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - name: config
@@ -117,6 +130,16 @@ spec:
       {{- with .Values.affinity }}
       affinity: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.topologySpreadConstraints }}
-      topologySpreadConstraints: {{- toYaml . | nindent 8 }}
+      {{- if .Values.topologySpreadConstraints }}
+      topologySpreadConstraints: {{- toYaml .Values.topologySpreadConstraints | nindent 8 }}
+      {{- else if .Values.spreadReplicas }}
+      # Prefer replicas on different zones and nodes; never block scheduling for it.
+      topologySpreadConstraints:
+        {{- range list "topology.kubernetes.io/zone" "kubernetes.io/hostname" }}
+        - maxSkew: 1
+          topologyKey: {{ . }}
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "contextosd.selectorLabels" $ | nindent 14 }}
+        {{- end }}
       {{- end }}

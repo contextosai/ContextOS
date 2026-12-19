@@ -2,6 +2,7 @@
 
 pub mod absence;
 pub mod agent_binding;
+pub mod api_keys;
 pub mod app;
 pub mod attest;
 pub mod audit_sink_formats;
@@ -368,6 +369,12 @@ where
         ),
         in_flight: Arc::default(),
     });
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        runtime.spawn(api_keys::run(Arc::downgrade(&state)));
+    }
+    for warning in api_keys::expiry_warnings(&config.api_keys) {
+        tracing::warn!("{warning}");
+    }
     if config.pack_reload_secs > 0
         && let Ok(runtime) = tokio::runtime::Handle::try_current()
     {

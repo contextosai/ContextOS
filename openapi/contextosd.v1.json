@@ -3808,6 +3808,188 @@
         "x-contextos-scope": "control"
       }
     },
+    "/v1/api-keys": {
+      "get": {
+        "operationId": "list_api_keys",
+        "summary": "The configured API keys and their status",
+        "description": "Each configured key's id, tenant, principal, scopes, expiry and status (`active`, `expired` or `revoked`), with a hash prefix; never the full hash.",
+        "responses": {
+          "200": {
+            "description": "The configured keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "api_keys"
+                  ],
+                  "properties": {
+                    "api_keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "key_id",
+                          "key_sha256_prefix",
+                          "tenant_id",
+                          "principal_id",
+                          "scopes",
+                          "expires_at",
+                          "status"
+                        ],
+                        "properties": {
+                          "key_id": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "key_sha256_prefix": {
+                            "type": "string"
+                          },
+                          "tenant_id": {
+                            "type": "string"
+                          },
+                          "principal_id": {
+                            "type": "string"
+                          },
+                          "scopes": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "expires_at": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "status": {
+                            "enum": [
+                              "active",
+                              "expired",
+                              "revoked"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
+    "/v1/api-keys/revoke": {
+      "post": {
+        "operationId": "revoke_api_key",
+        "summary": "Revoke an API key on every replica",
+        "description": "Refuses the key at once on this replica and within five seconds on every other one, survives restarts, and records `api_key_revoked` in the key's tenant chain. Revocation cannot be undone.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "maxProperties": 1,
+                "properties": {
+                  "key_id": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "key_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The key is revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "revoked",
+                    "already_revoked",
+                    "key_id"
+                  ],
+                  "properties": {
+                    "revoked": {
+                      "const": true
+                    },
+                    "already_revoked": {
+                      "type": "boolean"
+                    },
+                    "key_id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
     "/v1/config": {
       "get": {
         "operationId": "running_config",
