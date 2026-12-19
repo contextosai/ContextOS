@@ -31,6 +31,7 @@ pub mod guards;
 pub mod http;
 pub mod in_flight;
 pub mod kms;
+pub mod kms_token;
 pub mod limits;
 pub mod mcp;
 pub mod mcp_stdio;
