@@ -19,17 +19,46 @@ use url::Url;
 
 /// A short-lived, capability-scoped credential. Its value is never printed.
 #[derive(Clone)]
-pub struct Credential(String);
+pub struct Credential {
+    name: HeaderName,
+    value: String,
+}
 
 impl Credential {
+    /// `Authorization: Bearer <token>`.
     pub fn bearer(token: impl Into<String>) -> Self {
-        Self(token.into())
+        Self {
+            name: reqwest::header::AUTHORIZATION,
+            value: format!("Bearer {}", token.into()),
+        }
     }
 
-    pub(crate) fn header(&self) -> Option<HeaderValue> {
-        let mut value = HeaderValue::from_str(&format!("Bearer {}", self.0)).ok()?;
+    /// `<header>: <value>` as given, such as `X-API-Key: <key>` or
+    /// `Authorization: Basic <base64>`; `None` when the header name is not valid or is
+    /// one the gateway sets itself.
+    pub fn header_value(header: &str, value: impl Into<String>) -> Option<Self> {
+        let name = HeaderName::from_bytes(header.as_bytes()).ok()?;
+        let reserved = matches!(
+            name.as_str(),
+            "host"
+                | "content-length"
+                | "content-type"
+                | "accept"
+                | "traceparent"
+                | "idempotency-key"
+                | "mcp-protocol-version"
+                | "mcp-session-id"
+        ) || name.as_str().starts_with("x-contextos-");
+        (!reserved).then(|| Self {
+            name,
+            value: value.into(),
+        })
+    }
+
+    pub(crate) fn header(&self) -> Option<(HeaderName, HeaderValue)> {
+        let mut value = HeaderValue::from_str(&self.value).ok()?;
         value.set_sensitive(true);
-        Some(value)
+        Some((self.name.clone(), value))
     }
 }
 
@@ -154,8 +183,8 @@ pub(crate) fn governance_headers(call: &AdapterCall, credential: Option<&Credent
     if let Some(generation) = call.executor_generation {
         put("x-contextos-executor-generation", &generation.to_string());
     }
-    if let Some(value) = credential.and_then(Credential::header) {
-        headers.insert(reqwest::header::AUTHORIZATION, value);
+    if let Some((name, value)) = credential.and_then(Credential::header) {
+        headers.insert(name, value);
     }
     headers
 }

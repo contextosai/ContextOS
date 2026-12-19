@@ -24,6 +24,7 @@ mod guardrail_fields;
 pub mod inbox;
 pub mod intel;
 pub mod inventory;
+pub mod operations;
 pub mod ops;
 pub mod pins;
 pub mod records;

@@ -16,7 +16,8 @@ pub enum NotifyEvent {
     Escalation,
     /// `circuit_breaker_tripped`: a breaker opened (and, with `trip = "revoke"`, revoked).
     CircuitBreaker,
-    /// `revocation`, `revocation_restored`: the kill switch stopped or restored a target.
+    /// `revocation`, `revocation_restored`: the kill switch stopped or restored a target;
+    /// `api_key_revoked`: an API key was revoked.
     Revocation,
     /// `break_glass_opened`, `break_glass_closed`: an emergency grant lifted guards.
     BreakGlass,
@@ -50,6 +51,10 @@ fn operational(kind: &str) -> Option<(NotifyEvent, &'static [&'static str])> {
             ],
         ),
         "revocation" | "revocation_restored" => (NotifyEvent::Revocation, &["kind", "target", "operator"]),
+        "api_key_revoked" => (
+            NotifyEvent::Revocation,
+            &["key_id", "key_sha256_prefix", "principal_id", "revoked_by"],
+        ),
         "break_glass_opened" => (
             NotifyEvent::BreakGlass,
             &[

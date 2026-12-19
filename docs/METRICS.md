@@ -28,6 +28,8 @@ come only from the replica leading the sweep.
 | `contextos_http_request_duration_ms` | histogram | `route` | Request latency in milliseconds. |
 | `contextos_http_requests_total` | counter | `route`, `status` | HTTP requests by route and status. |
 | `contextos_index_fill_ratio` | gauge | `index` | Entries in the fullest tenant's capped index over its cap (leader only). |
+| `contextos_kms_sign_total` | counter | `outcome` | Audit signing calls to the KMS by outcome (signed, retried, failed). |
+| `contextos_leader` | gauge | none | Whether this replica runs the cluster's leader-only tasks (1) or not (0). |
 | `contextos_notifications_total` | counter | `webhook`, `outcome` | Escalation notification attempts by webhook and outcome. |
 | `contextos_pack_intent_mismatches_total` | counter | `mode` | Runs whose intent their Context Pack's rules do not name, by mode. |
 | `contextos_replicas` | gauge | none | Live replicas sharing tenant limits. |
@@ -36,6 +38,8 @@ come only from the replica leading the sweep.
 | `contextos_shared_holds` | gauge | `guarantee`, `state` | Held shared-guarantee receipts by diagnosed state, at the last full sweep (leader only). |
 | `contextos_shared_ledgers_unreadable` | gauge | none | Exposure ledgers the last sweep could not read. |
 | `contextos_shared_receipts_fill_ratio` | gauge | `guarantee` | Live receipts of the fullest ledger over the receipt cap. |
+| `contextos_store_operation_duration_seconds` | histogram | `operation`, `outcome` | Store and audit log operations by kind and outcome (ok, conflict, error). |
+| `contextos_store_pool_connections` | gauge | `state` | PostgreSQL pool connections by state (open, idle). |
 | `contextos_task_authorization_amendments_total` | counter | `change` | Amended task authorizations by change. |
 | `contextos_upstream_tool` | gauge | `capability`, `status` | Each pinned capability's upstream tool status (1 for the current one). |
 | `contextos_user_binding_mismatches_total` | counter | `reason` | Runs whose declared user their credential does not act for, by reason. |

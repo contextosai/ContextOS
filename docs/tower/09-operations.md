@@ -11,6 +11,8 @@ credential is named by an environment variable.
 |---|---|---|
 | `listen` | required | Address to bind, e.g. `0.0.0.0:8090` |
 | `development` | `false` | Allows `http://` sources and the published example keys. Never in production |
+| `request_timeout_ms` | `120000` | A request running longer gets `504` (model calls included); at least 1000 |
+| `max_concurrent_requests` | `256` | Past this many requests in progress, a request gets `503` with `Retry-After: 1` instead of queueing. Probes and `/metrics` are exempt |
 
 ### `[store]`
 
@@ -273,7 +275,14 @@ the number of agents and active guardrails, not with traffic.
 
 ## Monitoring
 
-- `GET /healthz` returns `ok` while the process serves.
+- `GET /healthz` returns `ok` while the process serves (liveness). `GET /readyz`
+  returns `200` once Tower's store answers and `503` otherwise (readiness).
+- `GET /metrics` (Prometheus text, no credentials: keep it off the public ingress)
+  exports `towerd_http_requests_total{route,status}`,
+  `towerd_http_request_duration_seconds{route}`, `towerd_requests_shed_total` and
+  `towerd_revocations_pending`, the kill-switch changes not yet delivered to a runtime.
+  Alert on a `towerd_revocations_pending` above zero for more than a few minutes (a
+  runtime is not getting a revocation), on 5xx rates, and on any shed requests.
 - Logs are JSON (`RUST_LOG` filters). Watch for `audit chain failed verification`
   (error), and `startup failed`.
 - The Runtimes page and `GET /api/sources/health` show each source's `state`, `lag`
