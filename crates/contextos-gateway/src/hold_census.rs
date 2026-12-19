@@ -177,4 +177,80 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             .and_then(|index| index.body["keys"].as_array().map(Vec::len))
             .unwrap_or(0))
     }
+
+    /// How full each capped per-tenant index is for `tenant`, as a share of its cap:
+    /// open escalations, approval requests watched for a timeout, and open outcomes.
+    pub async fn index_fill(&self, tenant: &str) -> Result<[(&'static str, f64); 3], GatewayError> {
+        let len = |body: Option<&Value>, field: &str| body.and_then(|b| b[field].as_array().map(Vec::len)).unwrap_or(0);
+        let escalations = self
+            .store
+            .get(&DocKey::new(tenant, DocKind::Escalation, "open"))
+            .await?;
+        let watched = self
+            .store
+            .get(&DocKey::new(tenant, DocKind::ApprovalTimeouts, "open"))
+            .await?;
+        let outcomes = self.store.get(&DocKey::new(tenant, DocKind::Outcome, "open")).await?;
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = |n: usize, cap: usize| n as f64 / cap as f64;
+        Ok([
+            (
+                "escalations",
+                ratio(
+                    len(escalations.as_ref().map(|d| &d.body), "keys"),
+                    crate::escalation::MAX_OPEN,
+                ),
+            ),
+            (
+                "approval_timeouts",
+                ratio(
+                    len(watched.as_ref().map(|d| &d.body), "ids"),
+                    crate::approval_timeout::MAX_TRACKED,
+                ),
+            ),
+            (
+                "outcomes",
+                ratio(
+                    len(outcomes.as_ref().map(|d| &d.body), "keys"),
+                    crate::outcomes::MAX_TENANT_OUTCOMES,
+                ),
+            ),
+        ])
+    }
+
+    /// Records that a capped index refused `id`: what it stood for (an escalation
+    /// shown to people, a timeout enforced) does not happen for it.
+    pub(crate) async fn index_full(&self, tenant: &str, index: &str, id: &str) -> Result<(), GatewayError> {
+        tracing::error!(tenant, index, id, "a capped index is full; the entry is not tracked");
+        self.audit
+            .append(
+                tenant,
+                "index_full",
+                serde_json::json!({"index": index, "id": id}),
+                &self.now(),
+            )
+            .await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use contextos_contract::canonical::canonicalize;
+    use serde_json::json;
+
+    /// A full index must still be one storable document: a cap the store's value limit
+    /// reaches first would fail every write near it instead of refusing one entry.
+    #[test]
+    fn a_full_index_fits_one_document() {
+        for (cap, field) in [
+            (crate::escalation::MAX_OPEN, "keys"),
+            (crate::approval_timeout::MAX_TRACKED, "ids"),
+            (crate::outcomes::MAX_TENANT_OUTCOMES, "keys"),
+        ] {
+            let ids: Vec<String> = (0..cap).map(|i| format!("{field}_{i:064}")).collect();
+            let full = json!({field: ids, "cursor": u64::MAX, "revision": 1});
+            assert!(canonicalize(&full).is_ok(), "{field} at {cap}");
+        }
+    }
 }

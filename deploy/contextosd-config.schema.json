@@ -2376,7 +2376,9 @@
         "contextos",
         "splunk_hec",
         "datadog",
-        "elastic_bulk"
+        "elastic_bulk",
+        "otlp_logs",
+        "cef"
       ],
       "type": "string"
     },

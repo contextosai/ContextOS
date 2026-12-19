@@ -133,6 +133,19 @@ groups:
             live receipts. At the cap every new effect on that resource is refused.
           runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosreceiptsnearcap
 
+      - alert: ContextOSIndexNearCap
+        expr: max by (index) (contextos_index_fill_ratio) > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A tenant''s {{ $labels.index }} index is close to its cap.'
+          description: >-
+            The fullest tenant's {{ $labels.index }} index holds more than 80% of its cap. At
+            the cap new escalations stop reaching the inbox, approval requests stop timing
+            out, or effects needing an outcome are refused; each miss is audited as index_full.
+          runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#contextosindexnearcap
+
       - alert: ContextOSUnreadableLedgers
         expr: max(contextos_shared_ledgers_unreadable) > 0
         labels:
