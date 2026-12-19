@@ -15,6 +15,12 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- The Helm chart shuts pods down without stranding tool calls: a preStop sleep
+  while the pod leaves endpoints, then a grace period that covers the server's
+  drain (`shutdown.*`; the chart refuses a shorter one). It also creates a
+  ServiceAccount (token unmounted unless asked, annotations for cloud identity),
+  offers an Ingress, and spreads replicas across zones and nodes by default. The
+  chart now requires Kubernetes 1.30 or later.
 - HTTP adapters can call an existing REST API as it is. `[[adapters.routes]]` gives
   a tool its method (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`), a path under the
   endpoint with `{argument}` placeholders, each encoded as one segment, and the
