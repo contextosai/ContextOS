@@ -2771,8 +2771,11 @@ For a durable approval service, point `[providers.approvals]` at Tower
 (`[approval_service]` in [Tower operations](tower/09-operations.md)). It routes each
 request by capability and runtime, escalates through tiers, honours delegations, never
 lets the requester decide, and keeps requests and decisions in its store and signed
-journal. People decide on Tower's *Approve* page. `./examples/tower/approvals.sh` runs a
-real gateway against it.
+journal. People decide on Tower's *Approve* page, or with the Approve and Deny buttons of
+its Slack messages. Teams cards, e-mails and signed webhooks link back to Tower. Tower
+tells approvers again when a request reaches a later tier, retries failed deliveries
+and journals every notice. `./examples/tower/approvals.sh` runs a real gateway against
+it, approving in Tower and denying from Slack.
 
 ### Escalations
 

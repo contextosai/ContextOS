@@ -10,6 +10,7 @@ pub mod access_review;
 pub mod activity;
 mod activity_query;
 mod approval_requests;
+mod approval_slack;
 pub mod approvals;
 pub mod break_glass;
 pub mod cases;
@@ -48,6 +49,7 @@ where
     Router::new()
         .merge(access_review::routes())
         .merge(approval_requests::routes())
+        .merge(approval_slack::routes())
         .merge(activity::routes())
         .merge(endpoint_events::routes())
         .merge(endpoint_findings::routes())

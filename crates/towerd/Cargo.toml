@@ -39,6 +39,7 @@ reqwest.workspace = true
 jsonwebtoken.workspace = true
 async-trait.workspace = true
 ring.workspace = true
+lettre.workspace = true
 
 [dev-dependencies]
 contextosd = { path = "../contextosd", default-features = false }

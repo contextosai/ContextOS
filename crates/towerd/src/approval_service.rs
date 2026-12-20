@@ -88,6 +88,15 @@ pub struct ApprovalServiceConfig {
     pub routes: Vec<Route>,
     #[serde(default)]
     pub delegations: Vec<Delegation>,
+    /// Tower's public address, for links in messages (see [`crate::approval_channels`]).
+    #[serde(default)]
+    pub public_url: Option<String>,
+    /// Who a Slack user or a mailbox is.
+    #[serde(default)]
+    pub people: Vec<crate::approval_channels::Person>,
+    /// Where people hear of requests.
+    #[serde(default)]
+    pub channels: Vec<crate::approval_channels::Channel>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -115,6 +124,9 @@ pub struct Route {
     /// The approver role the decision carries.
     pub role: String,
     pub tiers: Vec<Tier>,
+    /// Channels told when a request opens, reaches a later tier, and is decided.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notify: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -315,6 +327,51 @@ pub fn decides_as(
                     == Some(std::cmp::Ordering::Less)
         })
         .map(|d| d.from.clone())
+}
+
+/// How many tiers `request` (the stored document) has reached at `now_us`, and whom
+/// `principal` would decide it as then.
+pub fn eligibility(
+    config: &ApprovalServiceConfig,
+    request: &Value,
+    principal: &str,
+    now_us: i64,
+) -> (usize, Option<String>) {
+    let tiers: Vec<Tier> = serde_json::from_value(request["route"]["tiers"].clone()).unwrap_or_default();
+    let reached = reached(&tiers, request["opened_us"].as_i64().unwrap_or(i64::MAX), now_us);
+    let requester = request["run"]["actor"]["principal_id"].as_str().unwrap_or_default();
+    let now = contextos_contract::validation::format_unix_micros(now_us);
+    let as_whom = decides_as(&tiers, reached, &config.delegations, principal, requester, &now);
+    (reached, as_whom)
+}
+
+/// The people told when tiers `from..to` of a request are reached: their approvers and
+/// whoever stands in for one of them now, never the requester.
+pub fn to_tell(
+    tiers: &[Tier],
+    from: usize,
+    to: usize,
+    delegations: &[Delegation],
+    requester: &str,
+    now: &str,
+) -> Vec<String> {
+    let mut people: Vec<String> = Vec::new();
+    for a in tiers[from.min(tiers.len())..to.min(tiers.len())]
+        .iter()
+        .flat_map(|t| &t.approvers)
+    {
+        let delegates = delegations.iter().filter(|d| {
+            d.from == *a
+                && contextos_contract::validation::compare_contract_times(now, &d.until)
+                    == Some(std::cmp::Ordering::Less)
+        });
+        for p in std::iter::once(a).chain(delegates.map(|d| &d.to)) {
+            if p != requester && !people.contains(p) {
+                people.push(p.clone());
+            }
+        }
+    }
+    people
 }
 
 fn artifact(kind: &str, id: &str) -> Value {

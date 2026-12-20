@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::{ApiError, ApiResult, Shared, body, caller, ok};
-use crate::approval_service::{self as service, ApprovalServiceConfig, Decided};
+use crate::approval_service::{self as service, ApprovalServiceConfig};
 use crate::approval_store::{self as store, COLLECTION};
 use crate::collector::wall_clock;
 
@@ -112,21 +112,6 @@ struct ListQuery {
     status: Option<String>,
 }
 
-/// Who may decide `request` at `now`, and as whom `principal` would.
-fn eligibility(
-    config: &ApprovalServiceConfig,
-    request: &Value,
-    principal: &str,
-    now_us: i64,
-) -> (usize, Option<String>) {
-    let tiers: Vec<service::Tier> = serde_json::from_value(request["route"]["tiers"].clone()).unwrap_or_default();
-    let reached = service::reached(&tiers, request["opened_us"].as_i64().unwrap_or(i64::MAX), now_us);
-    let requester = request["run"]["actor"]["principal_id"].as_str().unwrap_or_default();
-    let now = contextos_contract::validation::format_unix_micros(now_us);
-    let as_whom = service::decides_as(&tiers, reached, &config.delegations, principal, requester, &now);
-    (reached, as_whom)
-}
-
 fn expired(entry: &Value, now: &str) -> bool {
     entry["expires_at"].as_str().is_none_or(|e| {
         contextos_contract::validation::compare_contract_times(e, now) != Some(std::cmp::Ordering::Greater)
@@ -168,14 +153,14 @@ async fn list<S: DocumentStore, L: AppendLog>(
             continue;
         };
         let is_expired = entry["status"] == "open" && expired(entry, &now);
-        let (reached, as_whom) = eligibility(config, &request, &c.principal_id, now_us);
+        let (reached, as_whom) = service::eligibility(config, &request, &c.principal_id, now_us);
         let can_decide = entry["status"] == "open" && !is_expired && as_whom.is_some();
         let binding = &request["binding"];
         let mut row = json!({"id": id, "source": entry["source"], "tenant": entry["tenant"],
             "capability": entry["capability"], "route": entry["route"], "role": request["route"]["role"],
             "requester": entry["requester"], "run_id": binding["run_id"], "operation_id": binding["operation_id"],
             "opened_at": entry["opened_at"], "expires_at": entry["expires_at"], "status": entry["status"],
-            "expired": is_expired, "decision": entry["decision"], "reason": entry["reason"],
+            "expired": is_expired, "decision": entry["decision"], "reason": entry["reason"], "channel": entry["channel"],
             "tiers": request["route"]["tiers"], "tiers_reached": reached, "can_decide": can_decide,
             "on_behalf_of": as_whom.filter(|w| *w != c.principal_id)});
         // What the action would do is shown to those who decide and to risk reviewers.
@@ -217,22 +202,15 @@ async fn decide<S: DocumentStore, L: AppendLog>(
     let entry = items.get(&id).ok_or_else(|| ApiError::not_found("approval request"))?;
     crate::tenant_scope::require_source(&t, &c, entry["source"].as_str().unwrap_or_default())
         .map_err(|_| ApiError::not_found("approval request"))?;
-    let stored = store::request(&t, &id)
-        .await?
-        .ok_or_else(|| ApiError::not_found("approval request"))?;
-    let now_us = store::now_micros();
-    let (_, as_whom) = eligibility(config, &stored, &c.principal_id, now_us);
-    let Some(as_whom) = as_whom else {
-        return Err(ApiError::forbidden(
-            "You are not an approver for this request yet, or you started the run.",
-        ));
-    };
-    let decided = Decided {
-        decision: request.decision,
-        approver: c.principal_id.clone(),
-        on_behalf_of: (as_whom != c.principal_id).then_some(as_whom),
-        decided_at: contextos_contract::validation::format_unix_micros(now_us),
-    };
-    let entry = store::decide(&t, &id, &decided, request.reason.trim(), "tower").await?;
+    let entry = store::decide_as(
+        &t,
+        config,
+        &id,
+        &c.principal_id,
+        &request.decision,
+        request.reason.trim(),
+        "tower",
+    )
+    .await?;
     ok(json!({"id": id, "request": entry}))
 }
