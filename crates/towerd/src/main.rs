@@ -56,6 +56,7 @@ async fn main() {
             tracing::warn!("in-memory store: declarations, reviews, guardrails and waivers are lost on restart");
             let tower = Arc::new(
                 Tower::build(config, Arc::new(MemoryStore::new()), MemoryLog::new(), signer, model)
+                    .and_then(|t| t.with_approval_channels(&|k| std::env::var(k).ok()))
                     .unwrap_or_else(|e| fail(e)),
             );
             towerd::sources_admin::spawn(&tower);
@@ -63,6 +64,7 @@ async fn main() {
             tower.spawn_sso();
             towerd::endpoint_alerts::spawn(&tower).unwrap_or_else(|e| fail(e));
             towerd::revocation_outbox::spawn(&tower);
+            towerd::approval_notify::spawn(&tower);
             towerd::finding_ledger::spawn(&tower);
             api::router(tower)
         }
@@ -84,7 +86,9 @@ async fn main() {
             store.migrate().await.unwrap_or_else(|e| fail(e));
             let store = Arc::new(store);
             let tower = Arc::new(
-                Tower::build(config, store.clone(), (*store).clone(), signer, model).unwrap_or_else(|e| fail(e)),
+                Tower::build(config, store.clone(), (*store).clone(), signer, model)
+                    .and_then(|t| t.with_approval_channels(&|k| std::env::var(k).ok()))
+                    .unwrap_or_else(|e| fail(e)),
             );
             tower.restore_checkpoint().await;
             tower.spawn_checkpoint_saver();
@@ -93,6 +97,7 @@ async fn main() {
             tower.spawn_sso();
             towerd::endpoint_alerts::spawn(&tower).unwrap_or_else(|e| fail(e));
             towerd::revocation_outbox::spawn(&tower);
+            towerd::approval_notify::spawn(&tower);
             towerd::finding_ledger::spawn(&tower);
             api::router(tower)
         }

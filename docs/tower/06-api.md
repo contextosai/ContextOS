@@ -272,6 +272,7 @@ approver's `decided_at`, as the approval service reports it.
 Viewer, within their sources. `{"enabled", "requests": [...]}` with each request's
 `id`, `source`, `capability`, `role`, `requester`, `run_id`, `opened_at`,
 `expires_at`, `status` (`open`, `approved`, `denied`), `expired`, `decision`, `reason`,
+`channel` (where it was decided: `tower` or `slack`),
 `tiers`, `tiers_reached`, `can_decide` and `on_behalf_of` (whom the caller would decide
 for, as a delegate). `arguments`, `amount` and `purpose_id` are included for callers who
 may decide it and for risk reviewers. Waiting requests are oldest first; decided ones
@@ -292,6 +293,15 @@ opens a request (the same action always gets the same id) and answers
 `{"approval_request_id"}`, or `422 unrouted` when no route covers it.
 `{"op": "lookup", "action_digest"}` answers `{"approval": null}` until a decision, then
 the decision material. Each runtime sees only its own requests.
+
+### `POST /approval-channels/slack/{channel}`
+
+The Interactivity Request URL of the Slack app behind a `slack` channel with buttons.
+Slack calls it with a signed, form-encoded `payload`. `401` when the signature does not
+verify or is more than five minutes old, `403` for another workspace, `404` for a
+channel without buttons; otherwise `200`. The outcome is posted to the click's
+`response_url` on `hooks.slack.com`. See `[approval_service]` in
+[operations](09-operations.md).
 
 ### `GET /api/spend?hours=&group=&format=`
 

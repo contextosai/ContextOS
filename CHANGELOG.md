@@ -20,6 +20,12 @@ minor versions may break APIs and every break is listed.
   The requester never decides. People decide on the new *Approve* page, and every
   request and decision is in Tower's signed journal. Runtimes point
   `[providers.approvals]` at `/approval-service/v1`.
+- Tower tells approvers of requests in Slack, Microsoft Teams, e-mail and signed
+  CloudEvents webhooks (`[[approval_service.channels]]`, named by a route's `notify`).
+  Approvers hear when a request opens, when it reaches a later tier, and when it is
+  decided. In Slack, people decide with Approve and Deny buttons; Tower checks Slack's
+  signature and maps the Slack user to a person in `[[approval_service.people]]`.
+  Delivery survives restarts, is retried with backoff, and every notice is journaled.
 - Tower tenant boundary: an API key or single sign-on group with `sources` or
   `business_units` sees and acts on those runtimes only. Organisation-wide views are
   refused to it, and so is any route not yet written to filter by source.

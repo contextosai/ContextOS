@@ -532,6 +532,7 @@ impl Config {
         }
         if let Some(approvals) = &self.approval_service {
             approvals.check().map_err(ConfigError::Invalid)?;
+            crate::approval_channels::check(approvals, self.server.development).map_err(ConfigError::Invalid)?;
         }
         if !matches!(self.intelligence.provider.as_str(), "anthropic" | "off") {
             return Err(ConfigError::Invalid(

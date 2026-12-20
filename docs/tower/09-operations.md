@@ -309,9 +309,90 @@ token_env = "TOWER_APPROVALS_KEY"      # the key whose hash is in key_sha256
 - **Capacity.** Up to 600 requests are tracked; decided ones are dropped after 30 days.
   When 600 are open, new requests are refused (the runtime blocks the call) until some
   are decided.
-- **Notifications.** Slack, Teams and e-mail delivery are not part of Tower yet. People
-  decide on the *Approve* page, which counts what waits for them;
-  `examples/approval-relay` shows those channels.
+
+#### Notifying approvers: Slack, Teams, e-mail and webhooks
+
+A route names the channels it tells (`notify`). Each is told when a request opens,
+again each time a later tier is reached (naming the people newly reached), and once it
+is decided. E-mail goes only to the people reached and is not sent for decisions.
+
+```toml
+[approval_service]
+public_url = "https://tower.acme.example"     # links in every message, no trailing '/'
+
+[[approval_service.routes]]
+id = "refunds"
+notify = ["finance-slack", "approver-mail"]
+# ... capabilities, role, tiers as above
+
+[[approval_service.people]]                   # who a Slack user or a mailbox is
+principal = "ana@acme.example"
+email = "ana@acme.example"
+slack_user = "U0123ABCD"
+
+[[approval_service.channels]]
+id = "finance-slack"
+kind = "slack"
+url_env = "FINANCE_SLACK_WEBHOOK"             # the Slack app's incoming webhook
+signing_secret_env = "SLACK_SIGNING_SECRET"   # turns on Approve and Deny buttons
+team_id = "T0123ABCD"                         # the workspace whose clicks count
+
+[[approval_service.channels]]
+id = "finance-teams"
+kind = "teams"
+url_env = "FINANCE_TEAMS_WEBHOOK"             # a Teams Workflows webhook
+
+[[approval_service.channels]]
+id = "approver-mail"
+kind = "email"
+smtp_host = "smtp.acme.example"
+smtp_port = 587                               # optional
+tls = "starttls"                              # starttls (default) or tls
+from = "Tower <tower@acme.example>"
+username_env = "SMTP_USER"                    # optional, with password_env
+password_env = "SMTP_PASSWORD"
+
+[[approval_service.channels]]
+id = "itsm"
+kind = "webhook"
+url = "https://itsm.acme.example/hooks/contextos"   # or url_env
+secret_env = "ITSM_HOOK_SECRET"               # at least 32 bytes
+```
+
+| Channel | What arrives | How people decide |
+|---|---|---|
+| `slack` | A message naming the capability, runtime and requester, mentioning the approvers reached, with *Open in Tower* | With `signing_secret_env` and `team_id`, the Approve and Deny buttons (each asks for confirmation); otherwise in Tower |
+| `teams` | An [Adaptive Card](https://adaptivecards.microsoft.com) with the same facts and *Review in Tower* | In Tower |
+| `email` | A plain-text message to each approver reached (and their delegates) who has an `email` | In Tower |
+| `webhook` | CloudEvents `io.contextos.approval.requested`, `.escalated` and `.decided`, signed with `ContextOS-Signature` like [risk alerts](#endpointsalerts); the `id` repeats on redelivery | Your system's choice |
+
+- **Slack buttons.** Set the Slack app's Interactivity Request URL to
+  `https://<public_url>/approval-channels/slack/<channel id>`. Tower accepts a click only
+  when Slack's signature verifies under that channel's signing secret, the click is at
+  most five minutes old, it comes from `team_id`, and the request was sent to that
+  channel. The Slack user must be listed in `people`; Tower then decides as that person
+  under the same rules as the *Approve* page (tiers, delegation, never the requester).
+  The person who clicked sees the outcome in place of the message, or a note only they
+  see saying why nothing was decided. A Slack user who is not in `people` decides
+  nothing.
+- **No deciding links.** Teams and e-mail messages link to the request in Tower, where
+  people sign in. No link approves on its own, because anyone a message was forwarded
+  to could use it.
+- **What messages carry.** The capability, runtime, requester, route, who may decide
+  and until when, and the request id. Never the action's arguments: a channel reaches
+  more people than may see them.
+- **Delivery.** What each channel has been told is kept in Tower's store, so a restart
+  loses nothing. Each notice is claimed before it is sent, so replicas do not send the
+  same one twice. A failed delivery is retried with backoff (5 seconds doubling to 5
+  minutes) up to 12 times, then given up and logged. Delivery is at least once: a
+  replica that stops mid-send leaves its claim to lapse after a minute, and the notice
+  is sent again. Every notice delivered or given up is journaled (`approval_notified`,
+  `approval_notice_failed`), so who was told and when is part of the record.
+- **Secrets.** Slack and Teams webhook URLs, the signing secrets and SMTP credentials
+  are read from the environment at startup; a missing one stops `towerd` from
+  starting. `tls = "none"` is accepted only in development, to a relay on loopback.
+- Channels need `public_url`. A route can only name configured channels. A channel added
+  later is told only of requests opened after a route names it.
 
 ### `[tower]`
 

@@ -3,6 +3,9 @@
 
 pub mod access_review;
 pub mod api;
+pub mod approval_channels;
+pub mod approval_messages;
+pub mod approval_notify;
 pub mod approval_service;
 pub mod approval_store;
 pub mod approvals;
@@ -67,6 +70,9 @@ pub struct Tower<S, L> {
     pub console: Option<Arc<console::Console>>,
     /// Tower's journal signing key, published for independent verification.
     pub journal_keys: Value,
+    /// Where people hear of approval requests, with their secrets read
+    /// ([`Tower::with_approval_channels`]).
+    pub approval_channels: Option<Arc<approval_channels::Channels>>,
 }
 
 impl<S, L> std::fmt::Debug for Tower<S, L> {
@@ -143,8 +149,19 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Tower<S, L> {
             model,
             console,
             journal_keys,
+            approval_channels: None,
             config,
         })
+    }
+
+    /// Reads the approval channels' URLs and secrets through `env`; a missing secret
+    /// fails startup rather than leaving approvers unaware.
+    pub fn with_approval_channels(mut self, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
+        if let Some(config) = self.config.approval_service.as_ref().filter(|c| !c.channels.is_empty()) {
+            let channels = approval_channels::Channels::new(config, env, self.config.server.development)?;
+            self.approval_channels = Some(Arc::new(channels));
+        }
+        Ok(self)
     }
 
     /// Restores the last checksummed fleet checkpoint from the store (if any) before

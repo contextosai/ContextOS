@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::Tower;
 use crate::api::ApiError;
-use crate::approval_service::{ApprovalServiceConfig, Decided, request_id};
+use crate::approval_service::{ApprovalServiceConfig, Decided, eligibility, request_id};
 use crate::records::{NAMESPACE, RecordError, object};
 
 pub const COLLECTION: &str = "approval_requests";
@@ -93,7 +93,9 @@ where
     if t.records.load(COLLECTION).await?.get(&id).is_some() {
         return Ok(id);
     }
+    let tier_minutes: Vec<u64> = route.tiers.iter().map(|t| t.after_minutes).collect();
     let entry = json!({"source": source, "tenant": tenant, "capability": capability, "route": route.id,
+        "notify": route.notify, "tier_minutes": tier_minutes,
         "requester": run["actor"]["principal_id"], "opened_us": doc["opened_us"], "opened_at": doc["opened_at"],
         "expires_at": doc["expires_at"], "status": "open"});
     let payload = json!({"id": id, "source": source, "tenant": tenant, "capability": capability,
@@ -180,4 +182,37 @@ where
         })
         .await?;
     Ok(entry)
+}
+
+/// Records `principal`'s decision on request `id`, if they may decide it now: an
+/// approver of a tier reached, or the delegate of one, and not the requester.
+pub async fn decide_as<S, L>(
+    t: &Tower<S, L>,
+    config: &ApprovalServiceConfig,
+    id: &str,
+    principal: &str,
+    decision: &str,
+    reason: &str,
+    channel: &str,
+) -> Result<Value, ApiError>
+where
+    S: DocumentStore,
+    L: contextos_store::AppendLog,
+{
+    let stored = request(t, id)
+        .await?
+        .ok_or_else(|| ApiError::not_found("approval request"))?;
+    let now_us = now_micros();
+    let Some(as_whom) = eligibility(config, &stored, principal, now_us).1 else {
+        return Err(ApiError::forbidden(
+            "You are not an approver for this request yet, or you started the run.",
+        ));
+    };
+    let decided = Decided {
+        decision: decision.to_owned(),
+        approver: principal.to_owned(),
+        on_behalf_of: (as_whom != principal).then_some(as_whom),
+        decided_at: at(now_us),
+    };
+    decide(t, id, &decided, reason, channel).await
 }

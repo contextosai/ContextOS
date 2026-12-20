@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { ago, time } from "../lib/format";
@@ -23,6 +24,8 @@ export interface ApprovalRequest {
   expired: boolean;
   decision: { approver: string; on_behalf_of: string | null; decided_at: string } | null;
   reason: string | null;
+  /** Where it was decided: tower or slack. */
+  channel?: string | null;
   tiers: Tier[];
   tiers_reached: number;
   can_decide: boolean;
@@ -69,6 +72,12 @@ export function ApprovalRequests() {
   const [tab, setTab] = useState<"open" | "decided">("open");
   const { data, error } = useApprovalRequests(tab);
   const rows = data?.requests ?? [];
+  // A message in Slack, Teams or e-mail links here with ?request=<id>.
+  const [params] = useSearchParams();
+  const linked = params.get("request");
+  useEffect(() => {
+    if (linked) document.getElementById(`request-${linked}`)?.scrollIntoView({ block: "center" });
+  }, [linked, rows.length]);
   return (
     <div className="stack">
       <PageHead
@@ -100,7 +109,11 @@ export function ApprovalRequests() {
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.id}>
+                <tr
+                  key={r.id}
+                  id={`request-${r.id}`}
+                  style={r.id === linked ? { background: "var(--primary-soft)" } : undefined}
+                >
                   <td className="small">
                     <span className="mono">{r.capability}</span> <Badge>{r.source}</Badge>
                     <div className="faint">
@@ -124,7 +137,9 @@ export function ApprovalRequests() {
                     {r.decision ? (
                       <div className="faint">
                         by {r.decision.approver}
-                        {r.decision.on_behalf_of && ` for ${r.decision.on_behalf_of}`} {ago(r.decision.decided_at)}
+                        {r.decision.on_behalf_of && ` for ${r.decision.on_behalf_of}`}
+                        {r.channel && r.channel !== "tower" && ` in ${r.channel === "slack" ? "Slack" : r.channel}`}{" "}
+                        {ago(r.decision.decided_at)}
                         {r.reason && `: ${r.reason}`}
                       </div>
                     ) : (
