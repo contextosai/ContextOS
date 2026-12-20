@@ -318,6 +318,10 @@ where
         .route("/api/ask", post(intelligence::ask::<S, L>))
         .route("/api/journal", get(journal::<S, L>))
         .route("/api/journal/keys", get(journal_keys::<S, L>))
+        .route_layer(axum::middleware::from_fn_with_state(
+            tower.clone(),
+            crate::tenant_scope::gate::<S, L>,
+        ))
         .layer(tower_http::set_header::SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             header::HeaderValue::from_static("no-store"),

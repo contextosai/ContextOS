@@ -77,6 +77,12 @@ pub struct GroupMapping {
     pub roles: Vec<String>,
     #[serde(default)]
     pub teams: Vec<String>,
+    /// Source ids members are limited to (see [`crate::tenant_scope`]).
+    #[serde(default)]
+    pub sources: Vec<String>,
+    /// Business units members are limited to.
+    #[serde(default)]
+    pub business_units: Vec<String>,
 }
 
 fn default_principal_claim() -> String {
@@ -128,6 +134,12 @@ impl SsoConfig {
             if let Some(role) = g.roles.iter().find(|r| !ROLES.contains(&r.as_str())) {
                 return Err(format!("[[sso.groups]] {}: unknown role {role}", g.group));
             }
+            crate::tenant_scope::Scope::check(
+                &format!("[[sso.groups]] {}", g.group),
+                &g.roles,
+                &g.sources,
+                &g.business_units,
+            )?;
         }
         if let Some(env) = &self.client_secret_env
             && std::env::var(env).map_or(true, |v| v.is_empty())
@@ -292,17 +304,41 @@ impl Sso {
         };
         let mut roles = BTreeSet::new();
         let mut teams = BTreeSet::new();
+        let mut scopes = BTreeSet::new();
         for mapping in self.config.groups.iter().filter(|g| held.contains(g.group.as_str())) {
             roles.extend(mapping.roles.iter().cloned());
             teams.extend(mapping.teams.iter().cloned());
+            scopes.insert(
+                crate::tenant_scope::Scope::from_lists(&mapping.sources, &mapping.business_units).map(|s| {
+                    (
+                        s.sources.into_iter().collect::<Vec<_>>(),
+                        s.business_units.into_iter().collect::<Vec<_>>(),
+                    )
+                }),
+            );
         }
         if roles.is_empty() {
             return None;
         }
+        // Roles are not granted per scope, so groups that disagree on the scope would
+        // carry one group's roles into another group's sources: sign-in is refused.
+        if scopes.len() > 1 {
+            tracing::warn!(
+                principal,
+                "sign-in refused: the person's groups grant different source scopes"
+            );
+            return None;
+        }
+        let scope = scopes
+            .into_iter()
+            .next()
+            .flatten()
+            .and_then(|(sources, units)| crate::tenant_scope::Scope::from_lists(&sources, &units));
         Some(Caller {
             principal_id: principal.to_owned(),
             roles: roles.into_iter().collect(),
             teams: teams.into_iter().collect(),
+            scope,
         })
     }
 

@@ -94,6 +94,11 @@ identity provider's token endpoint: Tower exchanges the code (PKCE, plus the cli
 secret for a confidential client) and returns the token only with the nonce the
 browser chose. The token lives in the tab's session storage, like a key.
 
+A key or group limited to some sources (`sources`, `business_units`) reads and acts on
+those sources only; organisation-wide routes refuse it, and any route not yet written
+to filter by source is refused by default. See *Tenant boundary* in
+[operations](09-operations.md).
+
 Keys are compared in constant time over every configured key. A runtime key should
 belong to a dedicated principal (for example `svc_tower`) with only `audit:read`, so the
 runtime's own audit shows Tower's reads distinctly.

@@ -2,7 +2,7 @@
 //!
 //! | Route | Role | Purpose |
 //! |---|---|---|
-//! | `GET /api/users` | viewer | `roles` (what each grants), `people` (each principal with an API key or seen signing in, with roles, teams, how they sign in and when this replica last saw them), `sso_groups` (identity-provider groups and the roles they grant) and `device_users` (operating-system users who enrolled coding-agent devices, with their devices) |
+//! | `GET /api/users` | viewer | `roles` (what each grants), `people` (each principal with an API key or seen signing in, with roles, teams, how they sign in and when this replica last saw them), `sso_groups` (identity-provider groups and the roles they grant; `scope` when limited to sources) and `device_users` (operating-system users who enrolled coding-agent devices, with their devices) |
 //!
 //! Roles are granted where they always were, by `[[api_keys]]` and `[[sso.groups]]`,
 //! not from this page: the identity provider stays the source of truth, and the page
@@ -54,6 +54,9 @@ async fn users<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, he
             || json!({"principal_id": key.principal_id, "roles": [], "teams": [], "via": [], "last_seen": null}),
         );
         merge(entry, &key.roles, &key.teams, "key");
+        if let Some(scope) = crate::tenant_scope::Scope::from_lists(&key.sources, &key.business_units) {
+            entry["scope"] = json!(scope);
+        }
     }
     for seen in t.callers.seen() {
         let entry = people.entry(seen.principal_id.clone()).or_insert_with(
@@ -78,7 +81,10 @@ async fn users<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, he
         .map(|s| {
             s.groups
                 .iter()
-                .map(|g| json!({"group": g.group, "roles": g.roles, "teams": g.teams}))
+                .map(|g| {
+                    json!({"group": g.group, "roles": g.roles, "teams": g.teams,
+                        "scope": crate::tenant_scope::Scope::from_lists(&g.sources, &g.business_units)})
+                })
                 .collect()
         })
         .unwrap_or_default();

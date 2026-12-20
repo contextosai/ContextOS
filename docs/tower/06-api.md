@@ -72,7 +72,12 @@ already in flight, `503` before the issuer's metadata has loaded.
 {"principal_id": "maya", "roles": ["owner"], "teams": ["support-ai"], "intelligence": null, "two_person_restore": true, "lifecycle_approval": true}
 ```
 
-`intelligence` is the model name when enabled.
+`intelligence` is the model name when enabled. A caller limited to some sources also
+gets `"scope": {"sources": [...], "business_units": [...]}` and `"visible_sources"`, the
+source ids that scope resolves to; both are `null` for the whole organisation. Such a
+caller can use only the routes listed under *Tenant boundary* in
+[operations](09-operations.md): elsewhere it gets `403`, and a target outside its scope
+answers `404`.
 
 ### `GET /api/users`
 

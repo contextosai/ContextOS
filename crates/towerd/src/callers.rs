@@ -13,6 +13,8 @@ pub struct Caller {
     pub principal_id: String,
     pub roles: Vec<String>,
     pub teams: Vec<String>,
+    /// The sources this caller is limited to; `None` is the whole organisation.
+    pub scope: Option<crate::tenant_scope::Scope>,
 }
 
 impl Caller {
@@ -70,6 +72,7 @@ impl Callers {
                         principal_id: k.principal_id.clone(),
                         roles: k.roles.clone(),
                         teams: k.teams.clone(),
+                        scope: crate::tenant_scope::Scope::from_lists(&k.sources, &k.business_units),
                     },
                 ))
             })
