@@ -50,7 +50,7 @@ fn micros_now() -> u64 {
 }
 
 /// The record collections, recovered at startup.
-pub const COLLECTIONS: [&str; 10] = [
+pub const COLLECTIONS: [&str; 12] = [
     "declarations",
     "reviews",
     "guardrails",
@@ -61,6 +61,8 @@ pub const COLLECTIONS: [&str; 10] = [
     "break_glass_reviews",
     "cases",
     "endpoints",
+    crate::finding_ledger::COLLECTION,
+    crate::approval_store::COLLECTION,
 ];
 
 /// What an agent's owner states about it. Inputs to review, never evidence.

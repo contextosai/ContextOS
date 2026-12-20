@@ -52,6 +52,7 @@ step failure-lab; check_example examples/failure-lab/check.sh "failure lab story
 step coding-agent; check_example examples/coding-agent/run.sh "coding-agent scenarios passed" || fail "coding agent"
 step consequential-tools; check_example examples/consequential-tools/run.sh "consequential-tools report written" || fail "consequential tools"
 step tower-e2e;  check_example examples/tower/run.sh "tower sees the fleet" || fail "tower example"
+step tower-approvals; check_example examples/tower/approvals.sh "tower approvals work end to end" || fail "tower approvals"
 if [ -n "${CONTEXTOS_DRILL_DATABASE_URL:-}" ]; then
     step postgres-drill; check_example examples/postgres-drill/run.sh "No violations:" || fail "postgres drill"
 fi

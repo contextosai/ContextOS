@@ -25,6 +25,7 @@ import { Journal } from "./pages/Journal";
 import { Users } from "./pages/Users";
 import { Spend } from "./pages/Spend";
 import { Approvals } from "./pages/Approvals";
+import { ApprovalRequests } from "./pages/ApprovalRequests";
 import { NotFound } from "./pages/NotFound";
 import { Endpoints } from "./pages/Endpoints";
 import { EndpointDevice } from "./pages/EndpointDevice";
@@ -69,6 +70,7 @@ const router = createBrowserRouter(
         { path: "activity", element: <Activity /> },
         { path: "spend", element: <Spend /> },
         { path: "approvals", element: <Approvals /> },
+        { path: "approval-requests", element: <ApprovalRequests /> },
         { path: "guardrails", element: <Guardrails /> },
         { path: "waivers", element: <Waivers /> },
         { path: "inbox", element: <Inbox /> },

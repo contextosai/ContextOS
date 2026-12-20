@@ -1,0 +1,154 @@
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../lib/api";
+import { ago, time } from "../lib/format";
+import { openAction } from "../components/actions";
+import { Badge, Card, Empty, ErrorNote, JsonView, PageHead, Tabs } from "../components/ui";
+
+interface Tier {
+  after_minutes?: number;
+  approvers: string[];
+}
+
+export interface ApprovalRequest {
+  id: string;
+  source: string;
+  capability: string;
+  role: string;
+  requester: string;
+  run_id: string;
+  opened_at: string;
+  expires_at: string;
+  status: "open" | "approved" | "denied";
+  expired: boolean;
+  decision: { approver: string; on_behalf_of: string | null; decided_at: string } | null;
+  reason: string | null;
+  tiers: Tier[];
+  tiers_reached: number;
+  can_decide: boolean;
+  on_behalf_of: string | null;
+  arguments?: Record<string, unknown>;
+  amount?: { minor_units: number; currency: string } | null;
+}
+
+export function useApprovalRequests(status: "open" | "decided" = "open") {
+  return useQuery({
+    queryKey: ["approval-requests", status],
+    queryFn: () => api<{ enabled: boolean; requests: ApprovalRequest[] }>(`/api/approval-requests?status=${status}`),
+    refetchInterval: 15_000,
+  });
+}
+
+function decide(r: ApprovalRequest, approve: boolean) {
+  openAction({
+    title: approve ? "Approve this action" : "Deny this action",
+    description: (
+      <>
+        {approve
+          ? "The runtime may perform exactly this call, once. Different arguments need a new approval."
+          : "The runtime refuses this call."}
+        {r.on_behalf_of && ` You decide on behalf of ${r.on_behalf_of}.`}
+      </>
+    ),
+    role: "viewer",
+    submit: approve ? "Approve" : "Deny",
+    danger: !approve,
+    fields: [{ name: "reason", label: "Reason", kind: "textarea", required: true }],
+    run: (v) => api(`/api/approval-requests/${r.id}/decide`, { body: { decision: approve ? "approved" : "denied", reason: v.reason } }),
+    invalidate: [["approval-requests"]],
+  });
+}
+
+function who(r: ApprovalRequest) {
+  return r.tiers
+    .map((t, i) => `${i < r.tiers_reached ? "" : `after ${t.after_minutes ?? 0} min: `}${t.approvers.join(", ")}`)
+    .join(" · then ");
+}
+
+export function ApprovalRequests() {
+  const [tab, setTab] = useState<"open" | "decided">("open");
+  const { data, error } = useApprovalRequests(tab);
+  const rows = data?.requests ?? [];
+  return (
+    <div className="stack">
+      <PageHead
+        title="Approval requests"
+        sub="Actions agents may take only once a person approves them. Each request is for one exact call; you see its arguments when you may decide it. Tier one decides at once, later tiers once a request has waited; the person who started the run never decides it."
+      />
+      <ErrorNote error={error} />
+      <Tabs tabs={[["open", "Waiting"], ["decided", "Decided"]]} value={tab} onChange={setTab} />
+      {data && !data.enabled ? (
+        <Card>
+          <Empty title="Tower is not an approval service here">
+            Configure [approval_service] in towerd and point the runtimes' [providers.approvals] at Tower.
+          </Empty>
+        </Card>
+      ) : rows.length === 0 ? (
+        <Card>
+          <Empty title={tab === "open" ? "Nothing waits for approval" : "No decisions yet"} />
+        </Card>
+      ) : (
+        <Card flush>
+          <table>
+            <thead>
+              <tr>
+                <th>Action</th>
+                <th>Who decides</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td className="small">
+                    <span className="mono">{r.capability}</span> <Badge>{r.source}</Badge>
+                    <div className="faint">
+                      run {r.run_id} by {r.requester}, {ago(r.opened_at)}
+                    </div>
+                    {r.amount && (
+                      <div>
+                        {(r.amount.minor_units / 100).toFixed(2)} {r.amount.currency}
+                      </div>
+                    )}
+                    {r.arguments && <JsonView value={r.arguments} maxHeight={160} />}
+                  </td>
+                  <td className="small">
+                    {r.role}
+                    <div className="faint">{who(r)}</div>
+                  </td>
+                  <td className="small">
+                    <Badge tone={r.status === "approved" ? "ok" : r.status === "denied" ? "bad" : r.expired ? "" : "warn"}>
+                      {r.expired ? "expired" : r.status === "open" ? "waiting" : r.status}
+                    </Badge>
+                    {r.decision ? (
+                      <div className="faint">
+                        by {r.decision.approver}
+                        {r.decision.on_behalf_of && ` for ${r.decision.on_behalf_of}`} {ago(r.decision.decided_at)}
+                        {r.reason && `: ${r.reason}`}
+                      </div>
+                    ) : (
+                      <div className="faint">until {time(r.expires_at)}</div>
+                    )}
+                  </td>
+                  <td className="nowrap">
+                    {r.can_decide && (
+                      <>
+                        <button className="small primary" onClick={() => decide(r, true)}>
+                          Approve
+                        </button>{" "}
+                        <button className="small" onClick={() => decide(r, false)}>
+                          Deny
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Card>
+      )}
+    </div>
+  );
+}

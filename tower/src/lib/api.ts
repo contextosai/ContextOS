@@ -93,7 +93,7 @@ export interface Me {
 }
 
 /** Pages a person limited to some sources can use (towerd refuses the rest). */
-export const SCOPED_PAGES = ["/", "/inbox", "/findings", "/agents"];
+export const SCOPED_PAGES = ["/", "/inbox", "/approval-requests", "/findings", "/agents"];
 
 export function useMe() {
   const t = useToken();
