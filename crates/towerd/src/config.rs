@@ -244,6 +244,13 @@ pub struct ApiKey {
     /// Teams whose agents an `owner` may declare and fix.
     #[serde(default)]
     pub teams: Vec<String>,
+    /// Source ids this key is limited to (see [`crate::tenant_scope`]). With
+    /// `business_units` empty too, the key covers the whole organisation.
+    #[serde(default)]
+    pub sources: Vec<String>,
+    /// Business units this key is limited to: the sources configured with them.
+    #[serde(default)]
+    pub business_units: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -493,6 +500,13 @@ impl Config {
                     key.principal_id
                 )));
             }
+            crate::tenant_scope::Scope::check(
+                &format!("api key for {}", key.principal_id),
+                &key.roles,
+                &key.sources,
+                &key.business_units,
+            )
+            .map_err(ConfigError::Invalid)?;
         }
         if self.server.request_timeout_ms < 1_000 || self.server.max_concurrent_requests == 0 {
             return Err(ConfigError::Invalid(

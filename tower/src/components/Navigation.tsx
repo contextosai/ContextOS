@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, NavLink, useNavigate } from "react-router";
-import { api, enc } from "../lib/api";
+import { api, enc, SCOPED_PAGES, useMe } from "../lib/api";
 import type { AgentRow } from "../lib/types";
 import { Icon, type IconName } from "./Icon";
 
@@ -60,9 +60,13 @@ const destinations: Destination[] = [
 ];
 
 export function Navigation({ counts, onSelect }: { counts: Record<string, number | undefined>; onSelect?: () => void }) {
+  const limited = !!useMe().data?.scope;
+  const shown = sections
+    .map(([title, pages]) => [title, pages.filter(([to]) => !limited || SCOPED_PAGES.includes(to))] as const)
+    .filter(([, pages]) => pages.length > 0);
   return (
     <nav aria-label="Main navigation" className="nav">
-      {sections.map(([title, pages]) => (
+      {shown.map(([title, pages]) => (
         <div key={title}>
           <div className="nav-label">{title}</div>
           {pages.map(([to, label, icon]) => (
@@ -113,10 +117,13 @@ export function Overlay({
 export function Search({ close }: { close: () => void }) {
   const [q, setQ] = useState("");
   const navigate = useNavigate();
+  const limited = !!useMe().data?.scope;
   const agents = useQuery({ queryKey: ["agents", ""], queryFn: () => api<{ agents: AgentRow[] }>("/api/agents") });
   const term = q.trim().toLowerCase();
   const results: Destination[] = [
-    ...destinations.filter(([, label]) => (label === "Overview" ? "overview posture" : label.toLowerCase()).includes(term)),
+    ...destinations
+      .filter(([to]) => !limited || SCOPED_PAGES.includes(to))
+      .filter(([, label]) => (label === "Overview" ? "overview posture" : label.toLowerCase()).includes(term)),
     ...(agents.data?.agents ?? [])
       .filter((a) => term && [a.key, a.owner, a.team, a.purpose, a.business_unit].some((v) => v?.toLowerCase().includes(term)))
       .map((a): Destination => ["/agents/" + enc(a.key), a.key, "agents"]),

@@ -19,6 +19,7 @@ pub(super) async fn declare<S: DocumentStore, L: AppendLog>(
     bytes: Bytes,
 ) -> ApiResult {
     let c = caller_any(&t, &headers, &["owner", "risk"])?;
+    crate::tenant_scope::require_agent(&t, &c, &key).await?;
     let declaration: Declaration = body(&bytes)?;
     declaration.check().map_err(ApiError::bad)?;
     let team_ok = |team: &str| c.teams.iter().any(|t| t == team);
@@ -97,6 +98,7 @@ pub(super) async fn review<S: DocumentStore, L: AppendLog>(
     bytes: Bytes,
 ) -> ApiResult {
     let c = caller(&t, &headers, "risk")?;
+    crate::tenant_scope::require_agent(&t, &c, &key).await?;
     let request: ReviewBody = body(&bytes)?;
     if !matches!(request.decision.as_str(), "approved" | "rejected" | "changes_requested")
         || request.notes.trim().is_empty()

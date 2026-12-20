@@ -123,10 +123,12 @@ export function Shell() {
               <Badge tone="bad">{broken} broken</Badge>
             </Link>
           )}
-          <Link to="/ask" className="ask-link" title={me.data?.intelligence ?? "AI setup"} aria-label="Ask Tower">
-            <Icon name="ai" size={19} />
-            <span className="hide-sm">Ask Tower</span>
-          </Link>
+          {!me.data?.scope && (
+            <Link to="/ask" className="ask-link" title={me.data?.intelligence ?? "AI setup"} aria-label="Ask Tower">
+              <Icon name="ai" size={19} />
+              <span className="hide-sm">Ask Tower</span>
+            </Link>
+          )}
           <ThemeToggle />
           <div className="identity">
             <span className="avatar">{me.data?.principal_id.slice(0, 2).toUpperCase()}</span>
@@ -134,6 +136,7 @@ export function Shell() {
               <strong>{me.data?.principal_id}</strong>
               <div className="small muted">
                 {me.data?.roles.join(", ")} {me.data?.teams.join(", ")}
+                {me.data?.visible_sources && ` · sources: ${me.data.visible_sources.join(", ") || "none"}`}
               </div>
             </div>
             <button className="ghost icon" title="Sign out" aria-label="Sign out" onClick={() => session.set(null)}>

@@ -35,6 +35,7 @@ pub mod source;
 pub mod sources_admin;
 pub mod spend;
 pub mod sso;
+pub mod tenant_scope;
 
 use std::sync::Arc;
 

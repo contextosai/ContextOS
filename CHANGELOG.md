@@ -15,6 +15,9 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Tower tenant boundary: an API key or single sign-on group with `sources` or
+  `business_units` sees and acts on those runtimes only. Organisation-wide views are
+  refused to it, and so is any route not yet written to filter by source.
 - HTTP adapter routes can send arguments as request headers
   (`headers = { "X-Region" = "region" }`). Credential and gateway headers cannot be
   mapped.

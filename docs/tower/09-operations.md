@@ -62,6 +62,53 @@ and picked up with *Reload keys*.
 | `principal_id` | The name the journal records |
 | `roles` | Any of `viewer`, `owner`, `risk`, `operator`, `admin` |
 | `teams` | Teams whose agents an `owner` may declare |
+| `sources` | Limit the key to these source ids (see *Tenant boundary* below) |
+| `business_units` | Limit the key to the sources configured with these business units |
+
+### Tenant boundary
+
+By default a Tower caller sees the whole organisation. A key or a single sign-on group
+with `sources` or `business_units` sees and acts on those sources only. This is how a
+business unit's risk reviewers and on-call get Tower without reading another unit's
+agents and evidence:
+
+```toml
+[[api_keys]]
+key_sha256 = "sha256:…"
+principal_id = "payments-risk"
+roles = ["risk", "operator"]
+business_units = ["payments"]     # every source with business_unit = "payments"
+
+[[sso.groups]]
+group = "eu-support-oncall"
+roles = ["operator"]
+sources = ["eu-support"]
+```
+
+A caller limited to some sources:
+
+- **Sees** the agents that run **only** on its sources, their findings and
+  anomalies, its sources' runs, changes, escalations and health, and a posture
+  computed from those alone. An agent that also runs on a source outside the scope
+  is hidden: its counts include the other source's activity. Give the people who
+  govern such shared agents a scope covering every source they run on.
+- **Acts** only inside the scope: opening evidence, declaring and reviewing agents,
+  assigning findings and resolving escalations. A target outside the scope answers
+  `404`, as if it did not exist.
+- **Cannot use** organisation-wide views and controls: the dashboard, inventory,
+  spend, guardrails, waivers, cases, access review, compliance, revocations and the
+  fleet kill switch, coding-agent endpoints, the journal, source management and *Ask
+  Tower*. These answer `403`. A new route is refused to limited callers until it
+  filters by scope, so it cannot leak across tenants by default. The console shows a
+  limited person only the pages they can use.
+- `admin` covers the whole organisation and cannot be limited; such a configuration
+  stops startup.
+- With single sign-on, roles are not granted per scope. A person whose groups grant
+  different scopes (two different source lists, or a limited and an unlimited group)
+  is refused sign-in and a warning is logged. Map such people to one group whose scope
+  covers what they need.
+- `GET /api/me` returns the caller's `scope` and the `visible_sources` it resolves to
+  (`null` for the whole organisation).
 
 ### `[sso]` (people sign in with the identity provider)
 
@@ -98,7 +145,7 @@ roles = ["operator"]
 | `leeway_seconds` | `60` | Clock skew on `exp` and `nbf` |
 | `refresh_seconds` | `600` | How often keys are fetched again; an unknown `kid` refreshes sooner (at most every 30 s) |
 | `scopes` | `["openid", "profile", "email"]` | What the UI asks for; add the scope that puts groups in the ID token if your provider needs one |
-| `[[sso.groups]]` | at least one | `group`, its `roles` and `teams` |
+| `[[sso.groups]]` | at least one | `group`, its `roles` and `teams`, and optionally `sources` or `business_units` to limit members (see *Tenant boundary*) |
 
 The provider must put the person's groups in the ID token. Okta: a `groups` claim on
 the ID token. Entra ID: `groupMembershipClaims` in the app manifest (group object ids,

@@ -125,6 +125,14 @@ async fn tower(idp: &Idp) -> String {
         [[sso.groups]]
         group = "everyone"
         roles = ["viewer"]
+        [[sso.groups]]
+        group = "eu-risk"
+        roles = ["risk"]
+        sources = ["eu-support"]
+        [[sso.groups]]
+        group = "eu-staff"
+        roles = ["viewer"]
+        sources = ["eu-support"]
         "#,
         viewer = hash_api_key("viewer-key"),
         issuer = idp.base,
@@ -214,6 +222,22 @@ async fn id_tokens_sign_people_in_with_the_roles_their_groups_grant() {
     // API keys still sign in.
     let (status, me) = get_json(&base, "/api/me", Some("viewer-key")).await;
     assert_eq!((status, me["principal_id"].as_str()), (200, Some("ciso")));
+    assert_eq!(me["scope"], Value::Null);
+}
+
+#[tokio::test]
+async fn groups_limited_to_sources_sign_in_only_when_they_agree() {
+    let idp = idp().await;
+    let base = tower(&idp).await;
+    let token = idp.sign("k1", &idp.claims(&["eu-risk", "eu-staff"]));
+    let (status, me) = get_json(&base, "/api/me", Some(&token)).await;
+    assert_eq!(status, 200, "{me}");
+    assert_eq!(me["roles"], json!(["risk", "viewer"]));
+    assert_eq!(me["scope"]["sources"], json!(["eu-support"]));
+    // An organisation-wide group with a limited one would carry the limited group's
+    // risk role across the whole organisation: refused.
+    let token = idp.sign("k1", &idp.claims(&["eu-risk", "everyone"]));
+    assert_eq!(get_json(&base, "/api/me", Some(&token)).await.0, 401);
 }
 
 #[tokio::test]
@@ -293,6 +317,11 @@ fn sso_configuration_is_checked() {
     assert!(parse("[[sso.groups]]\ngroup = \"g\"\nroles = [\"viewer\"]").is_ok());
     assert!(parse("").is_err(), "no group mapping");
     assert!(parse("[[sso.groups]]\ngroup = \"g\"\nroles = [\"superuser\"]").is_err());
+    assert!(
+        parse("[[sso.groups]]\ngroup = \"g\"\nroles = [\"admin\"]\nsources = [\"eu\"]").is_err(),
+        "admin limited to sources"
+    );
+    assert!(parse("[[sso.groups]]\ngroup = \"g\"\nroles = [\"risk\"]\nbusiness_units = [\"\"]").is_err());
     assert!(
         parse("algorithms = [\"HS256\"]\n[[sso.groups]]\ngroup = \"g\"\nroles = [\"viewer\"]").is_err(),
         "a shared-secret algorithm"

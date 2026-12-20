@@ -238,6 +238,12 @@ where
     let c = caller_any(&t, &headers, &["operator", "risk"])?;
     let request: Assign = body(&bytes)?;
     let id = request.id;
+    if c.scope.is_some() {
+        let (snap, _) = crate::tenant_scope::snapshot(&t, &c).await?;
+        if !snap.findings.iter().any(|f| f.id == id) {
+            return Err(RecordError::NotFound.into());
+        }
+    }
     let owner = request.owner.trim().to_owned();
     if owner.is_empty() || owner.len() > 128 {
         return Err(RecordError::Invalid("owner is 1 to 128 bytes".into()).into());

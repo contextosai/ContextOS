@@ -101,7 +101,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> jobs::Tools for Host<'_
                         .map(|n| usize::try_from(n.min(50)).unwrap_or(50)),
                 };
                 let fleet = self.tower.fleet.read().await;
-                json!(run_rows(&fleet, &q))
+                json!(run_rows(&fleet, &q, &crate::tenant_scope::Visible::everything()))
             }
             "recent_changes" => {
                 let fleet = self.tower.fleet.read().await;
@@ -156,6 +156,7 @@ pub(super) async fn ask<S: DocumentStore + 'static, L: AppendLog + 'static>(
             refused: None,
             limit: Some(500),
         },
+        &crate::tenant_scope::Visible::everything(),
     );
     let host = Host { tower: &t, snap, runs };
     let out = jobs::ask(m, &host, &request.question, t.config.intelligence.max_turns).await?;
@@ -221,6 +222,7 @@ pub(super) async fn brief<S: DocumentStore, L: AppendLog>(
             refused: None,
             limit: Some(20),
         },
+        &crate::tenant_scope::Visible::everything(),
     );
     let out = jobs::brief_anomaly(m, &json!(anomaly), &governance::facts(view), &json!(runs)).await?;
     journal_use(

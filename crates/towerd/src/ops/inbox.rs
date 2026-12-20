@@ -116,11 +116,12 @@ async fn list<S: DocumentStore, L: AppendLog>(
     Query(filter): Query<Filter>,
 ) -> ApiResult {
     let c = caller(&t, &headers, "viewer")?;
+    let visible = crate::tenant_scope::visible(&t, &c);
     let sources: Vec<_> = t
         .sources
         .active()
         .into_iter()
-        .filter(|s| filter.source.as_deref().is_none_or(|id| id == s.id()))
+        .filter(|s| visible.source(s.id()) && filter.source.as_deref().is_none_or(|id| id == s.id()))
         .collect();
     let listings = read_all(&sources).await;
     let declarations = t.records.load("declarations").await?;
@@ -159,7 +160,12 @@ async fn list<S: DocumentStore, L: AppendLog>(
     recoveries.sort_by(|a, b| b["released_at"].as_str().cmp(&a["released_at"].as_str()));
     // Governance follow-ups are independent of runtime escalations. Preserve
     // those listings if endpoint records are temporarily unavailable.
-    let rollout = super::endpoint_rollouts::work::next(&t, &c, &filter).await;
+    // Endpoint rollouts are organisation-wide work: not shown to a limited caller.
+    let rollout = if visible.is_everything() {
+        super::endpoint_rollouts::work::next(&t, &c, &filter).await
+    } else {
+        Ok(None)
+    };
     ok(
         json!({"open": items.len(), "items": items, "sources": states, "at": now, "recoveries": recoveries,
         "rollout_unavailable":rollout.is_err(),"rollout":rollout.ok().flatten()}),
@@ -218,6 +224,7 @@ async fn resolve<S: DocumentStore, L: AppendLog>(
     bytes: Bytes,
 ) -> ApiResult {
     let c = caller_any(&t, &headers, &["risk", "operator"])?;
+    crate::tenant_scope::require_source(&t, &c, &source_id).map_err(|_| ApiError::not_found("open escalation"))?;
     let r: ResolveBody = body(&bytes)?;
     if !matches!(r.resolution.as_str(), "handled" | "dismissed")
         || r.reason.trim().is_empty()

@@ -1,7 +1,8 @@
 use super::Caller;
-use super::{ApiError, ApiResult, Shared, Tower, caller, ok, snapshot};
+use super::{ApiError, ApiResult, Shared, Tower, caller, ok};
 use crate::collector::wall_clock;
 use crate::governance::{self, AgentView, Finding};
+use crate::tenant_scope::{self, Visible};
 use axum::extract::Query;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -42,8 +43,10 @@ pub(super) fn agent_row(view: &AgentView, findings: &[Finding]) -> Value {
 
 pub(super) async fn me<S, L>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
     let c = caller(&t, &headers, "viewer")?;
+    let visible = tenant_scope::visible(&t, &c);
     ok(
         json!({"principal_id": c.principal_id, "roles": c.roles, "teams": c.teams,
+        "scope": c.scope, "visible_sources": visible.sources(),
         "intelligence": t.model.as_ref().map(|m| m.name().to_owned()),
         "two_person_restore": t.config.governance.two_person_restore,
         "lifecycle_approval": t.config.governance.lifecycle_approval}),
@@ -54,8 +57,8 @@ pub(super) async fn posture<S: DocumentStore, L: AppendLog>(
     State(t): State<Shared<S, L>>,
     headers: HeaderMap,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
-    let snap = snapshot(&t).await?;
+    let c = caller(&t, &headers, "viewer")?;
+    let (snap, visible) = tenant_scope::snapshot(&t, &c).await?;
     let fleet = t.fleet.read().await;
     let n = snap.views.len();
     let count = |pred: &dyn Fn(&AgentView) -> bool| snap.views.iter().filter(|v| pred(v)).count();
@@ -79,6 +82,7 @@ pub(super) async fn posture<S: DocumentStore, L: AppendLog>(
     let sources: Vec<Value> = fleet
         .sources
         .values()
+        .filter(|s| visible.source(&s.id))
         .map(|s| {
             json!({"id": s.id, "verified_to": s.verified_to, "head": s.head,
         "broken": s.broken, "last_error": s.last_error, "last_sync": s.last_sync, "revoked": s.revoked.len()})
@@ -106,7 +110,7 @@ pub(super) async fn posture<S: DocumentStore, L: AppendLog>(
         "riskiest": riskiest,
         "top_findings": open(&snap.findings).take(8).collect::<Vec<_>>(),
         "sources": sources,
-        "unattributed": fleet.sources.values().map(|s| s.unattributed).sum::<u64>(),
+        "unattributed": fleet.sources.values().filter(|s| visible.source(&s.id)).map(|s| s.unattributed).sum::<u64>(),
         "guardrails": snap.guardrails.as_array().map_or(0, |g| g.iter().filter(|g| g["status"] == "active").count()),
         "intelligence": t.model.as_ref().map(|m| m.name().to_owned()),
     }))
@@ -137,8 +141,8 @@ pub(super) async fn agents<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Query(q): Query<AgentQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
-    let snap = snapshot(&t).await?;
+    let c = caller(&t, &headers, "viewer")?;
+    let (snap, _) = tenant_scope::snapshot(&t, &c).await?;
     let rows: Vec<Value> = snap
         .views
         .iter()
@@ -153,8 +157,8 @@ pub(super) async fn agent<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Path(key): Path<String>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
-    let snap = snapshot(&t).await?;
+    let c = caller(&t, &headers, "viewer")?;
+    let (snap, visible) = tenant_scope::snapshot(&t, &c).await?;
     let view = snap
         .views
         .iter()
@@ -169,7 +173,7 @@ pub(super) async fn agent<S: DocumentStore, L: AppendLog>(
         .map(|(h, b)| json!({"hour": h, "runs": b.runs, "effects": b.effects, "applied": b.applied, "refused": b.refused, "unknown": b.unknown, "approvals": b.approvals}))
         .collect();
     let runs: Vec<Value> = fleet
-        .recent_runs(|r| r.agent == key)
+        .recent_runs(|r| r.agent == key && visible.source(&r.source))
         .take(25)
         .map(|r| json!(r))
         .collect();
@@ -216,8 +220,8 @@ pub(super) async fn findings<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Query(q): Query<FindingQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
-    let snap = snapshot(&t).await?;
+    let c = caller(&t, &headers, "viewer")?;
+    let (snap, _) = tenant_scope::snapshot(&t, &c).await?;
     let ledger = t.records.load(crate::finding_ledger::COLLECTION).await?;
     let findings: Vec<Value> = filter_findings(&snap.findings, &q)
         .map(|f| {
@@ -237,9 +241,14 @@ pub(super) async fn anomalies<S: DocumentStore, L: AppendLog>(
     State(t): State<Shared<S, L>>,
     headers: HeaderMap,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
+    let visible = tenant_scope::visible(&t, &c);
     let fleet = t.fleet.read().await;
-    ok(json!({"anomalies": governance::anomalies(&fleet)}))
+    let anomalies: Vec<_> = governance::anomalies(&fleet)
+        .into_iter()
+        .filter(|a| fleet.agents.get(&a.agent).is_some_and(|x| visible.agent(x)))
+        .collect();
+    ok(json!({"anomalies": anomalies}))
 }
 
 #[derive(Deserialize)]
@@ -256,10 +265,11 @@ pub(super) struct RunQuery {
     pub(super) limit: Option<usize>,
 }
 
-pub(super) fn run_rows(fleet: &crate::fleet::Fleet, q: &RunQuery) -> Vec<Value> {
+pub(super) fn run_rows(fleet: &crate::fleet::Fleet, q: &RunQuery, visible: &Visible) -> Vec<Value> {
     fleet
         .recent_runs(|r| {
-            q.agent.as_deref().is_none_or(|a| r.agent == a)
+            visible.source(&r.source)
+                && q.agent.as_deref().is_none_or(|a| r.agent == a)
                 && q.status.as_deref().is_none_or(|s| r.status == s)
                 && q.capability.as_deref().is_none_or(|c| r.capabilities.contains(c))
                 && (!q.refused.unwrap_or(false) || r.refused > 0)
@@ -274,9 +284,10 @@ pub(super) async fn runs<S, L>(
     headers: HeaderMap,
     Query(q): Query<RunQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
+    let visible = tenant_scope::visible(&t, &c);
     let fleet = t.fleet.read().await;
-    ok(json!({"runs": run_rows(&fleet, &q)}))
+    ok(json!({"runs": run_rows(&fleet, &q, &visible)}))
 }
 
 pub(super) async fn fetch_evidence<S: DocumentStore, L: AppendLog>(
@@ -285,6 +296,7 @@ pub(super) async fn fetch_evidence<S: DocumentStore, L: AppendLog>(
     source: &str,
     run: &str,
 ) -> Result<Value, ApiError> {
+    tenant_scope::require_source(t, c, source)?;
     let src = t.sources.get(source).ok_or_else(|| ApiError::not_found("source"))?;
     // Evidence leaves the runtime only on request, and every request is journalled.
     t.records
@@ -309,18 +321,28 @@ pub(super) async fn evidence<S: DocumentStore, L: AppendLog>(
 }
 
 pub(super) async fn changes<S, L>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
+    let visible = tenant_scope::visible(&t, &c);
     let fleet = t.fleet.read().await;
-    ok(json!({"changes": fleet.changes.iter().rev().take(200).collect::<Vec<_>>()}))
+    let changes: Vec<_> = fleet
+        .changes
+        .iter()
+        .rev()
+        .filter(|ch| visible.source(&ch.source))
+        .take(200)
+        .collect();
+    ok(json!({"changes": changes}))
 }
 
 pub(super) async fn sources<S, L>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
+    let visible = tenant_scope::visible(&t, &c);
     let fleet = t.fleet.read().await;
     let list: Vec<Value> = t
         .sources
         .listed()
         .into_iter()
+        .filter(|l| visible.source(l.source.id()))
         .map(|l| {
             let s = &l.source;
             let state = fleet.sources.get(s.id());

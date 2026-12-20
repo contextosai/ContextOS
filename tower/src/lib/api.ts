@@ -86,7 +86,14 @@ export interface Me {
   two_person_restore?: boolean;
   /** Lifecycle stages change only through approved requests. */
   lifecycle_approval?: boolean;
+  /** The sources this person is limited to; null for the whole organisation. */
+  scope?: { sources: string[]; business_units: string[] } | null;
+  /** The source ids the scope resolves to; null for the whole organisation. */
+  visible_sources?: string[] | null;
 }
+
+/** Pages a person limited to some sources can use (towerd refuses the rest). */
+export const SCOPED_PAGES = ["/", "/inbox", "/findings", "/agents"];
 
 export function useMe() {
   const t = useToken();
