@@ -166,6 +166,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/inbox"),
     ("POST", "/api/inbox/{source}/{escalation_id}/resolve"),
     ("GET", "/api/journal/keys"),
+    ("GET", "/api/approval-requests"),
+    ("POST", "/api/approval-requests/{id}/decide"),
 ];
 
 fn opened(method: &Method, path: &str) -> bool {

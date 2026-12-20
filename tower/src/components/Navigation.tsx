@@ -12,6 +12,7 @@ const sections: [string, Destination[]][] = [
     [
       ["/", "Overview", "overview"],
       ["/inbox", "Inbox", "inbox"],
+      ["/approval-requests", "Approve", "approvals"],
       ["/findings", "Findings", "finding"],
       ["/cases", "Cases", "folder"],
       ["/activity", "Activity", "activity"],

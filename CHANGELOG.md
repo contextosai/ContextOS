@@ -15,6 +15,11 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Tower can be the runtimes' approval service (`[approval_service]`). Requests are
+  durable and routed by capability and runtime, with escalation tiers and delegation.
+  The requester never decides. People decide on the new *Approve* page, and every
+  request and decision is in Tower's signed journal. Runtimes point
+  `[providers.approvals]` at `/approval-service/v1`.
 - Tower tenant boundary: an API key or single sign-on group with `sources` or
   `business_units` sees and acts on those runtimes only. Organisation-wide views are
   refused to it, and so is any route not yet written to filter by source.

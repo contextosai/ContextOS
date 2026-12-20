@@ -267,6 +267,32 @@ bucket, then slower), `untimed`, `within_ten_seconds`, `refused_too_fast`,
 (overridden of redeemed; null without data). Decision time is from the gateway's own request time to the fastest
 approver's `decided_at`, as the approval service reports it.
 
+### `GET /api/approval-requests?status=open|decided`
+
+Viewer, within their sources. `{"enabled", "requests": [...]}` with each request's
+`id`, `source`, `capability`, `role`, `requester`, `run_id`, `opened_at`,
+`expires_at`, `status` (`open`, `approved`, `denied`), `expired`, `decision`, `reason`,
+`tiers`, `tiers_reached`, `can_decide` and `on_behalf_of` (whom the caller would decide
+for, as a delegate). `arguments`, `amount` and `purpose_id` are included for callers who
+may decide it and for risk reviewers. Waiting requests are oldest first; decided ones
+newest first; 200 at most.
+
+### `POST /api/approval-requests/{id}/decide`
+
+An eligible approver (see `[approval_service]` in [operations](09-operations.md)):
+`{"decision": "approved" | "denied", "reason"}`. `403` when the caller may not decide it
+(yet), or started the run; `404` outside the caller's sources; `409` when it is already
+decided or has expired.
+
+### `POST /approval-service/v1`
+
+The runtimes' approval service contract, authenticated with a runtime key from
+`[[approval_service.gateways]]`: `{"op": "request", "run", "binding", "action_digest"}`
+opens a request (the same action always gets the same id) and answers
+`{"approval_request_id"}`, or `422 unrouted` when no route covers it.
+`{"op": "lookup", "action_digest"}` answers `{"approval": null}` until a decision, then
+the decision material. Each runtime sees only its own requests.
+
 ### `GET /api/spend?hours=&group=&format=`
 
 Model spend over the last `hours` (24, 168 or 720; default 24), grouped by `agent`

@@ -233,6 +233,86 @@ link_template = "https://tower.example.com/tower/endpoints/findings/{finding_id}
 Deployment descriptions and packs refresh every 60 seconds; audit pages are read 1 000
 entries at a time.
 
+### `[approval_service]` (Tower decides the runtimes' approvals)
+
+Tower can be the deployment's approval service: each runtime's `[providers.approvals]`
+points at Tower, and the people Tower already knows decide on its *Approve* page.
+Requests and decisions are stored in Tower's store and survive restarts and replica
+changes. Every request and decision is recorded in Tower's signed journal.
+
+```toml
+[approval_service]
+trust_domain = "acme.example"          # the approvers' trust domain
+observer = "svc_tower_approvals"       # who vouches for each decision
+# Exactly the observers the runtimes' authority service vouches with, Tower's included.
+trusted_observers = [
+  { principal_id = "svc_control_plane", principal_type = "workload", trust_domain = "acme.example" },
+  { principal_id = "svc_tower_approvals", principal_type = "workload", trust_domain = "acme.example" },
+]
+
+[[approval_service.gateways]]          # one key per runtime
+source = "eu-support"
+key_sha256 = "sha256:…"                # of the key in the runtime's token_env
+
+[[approval_service.routes]]
+id = "refunds"
+capabilities = ["adp_payments.*"]      # exact ids, or a prefix ending in `*`
+sources = ["eu-support"]               # optional
+role = "finance_lead"                  # the approver role the decision carries
+tiers = [
+  { approvers = ["ana@acme.example", "ben@acme.example"] },
+  { after_minutes = 30, approvers = ["cfo@acme.example"] },
+]
+
+[[approval_service.delegations]]       # optional: an approver on leave
+from = "ana@acme.example"
+to = "dev@acme.example"
+until = "2027-01-10T00:00:00Z"
+```
+
+On each runtime:
+
+```toml
+[providers.approvals]
+url = "https://tower.example.com/approval-service/v1"
+token_env = "TOWER_APPROVALS_KEY"      # the key whose hash is in key_sha256
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `trust_domain` | required | Approvers appear to the kernel as people of this trust domain, named by their Tower principal id |
+| `observer` | required | The principal that vouches for each decision; must be in `trusted_observers` |
+| `trusted_observers` | required | The runtimes' trusted observers, as their authority service reports them. The kernel accepts an approval only when its observers are exactly that set, so add Tower's `observer` to the authority service's set and list the same set here |
+| `request_ttl_hours` | `168` | How long a request may wait; an expired one can no longer be decided |
+| `[[gateways]]` | at least one | `source` (the name the runtime is known by), `key_sha256`, and optionally its own `trusted_observers` |
+| `[[routes]]` | at least one | `id`, `capabilities`, `sources`, `role`, `tiers` (each `after_minutes`, default 0, and `approvers`) |
+| `[[delegations]]` | none | `from`, `to`, `until` |
+
+- **Routing.** The first route that matches the runtime's source and the capability
+  decides. When no route matches, the request is refused and the runtime blocks the
+  call (`approval_unavailable`): nothing is approved by default.
+- **Who decides.** Tier one at once; each later tier once the request has waited
+  `after_minutes`, and every tier reached stays eligible. A delegate decides on behalf
+  of a reached approver until the delegation ends. The person who started the run never
+  decides it, in person or as a delegate. One decision settles a request; the first one
+  wins.
+- **What people see.** The *Approve* page lists waiting requests, with the call's
+  arguments for those who may decide it and for risk reviewers. People limited to some
+  sources see only those sources' requests.
+- **What the runtime gets.** Once decided, the runtime's lookup returns decision
+  material for exactly that call (approver, role, action digest, validity window), and
+  the kernel verifies it again before anything runs. Tower checks the material with the
+  same kernel function first and answers `500 material_invalid` rather than send
+  material the runtime would refuse.
+- **Clocks.** Decisions carry Tower's time and the runtime checks them against its own,
+  so keep both on NTP.
+- **Capacity.** Up to 600 requests are tracked; decided ones are dropped after 30 days.
+  When 600 are open, new requests are refused (the runtime blocks the call) until some
+  are decided.
+- **Notifications.** Slack, Teams and e-mail delivery are not part of Tower yet. People
+  decide on the *Approve* page, which counts what waits for them;
+  `examples/approval-relay` shows those channels.
+
 ### `[tower]`
 
 | Key | Meaning |

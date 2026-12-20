@@ -2767,6 +2767,13 @@ undecided, and lets an approver on leave delegate until a date. Its `trusted_obs
 must be the ones the authority service vouches with. Run `./examples/approval-relay/run.sh`
 to watch a real gateway approve and deny a refund from Slack.
 
+For a durable approval service, point `[providers.approvals]` at Tower
+(`[approval_service]` in [Tower operations](tower/09-operations.md)). It routes each
+request by capability and runtime, escalates through tiers, honours delegations, never
+lets the requester decide, and keeps requests and decisions in its store and signed
+journal. People decide on Tower's *Approve* page. `./examples/tower/approvals.sh` runs a
+real gateway against it.
+
 ### Escalations
 
 When policy answers `escalate`, the call is blocked (`policy_escalation`, obligation

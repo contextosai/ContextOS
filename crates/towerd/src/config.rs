@@ -36,6 +36,9 @@ pub struct Config {
     /// Coding-agent endpoints enrolled with Tower (see [`crate::ops::endpoints`]).
     #[serde(default)]
     pub endpoints: EndpointsConfig,
+    /// Tower as the runtimes' approval service (see [`crate::approval_service`]).
+    #[serde(default)]
+    pub approval_service: Option<crate::approval_service::ApprovalServiceConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -526,6 +529,9 @@ impl Config {
         }
         if let Some(sso) = &self.sso {
             sso.validate(self.server.development).map_err(ConfigError::Invalid)?;
+        }
+        if let Some(approvals) = &self.approval_service {
+            approvals.check().map_err(ConfigError::Invalid)?;
         }
         if !matches!(self.intelligence.provider.as_str(), "anthropic" | "off") {
             return Err(ConfigError::Invalid(

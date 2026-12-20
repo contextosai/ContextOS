@@ -3,6 +3,8 @@
 
 pub mod access_review;
 pub mod api;
+pub mod approval_service;
+pub mod approval_store;
 pub mod approvals;
 pub mod authority;
 pub mod callers;

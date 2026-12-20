@@ -9,6 +9,7 @@ use crate::api::Shared;
 pub mod access_review;
 pub mod activity;
 mod activity_query;
+mod approval_requests;
 pub mod approvals;
 pub mod break_glass;
 pub mod cases;
@@ -46,6 +47,7 @@ where
 {
     Router::new()
         .merge(access_review::routes())
+        .merge(approval_requests::routes())
         .merge(activity::routes())
         .merge(endpoint_events::routes())
         .merge(endpoint_findings::routes())

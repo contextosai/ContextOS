@@ -26,5 +26,6 @@ python3 examples/approval-relay/relay.py --config relay.json --port 7703
 ```
 
 This is a reference, not a product: state is in memory (a restart forgets open
-requests), and it trusts the clock of the host it runs on. Approval quality (decision
+requests), and it trusts the clock of the host it runs on. For a durable approval
+service, use Tower's `[approval_service]` (docs/tower/09-operations.md). Approval quality (decision
 times, denials, overrides) is measured on the gateway's side, in Tower's Approvals page.

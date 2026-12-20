@@ -6,6 +6,7 @@ import type { Posture } from "../lib/types";
 import { ActionHost, Toasts } from "./actions";
 import { useWorkloadAlerts } from "./WorkloadAlerts";
 import { useInbox } from "../pages/Inbox";
+import { useApprovalRequests } from "../pages/ApprovalRequests";
 import { Badge, ErrorNote } from "./ui";
 import { Icon } from "./Icon";
 import { Navigation, Overlay, Search } from "./Navigation";
@@ -53,6 +54,7 @@ export function Shell() {
     refetchInterval: 30_000,
   }).data;
   const inbox = useInbox().data;
+  const approvalRequests = useApprovalRequests().data;
   const [overlay, setOverlay] = useState<"search" | "navigation" | null>(null);
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
@@ -77,6 +79,7 @@ export function Shell() {
   const broken = posture?.sources.filter((s) => s.broken).length ?? 0;
   const counts = {
     "/inbox": (inbox?.open ?? 0) + Number(!!inbox?.rollout),
+    "/approval-requests": approvalRequests?.requests.filter((r) => r.can_decide).length,
     "/findings": posture?.findings.by_severity.critical,
     "/activity": posture?.anomalies,
     "/waivers": waivers?.waivers.filter((w) => w.status === "requested").length,
