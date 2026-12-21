@@ -91,11 +91,11 @@ impl Sessions {
         let mut headers = headers.clone();
         headers.insert(ACCEPT, HeaderValue::from_static("application/json, text/event-stream"));
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        let mut request = self.client.post(self.url.clone()).headers(headers).json(body);
+        // Inserted, not appended: the governance headers may already carry it.
         if let Some((name, value)) = credential.and_then(Credential::header) {
-            request = request.header(name, value);
+            headers.insert(name, value);
         }
-        request
+        self.client.post(self.url.clone()).headers(headers).json(body)
     }
 
     fn with_session(headers: &HeaderMap, session: &Session) -> HeaderMap {

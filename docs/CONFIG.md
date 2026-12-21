@@ -48,14 +48,15 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 |---|---|---|---|
 | `capability_credentials` | table of any | unset | Credentials for single capabilities (by capability id), used in place of the adapter's for their calls. |
 | `credential` | table | unset | The provider credential from an environment variable or a file, in any header (see `credentials`). Instead of `token_env` or `oauth`. |
-| `endpoint` | string | required | The provider's URL. |
+| `endpoint` | string | `""` | The provider's URL (none for a stdio server). |
 | `fallback_endpoints` | array of string | `[]` | Replicas of the same provider, tried after `endpoint`. A call moves on only when its request never left, or (read-only capabilities) when its response was lost or the endpoint answered 502, 503 or 504, each attempt getting an equal share of the remaining `timeout_ms`; three consecutive failures (any 5xx included) eject an endpoint for 30 seconds, doubling up to five minutes. Each must serve the same tools and share the provider's state; OAuth tokens name `endpoint` as their resource unless `oauth.resource` is set. Every endpoint is sent the provider credential, so list only endpoints in the provider's trust domain (another origin is logged at startup). |
 | `id` | string | required | Adapter id that capability manifests name. |
 | `kind` | `"mcp"` \| `"http"` | required | Protocol: `mcp` (Streamable HTTP) or `http`. |
-| `mcp_protocol` | `"stateless"` \| `"session"` | unset | MCP only: `stateless` (the default; protocol `2026-07-28`) or `session` (the session-based versions `2025-03-26` to `2025-11-25` most servers speak: an `initialize` handshake and an `Mcp-Session-Id`). A session adapter takes no `fallback_endpoints`; see `contextos_adapters::mcp_session`. |
+| `mcp_protocol` | `"stateless"` \| `"session"` \| `"stdio"` | unset | MCP only: `stateless` (the default; protocol `2026-07-28`), `session` (the session-based versions `2025-03-26` to `2025-11-25` most servers speak: an `initialize` handshake and an `Mcp-Session-Id`), or `stdio` (a server the gateway runs as a local process, set up under `stdio`). A session adapter takes no `fallback_endpoints`; see `contextos_adapters::mcp_session` and `contextos_adapters::mcp_process`. |
 | `oauth` | table | unset | Obtain provider tokens with the OAuth client credentials grant instead of a fixed token (see `runtime::oauth_broker`). |
 | `result_projection` | `"flat"` \| `"mcp_result_v1"` | unset | MCP only: how a tool result becomes the tool output. `flat` (the default) is the original mapping; `mcp_result_v1` preserves structured content losslessly. |
 | `routes` | array of tables | unset | HTTP only: how tools map onto the provider's existing API. A tool without a route is sent as `POST {endpoint}/{protocol_tool}` with its arguments as the body. |
+| `stdio` | table | unset | With `mcp_protocol = "stdio"`: how to start the server. |
 | `token_env` | string | unset | Environment variable holding the provider credential issued by your broker. |
 
 ### `[adapters.credential]`
@@ -93,6 +94,18 @@ One tool's request on an HTTP adapter's provider.
 | `path` | string | required | Path under the endpoint, with `{argument}` placeholders filled from top-level string or integer arguments, each encoded as one path segment (`orders/{order_id}/refunds`). |
 | `query` | array of string | unset | Arguments sent as query parameters; the rest form the JSON body. |
 | `tool` | string | required | The manifest's `protocol_tool`. |
+
+### `[adapters.stdio]`
+
+A stdio MCP server the gateway starts and keeps running. The process gets only the environment set here, not the gateway's: no credential is sent with its calls.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `args` | array of string | unset |  |
+| `command` | string | required | Absolute path of the program (`PATH` is not searched). |
+| `cwd` | string | unset | Absolute working directory; the gateway's own when unset. |
+| `env` | table of any | unset | Variables set to these values; for settings, not secrets. |
+| `pass_env` | array of string | unset | Variables copied from the gateway's environment, such as the server's own credentials; each must be set at startup. Include `PATH` if the program needs it (for example a script that starts with `#!/usr/bin/env node`). |
 
 ## `[[api_keys]]`
 

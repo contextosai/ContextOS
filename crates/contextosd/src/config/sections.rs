@@ -266,7 +266,8 @@ pub struct AdapterConfig {
     pub id: String,
     /// Protocol: `mcp` (Streamable HTTP) or `http`.
     pub kind: AdapterKind,
-    /// The provider's URL.
+    /// The provider's URL (none for a stdio server).
+    #[serde(default)]
     pub endpoint: String,
     /// Replicas of the same provider, tried after `endpoint`. A call moves on only when
     /// its request never left, or (read-only capabilities) when its response was lost
@@ -290,12 +291,17 @@ pub struct AdapterConfig {
     /// original mapping; `mcp_result_v1` preserves structured content losslessly.
     #[serde(default)]
     pub result_projection: Option<ResultProjectionConfig>,
-    /// MCP only: `stateless` (the default; protocol `2026-07-28`) or `session` (the
+    /// MCP only: `stateless` (the default; protocol `2026-07-28`), `session` (the
     /// session-based versions `2025-03-26` to `2025-11-25` most servers speak: an
-    /// `initialize` handshake and an `Mcp-Session-Id`). A session adapter takes no
-    /// `fallback_endpoints`; see [`contextos_adapters::mcp_session`].
+    /// `initialize` handshake and an `Mcp-Session-Id`), or `stdio` (a server the
+    /// gateway runs as a local process, set up under `stdio`). A session adapter takes
+    /// no `fallback_endpoints`; see [`contextos_adapters::mcp_session`] and
+    /// [`contextos_adapters::mcp_process`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp_protocol: Option<McpProtocolConfig>,
+    /// With `mcp_protocol = "stdio"`: how to start the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stdio: Option<McpStdioConfig>,
     /// HTTP only: how tools map onto the provider's existing API. A tool without a
     /// route is sent as `POST {endpoint}/{protocol_tool}` with its arguments as the body.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -426,6 +432,29 @@ pub enum ResultProjectionConfig {
 pub enum McpProtocolConfig {
     Stateless,
     Session,
+    Stdio,
+}
+
+/// A stdio MCP server the gateway starts and keeps running. The process gets only the
+/// environment set here, not the gateway's: no credential is sent with its calls.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpStdioConfig {
+    /// Absolute path of the program (`PATH` is not searched).
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    /// Variables set to these values; for settings, not secrets.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub env: std::collections::BTreeMap<String, String>,
+    /// Variables copied from the gateway's environment, such as the server's own
+    /// credentials; each must be set at startup. Include `PATH` if the program needs
+    /// it (for example a script that starts with `#!/usr/bin/env node`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pass_env: Vec<String>,
+    /// Absolute working directory; the gateway's own when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
 }
 
 /// One registered result schema.

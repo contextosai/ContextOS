@@ -46,6 +46,7 @@ mod release_evaluations;
 mod risk_tiers;
 mod signed_evaluations;
 mod startup;
+mod stdio_upstream;
 mod task_authorization;
 mod usage_claims;
 mod user_binding;

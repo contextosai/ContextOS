@@ -58,7 +58,8 @@
           "description": "The provider credential from an environment variable or a file, in any header (see `credentials`). Instead of `token_env` or `oauth`."
         },
         "endpoint": {
-          "description": "The provider's URL.",
+          "default": "",
+          "description": "The provider's URL (none for a stdio server).",
           "type": "string"
         },
         "fallback_endpoints": {
@@ -86,7 +87,7 @@
               "type": "null"
             }
           ],
-          "description": "MCP only: `stateless` (the default; protocol `2026-07-28`) or `session` (the session-based versions `2025-03-26` to `2025-11-25` most servers speak: an `initialize` handshake and an `Mcp-Session-Id`). A session adapter takes no `fallback_endpoints`; see `contextos_adapters::mcp_session`."
+          "description": "MCP only: `stateless` (the default; protocol `2026-07-28`), `session` (the session-based versions `2025-03-26` to `2025-11-25` most servers speak: an `initialize` handshake and an `Mcp-Session-Id`), or `stdio` (a server the gateway runs as a local process, set up under `stdio`). A session adapter takes no `fallback_endpoints`; see `contextos_adapters::mcp_session` and `contextos_adapters::mcp_process`."
         },
         "oauth": {
           "anyOf": [
@@ -119,6 +120,17 @@
           },
           "type": "array"
         },
+        "stdio": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpStdioConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "With `mcp_protocol = \"stdio\"`: how to start the server."
+        },
         "token_env": {
           "default": null,
           "description": "Environment variable holding the provider credential issued by your broker.",
@@ -130,8 +142,7 @@
       },
       "required": [
         "id",
-        "kind",
-        "endpoint"
+        "kind"
       ],
       "type": "object"
     },
@@ -1680,9 +1691,51 @@
     "McpProtocolConfig": {
       "enum": [
         "stateless",
-        "session"
+        "session",
+        "stdio"
       ],
       "type": "string"
+    },
+    "McpStdioConfig": {
+      "additionalProperties": false,
+      "description": "A stdio MCP server the gateway starts and keeps running. The process gets only the environment set here, not the gateway's: no credential is sent with its calls.",
+      "properties": {
+        "args": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "command": {
+          "description": "Absolute path of the program (`PATH` is not searched).",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "Absolute working directory; the gateway's own when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables set to these values; for settings, not secrets.",
+          "type": "object"
+        },
+        "pass_env": {
+          "description": "Variables copied from the gateway's environment, such as the server's own credentials; each must be set at startup. Include `PATH` if the program needs it (for example a script that starts with `#!/usr/bin/env node`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "command"
+      ],
+      "type": "object"
     },
     "Mode": {
       "oneOf": [

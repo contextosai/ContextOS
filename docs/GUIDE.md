@@ -1544,6 +1544,40 @@ mcp_protocol = "session"           # default "stateless"
   affinity on `Mcp-Session-Id`.
 - Results map exactly as for the stateless protocol.
 
+An MCP server that runs as a local program (stdio) is started by the gateway itself:
+
+```toml
+[[adapters]]
+id = "adp_files"
+kind = "mcp"
+mcp_protocol = "stdio"             # no endpoint
+
+[adapters.stdio]
+command = "/usr/local/bin/files-mcp"   # absolute; PATH is not searched
+args = ["--root", "/srv/shared"]
+env = { LOG_LEVEL = "info" }           # settings, not secrets
+pass_env = ["FILES_API_TOKEN"]         # copied from the gateway's environment
+```
+
+- **Environment.** The process gets only `env` and `pass_env`, not the gateway's
+  environment, and no credential is sent with its calls. Its secrets come through
+  `pass_env`, and each variable listed must be set at startup. A script whose first
+  line is `#!/usr/bin/env node` also needs `PATH` in `pass_env`. The adapter's `endpoint`
+  and credential settings are refused.
+- **One process.** Each gateway process starts one server, opens it with the same
+  handshake as a session, and keeps it running. Calls run concurrently, and the
+  server's `ping` is answered. Its stderr goes to the gateway's log. With several
+  gateway replicas, each runs its own server, so a server that keeps state must keep
+  it somewhere they share.
+- **Failures.**
+  - A server that cannot start or fails the handshake means `not_dispatched`, with
+    no retry for a second.
+  - If the process exits during a call: a read-only call is sent once more to a new
+    process; an effectful call is `unknown`.
+  - A call that times out is `unknown`, and the server is sent
+    `notifications/cancelled`.
+  - A response line over `max_response_bytes` stops the process.
+
 Under `idempotent_retry`, the provider key (`Idempotency-Key`, MCP
 `io.contextos/idempotencyKey`) is `ctxos:v1:<sha256>` over tenant, run and operation id,
 so runs reusing an `idempotency_key` never alias at a provider shared across runs or
