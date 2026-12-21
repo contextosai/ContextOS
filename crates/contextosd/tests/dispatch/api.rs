@@ -203,7 +203,7 @@ async fn the_api_description_is_served() {
 }
 
 /// The document lists `status` among the operation's responses.
-fn documented(method: &str, path: &str, status: u16) {
+pub(crate) fn documented(method: &str, path: &str, status: u16) {
     let doc: Value = serde_json::from_str(contextosd::app::OPENAPI).unwrap();
     let responses = &doc["paths"][path][method]["responses"];
     assert!(

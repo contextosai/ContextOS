@@ -34,6 +34,7 @@ mod idp_shapes;
 mod information_flow;
 mod intent_keys;
 mod load;
+mod mcp_profiles;
 mod mcp_transport;
 mod memory;
 mod notifications;

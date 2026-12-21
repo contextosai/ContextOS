@@ -1688,6 +1688,39 @@
       },
       "type": "object"
     },
+    "McpProfileConfig": {
+      "additionalProperties": false,
+      "description": "A stable MCP endpoint, `/v1/mcp/{id}`, whose sessions each admit a run.",
+      "properties": {
+        "id": {
+          "description": "The URL segment: letters, digits, `_`, `.` and `-`, at most 64.",
+          "type": "string"
+        },
+        "run_template": {
+          "description": "A run admission body (`pack_ref`, `request`, `run_context`, `deps`, `contract`, `limits`) for every session. Ids, the tenant and the deadline are filled in per session.",
+          "type": "string"
+        },
+        "session_minutes": {
+          "default": 480,
+          "description": "How long a session's run lasts (its deadline), 1 to 10080 minutes.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tenant_id": {
+          "description": "The only tenant whose callers may use the profile; any tenant's when unset.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "run_template"
+      ],
+      "type": "object"
+    },
     "McpProtocolConfig": {
       "enum": [
         "stateless",
@@ -3519,6 +3552,13 @@
         "tenants": []
       },
       "description": "Overload protection (see `limits`)."
+    },
+    "mcp_profiles": {
+      "description": "Stable MCP endpoints for agent hosts, `/v1/mcp/{id}`: each session admits a run from the profile's template (see `mcp_profiles`).",
+      "items": {
+        "$ref": "#/$defs/McpProfileConfig"
+      },
+      "type": "array"
     },
     "notifications": {
       "default": [],

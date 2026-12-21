@@ -5,7 +5,7 @@
 //! (the configured OIDC issuers) issue tokens for it, at
 //! `/.well-known/oauth-protected-resource` for the API and at
 //! `/.well-known/oauth-protected-resource/v1/runs/{run_id}/mcp` for each run's MCP
-//! endpoint. A `401` names that document in `WWW-Authenticate` (`resource_metadata`),
+//! endpoint (and `…/v1/mcp/{profile}` for each stable one). A `401` names that document in `WWW-Authenticate` (`resource_metadata`),
 //! so an MCP host can discover where to get a token; a `403` for a missing scope says
 //! which scope (`error="insufficient_scope"`). Tokens are validated exactly as before:
 //! set an issuer's `audience` to the public URL so tokens are bound to this server
@@ -81,6 +81,16 @@ pub(crate) async fn mcp_metadata<S, L>(
         return StatusCode::NOT_FOUND.into_response();
     }
     document(&state, &format!("/v1/runs/{run_id}/mcp"), &["dispatch"])
+}
+
+pub(crate) async fn profile_metadata<S, L>(
+    State(state): State<Arc<AppState<S, L>>>,
+    Path(profile): Path<String>,
+) -> Response {
+    if !state.mcp_profiles.contains_key(&profile) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    document(&state, &format!("/v1/mcp/{profile}"), &["admit", "dispatch"])
 }
 
 #[cfg(test)]

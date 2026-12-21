@@ -26,6 +26,7 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `identity` | table | unset | Agent trust domain and the gateway's own principal; defaults suit one deployment. |
 | `kill_switch` | table | see below | Who may use the runtime-wide kill switch. |
 | `limits` | table | see below | Overload protection (see `limits`). |
+| `mcp_profiles` | array of tables | unset | Stable MCP endpoints for agent hosts, `/v1/mcp/{id}`: each session admits a run from the profile's template (see `mcp_profiles`). |
 | `notifications` | array of tables | `[]` | Webhooks told when escalations open and resolve (see `notifications`). |
 | `oidc` | array of tables | `[]` | OIDC issuers whose JWTs authenticate callers. |
 | `pack_dirs` | array of string | `[]` | Directories whose JSON files (recursively; names starting with `.` skipped) are Context Packs, loaded at startup and re-read on reload (see `pack_registry`). |
@@ -629,6 +630,17 @@ A principal in one tenant. Principal ids come from each tenant's own credentials
 | `max_concurrent_dispatch` | integer | unset | This tenant's concurrent effects; unset uses the default. |
 | `requests_per_second` | number | unset | This tenant's request rate; unset uses the default. |
 | `tenant_id` | string | required | The tenant these limits apply to. |
+
+## `[[mcp_profiles]]`
+
+A stable MCP endpoint, `/v1/mcp/{id}`, whose sessions each admit a run.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `id` | string | required | The URL segment: letters, digits, `_`, `.` and `-`, at most 64. |
+| `run_template` | string | required | A run admission body (`pack_ref`, `request`, `run_context`, `deps`, `contract`, `limits`) for every session. Ids, the tenant and the deadline are filled in per session. |
+| `session_minutes` | integer | `480` | How long a session's run lasts (its deadline), 1 to 10080 minutes. |
+| `tenant_id` | string | unset | The only tenant whose callers may use the profile; any tenant's when unset. |
 
 ## `[[notifications]]`
 

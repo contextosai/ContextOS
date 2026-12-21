@@ -130,6 +130,50 @@ which forwards each message to the run's endpoint and decides nothing itself:
 }
 ```
 
+A run's URL changes with every run, so something has to admit the run and hand the
+host its URL. Hosts that are configured once (an IDE, a desktop assistant, a hosted
+agent platform) can connect to a stable URL instead, where each MCP session is a
+run. The operator writes the run once, as a template:
+
+```toml
+[[mcp_profiles]]
+id = "support"                         # served at /v1/mcp/support
+run_template = "/etc/contextos/profiles/support-run.json"
+tenant_id = "tenant_acme_prod"         # optional: only this tenant's callers
+session_minutes = 480                  # the run's deadline (default 480)
+```
+
+The template is a `POST /v1/runs` body without its deadline: pack, request, run
+context, dependencies, contract and limits. It is the operator's statement of what
+these sessions are for: purpose, agent identity, user claims and budget.
+
+```json
+{
+  "mcpServers": {
+    "contextos": {
+      "type": "http",
+      "url": "https://contextos.internal/v1/mcp/support",
+      "headers": {"Authorization": "Bearer ${CONTEXTOS_TOKEN}"}
+    }
+  }
+}
+```
+
+- **Opening a session.** The host's `initialize` admits a run from the template. Each
+  session gets fresh ids, the caller's tenant and a deadline `session_minutes` away.
+  Admission is the same as `POST /v1/runs`, with the same checks and refusals. The
+  answer carries the run id as `Mcp-Session-Id`, and the host sends it with every
+  later request.
+- **During the session.** Every request is handled by the run's own endpoint: the
+  same tools, governance and audit. The host needs no executor generation; the
+  session uses its run's. A session works only with the token of the caller who
+  opened it; for anyone else, and once its run has ended, it is unknown (`404`), and
+  the host opens a new one.
+- **Ending it.** `DELETE` with the session completes the run.
+- **Scopes.** The caller needs both `admit` and `dispatch`. A profile grants nothing
+  new: a caller with `admit` can already admit any run, and the profile fixes the run
+  you reviewed.
+
 The endpoint checks the transport before reading a message. A request carrying a
 browser `Origin` is refused (`403 origin_not_allowed`) unless the origin is
 `[server] public_url`'s or listed in `[server] allowed_origins`, so a web page cannot

@@ -1731,6 +1731,168 @@
         "x-contextos-scope": "audit:read"
       }
     },
+    "/v1/mcp/{profile}": {
+      "post": {
+        "operationId": "mcp_profile",
+        "x-contextos-scope": "admit, dispatch",
+        "summary": "Stable MCP endpoint: initialize admits a run from the profile's template; later requests name it in Mcp-Session-Id",
+        "description": "Without `Mcp-Session-Id` only `initialize` is accepted: it admits a run as `POST /v1/runs` would (same checks and refusals) and its answer carries the run id in `Mcp-Session-Id`. With the header, the request is handled by the run's MCP endpoint. A session that is not the caller's, or whose run has ended, is 404. Needs both `admit` and `dispatch`.",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Mcp-Session-Id",
+            "in": "header",
+            "required": false,
+            "description": "The session (run id) from the initialize answer; absent only on initialize.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "MCP-Protocol-Version",
+            "in": "header",
+            "required": false,
+            "description": "Negotiated MCP protocol version.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ],
+                "properties": {
+                  "jsonrpc": {
+                    "const": "2.0"
+                  },
+                  "id": {},
+                  "method": {
+                    "type": "string"
+                  },
+                  "params": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON-RPC response; on initialize, with the new session in Mcp-Session-Id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "JSON-RPC notification accepted."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "admit",
+              "dispatch"
+            ]
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "mcp_profile_end_session",
+        "x-contextos-scope": "dispatch",
+        "summary": "End a session: complete its run",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Mcp-Session-Id",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run completed (as `POST /v1/runs/{run_id}/complete`)."
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "dispatch"
+            ]
+          }
+        ]
+      }
+    },
     "/v1/runs/{run_id}/mcp": {
       "post": {
         "operationId": "mcp",
@@ -6514,6 +6676,38 @@
           }
         },
         "security": []
+      }
+    },
+    "/.well-known/oauth-protected-resource/v1/mcp/{profile}": {
+      "get": {
+        "operationId": "mcp_profile_protected_resource_metadata",
+        "summary": "OAuth protected resource metadata (RFC 9728) for a stable MCP endpoint",
+        "description": "As the run endpoint's metadata, for `/v1/mcp/{profile}`, with `scopes_supported` `[\"admit\", \"dispatch\"]`.",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such profile, or no public_url configured."
+          }
+        }
       }
     },
     "/.well-known/oauth-protected-resource/v1/runs/{run_id}/mcp": {
