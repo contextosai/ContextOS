@@ -15,6 +15,11 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- MCP adapters can run a stdio server as a local process (`mcp_protocol = "stdio"`,
+  `[adapters.stdio]`). The process gets only the environment you configure, and calls
+  share one long-running process. A read-only call is resent if the process exits
+  during it; an effectful call is not. Checked against a stdio server built on the
+  official TypeScript SDK.
 - MCP adapters can call session-based servers (`mcp_protocol = "session"`), the
   `2025-03-26` to `2025-11-25` versions of Streamable HTTP most deployed servers speak.
   The adapter opens a session per credential and replaces one that ended. A read-only
@@ -105,6 +110,9 @@ minor versions may break APIs and every break is listed.
   it toward SOC 2 CC8.1 (change management).
 
 ### Fixed
+
+- Session-based MCP adapters sent the provider credential header twice on tool calls;
+  they now send it once.
 
 - Audit signing through Vault Transit survives an expiring token.
   `[audit.kms] token_file` reads a token a Vault Agent keeps current, and

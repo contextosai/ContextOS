@@ -46,6 +46,10 @@ async fn handle(State(server): State<Shared>, headers: HeaderMap, body: String) 
     {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
+    // At most one credential: two Authorization headers are refused by many servers.
+    if headers.get_all(header::AUTHORIZATION).iter().count() > 1 {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     let mut s = server.lock().unwrap();
     s.seen
         .push((method.clone(), session.clone(), version.clone(), message.clone()));

@@ -315,3 +315,78 @@ async fn session_mcp_upstreams_are_checked_at_startup() {
         "{refused}"
     );
 }
+
+#[tokio::test]
+async fn stdio_mcp_upstreams_are_checked_at_startup() {
+    use contextosd::config::{McpProtocolConfig, McpStdioConfig};
+    use contextosd::upstream_adapters::process_command_with;
+    let (mut config, _) = world_setup(&ALL_CONTROLS).await;
+    let stdio = McpStdioConfig {
+        command: "/usr/local/bin/tickets-mcp".into(),
+        args: vec!["--stdio".into()],
+        env: [("LOG_LEVEL".to_owned(), "info".to_owned())].into(),
+        pass_env: vec!["TICKETS_TOKEN".into()],
+        cwd: None,
+    };
+    let adapter = &mut config.adapters[0];
+    adapter.mcp_protocol = Some(McpProtocolConfig::Stdio);
+    let refused = dispatch_setup_from_config(&config).err().unwrap();
+    assert!(refused.contains("needs [adapters.stdio]"), "{refused}");
+    config.adapters[0].stdio = Some(stdio.clone());
+    // A stdio server takes its secrets from its environment, not from the adapter.
+    let refused = dispatch_setup_from_config(&config).err().unwrap();
+    assert!(
+        refused.contains("endpoint does not apply to a stdio server"),
+        "{refused}"
+    );
+    config.adapters[0].endpoint.clear();
+    config.adapters[0].token_env = Some("TOKEN".into());
+    let refused = dispatch_setup_from_config(&config).err().unwrap();
+    assert!(refused.contains("token_env does not apply"), "{refused}");
+    config.adapters[0].token_env = None;
+
+    let env = |name: &str| (name == "TICKETS_TOKEN").then(|| "s3cret".to_owned());
+    let built = process_command_with(&config.adapters[0], &stdio, &env).unwrap();
+    assert_eq!(
+        built.env,
+        [
+            ("LOG_LEVEL".to_owned(), "info".to_owned()),
+            ("TICKETS_TOKEN".to_owned(), "s3cret".to_owned())
+        ]
+    );
+    let none = |_: &str| None;
+    let refused = process_command_with(&config.adapters[0], &stdio, &none).unwrap_err();
+    assert!(refused.contains("TICKETS_TOKEN is not set"), "{refused}");
+    for (bad, expected) in [
+        (
+            McpStdioConfig {
+                command: "tickets-mcp".into(),
+                ..stdio.clone()
+            },
+            "absolute path",
+        ),
+        (
+            McpStdioConfig {
+                pass_env: vec!["LOG_LEVEL".into()],
+                ..stdio.clone()
+            },
+            "invalidly or twice",
+        ),
+        (
+            McpStdioConfig {
+                cwd: Some("work".into()),
+                ..stdio.clone()
+            },
+            "stdio.cwd",
+        ),
+    ] {
+        let refused = process_command_with(&config.adapters[0], &bad, &env).unwrap_err();
+        assert!(refused.contains(expected), "{refused}");
+    }
+
+    // The stdio section belongs to the stdio protocol only.
+    config.adapters[0].mcp_protocol = None;
+    config.adapters[0].endpoint = "http://127.0.0.1:9/mcp".into();
+    let refused = dispatch_setup_from_config(&config).err().unwrap();
+    assert!(refused.contains("needs mcp_protocol = \"stdio\""), "{refused}");
+}

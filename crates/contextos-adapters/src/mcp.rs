@@ -1,6 +1,8 @@
-//! MCP adapter for the stateless `2026-07-28` protocol over Streamable HTTP, and, with
+//! MCP adapter for the stateless `2026-07-28` protocol over Streamable HTTP; with
 //! [`McpAdapter::with_sessions`], for the session-based versions most deployed servers
-//! speak (see [`crate::mcp_session`]). The outcome mapping below is the same for both.
+//! speak (see [`crate::mcp_session`]); and with [`McpAdapter::process`], for servers
+//! the gateway runs as local processes over stdio (see [`crate::mcp_process`]). The
+//! outcome mapping below is the same for all three.
 //!
 //! Stateless means: no `initialize`, no `Mcp-Session-Id`, no GET event stream and no
 //! resumption. Every `tools/call` request carries the protocol version and client
@@ -51,7 +53,7 @@ use async_trait::async_trait;
 use contextos_contract::ingress::parse_strict;
 use contextos_contract::types::ActionEffect;
 use contextos_gateway::{Adapter, AdapterCall, AdapterResponse, CapabilityManifest, EffectOutcome, PortError};
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde_json::{Map, Value, json};
 
 pub const PROTOCOL_VERSION: &str = "2026-07-28";
@@ -74,22 +76,30 @@ pub enum ResultProjection {
     McpResultV1,
 }
 
+/// Where an adapter's requests go.
+#[derive(Debug)]
+enum Upstream {
+    /// The stateless protocol over HTTP, with any fallback endpoints.
+    Stateless(Endpoints),
+    /// The session-based protocol over HTTP.
+    Sessions(crate::mcp_session::Sessions),
+    /// A local process over stdio.
+    Process(crate::mcp_process::Process),
+}
+
 pub struct McpAdapter {
-    endpoints: Endpoints,
+    upstream: Upstream,
     policy: TransportPolicy,
     client: reqwest::Client,
     credentials: std::sync::Arc<dyn CredentialBroker>,
     client_name: String,
     projection: ResultProjection,
-    /// Session-based protocol versions, when selected.
-    sessions: Option<crate::mcp_session::Sessions>,
 }
 
 impl std::fmt::Debug for McpAdapter {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("McpAdapter")
-            .field("endpoint", &self.endpoints.primary().as_str())
-            .field("endpoints", &self.endpoints.len())
+            .field("upstream", &self.upstream)
             .finish_non_exhaustive()
     }
 }
@@ -102,33 +112,59 @@ impl McpAdapter {
         client_name: impl Into<String>,
     ) -> Result<Self, EndpointError> {
         Ok(Self {
-            endpoints: Endpoints::new(endpoint, &[], &policy)?,
+            upstream: Upstream::Stateless(Endpoints::new(endpoint, &[], &policy)?),
             client: client(&policy),
             policy,
             credentials,
             client_name: client_name.into(),
             projection: ResultProjection::Flat,
-            sessions: None,
         })
+    }
+
+    /// A server the adapter runs as a local process and speaks to over stdio. No
+    /// credential is sent: the server takes its secrets from its environment.
+    pub fn process(
+        command: crate::mcp_process::ProcessCommand,
+        policy: TransportPolicy,
+        client_name: impl Into<String>,
+    ) -> Self {
+        let client_name = client_name.into();
+        Self {
+            upstream: Upstream::Process(crate::mcp_process::Process::new(
+                command,
+                client_name.clone(),
+                policy.max_response_bytes,
+            )),
+            client: client(&policy),
+            policy,
+            credentials: std::sync::Arc::new(crate::transport::NoCredentials),
+            client_name,
+            projection: ResultProjection::Flat,
+        }
     }
 
     /// Speaks the session-based protocol versions to the primary endpoint. Sessions are
     /// bound to one server: fallback endpoints are not used.
     #[must_use]
     pub fn with_sessions(mut self) -> Self {
-        self.sessions = Some(crate::mcp_session::Sessions::new(
-            self.endpoints.primary().clone(),
-            self.client.clone(),
-            self.client_name.clone(),
-            self.policy.max_response_bytes,
-        ));
+        if let Upstream::Stateless(endpoints) = &self.upstream {
+            self.upstream = Upstream::Sessions(crate::mcp_session::Sessions::new(
+                endpoints.primary().clone(),
+                self.client.clone(),
+                self.client_name.clone(),
+                self.policy.max_response_bytes,
+            ));
+        }
         self
     }
 
     /// Adds replicas of the same server, tried as [`Endpoints`] describes. Each must
-    /// serve the same tools: upstream pins are checked against whichever answers.
+    /// serve the same tools: upstream pins are checked against whichever answers. Only
+    /// the stateless protocol has fallbacks; for the others this does nothing.
     pub fn with_fallback_endpoints(mut self, fallbacks: &[String]) -> Result<Self, EndpointError> {
-        self.endpoints = Endpoints::new(self.endpoints.primary().as_str(), fallbacks, &self.policy)?;
+        if let Upstream::Stateless(endpoints) = &self.upstream {
+            self.upstream = Upstream::Stateless(Endpoints::new(endpoints.primary().as_str(), fallbacks, &self.policy)?);
+        }
         Ok(self)
     }
 
@@ -136,10 +172,36 @@ impl McpAdapter {
     /// ([`crate::mcp_session::IDLE_CHECK`] unless set).
     #[must_use]
     pub fn with_session_idle_check(mut self, idle: Duration) -> Self {
-        if let Some(sessions) = &mut self.sessions {
+        if let Upstream::Sessions(sessions) = &mut self.upstream {
             sessions.idle_check = idle;
         }
         self
+    }
+
+    /// Sends one JSON-RPC message to the upstream.
+    async fn send_rpc(
+        &self,
+        credential: Option<&Credential>,
+        headers: &HeaderMap,
+        body: &Value,
+        timeout: Duration,
+        retry: Retry,
+    ) -> Exchange {
+        let read_only = retry == Retry::ReadOnly;
+        match &self.upstream {
+            Upstream::Stateless(endpoints) => {
+                endpoints
+                    .send(
+                        |url| Some(self.client.post(url.clone()).headers(headers.clone()).json(body)),
+                        timeout,
+                        self.policy.max_response_bytes,
+                        retry,
+                    )
+                    .await
+            }
+            Upstream::Sessions(sessions) => sessions.send(credential, headers, body, timeout, read_only).await,
+            Upstream::Process(process) => process.send(body, timeout, read_only).await,
+        }
     }
 
     /// Selects the result projection. Changing it changes the output shape consumers
@@ -190,8 +252,8 @@ impl McpAdapter {
             "io.contextos/operationId": call.operation_id,
             "io.contextos/actionDigest": call.action_digest,
         });
-        // A session carries the version and client in its handshake instead.
-        if self.sessions.is_none() {
+        // A session or process carries the version and client in its handshake instead.
+        if matches!(self.upstream, Upstream::Stateless(_)) {
             meta["io.modelcontextprotocol/protocolVersion"] = json!(PROTOCOL_VERSION);
             meta["io.modelcontextprotocol/clientCapabilities"] = json!({});
             meta["io.modelcontextprotocol/clientInfo"] =
@@ -227,23 +289,7 @@ impl McpAdapter {
             Retry::NotSentOnly
         };
         let timeout = Duration::from_millis(manifest.timeout_ms);
-        let exchange = match &self.sessions {
-            Some(sessions) => {
-                sessions
-                    .send(credential.as_ref(), &headers, body, timeout, retry == Retry::ReadOnly)
-                    .await
-            }
-            None => {
-                self.endpoints
-                    .send(
-                        |url| Some(self.client.post(url.clone()).headers(headers.clone()).json(body)),
-                        timeout,
-                        self.policy.max_response_bytes,
-                        retry,
-                    )
-                    .await
-            }
-        };
+        let exchange = self.send_rpc(credential.as_ref(), &headers, body, timeout, retry).await;
         let (content_type, body) = match exchange {
             Exchange::NotSent => return Err(not_dispatched()),
             Exchange::Lost => return Err(AdapterResponse::unknown()),
@@ -300,54 +346,34 @@ impl McpAdapter {
         let mut cursor: Option<String> = None;
         for page in 0..MAX_TOOL_PAGES {
             let id = format!("contextos-tools-{page}");
-            let mut params = if self.sessions.is_some() {
-                json!({})
-            } else {
+            let mut params = if matches!(self.upstream, Upstream::Stateless(_)) {
                 json!({"_meta": {
                     "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
                     "io.modelcontextprotocol/clientCapabilities": {},
                     "io.modelcontextprotocol/clientInfo": {"name": self.client_name, "version": env!("CARGO_PKG_VERSION")},
                 }})
+            } else {
+                json!({})
             };
             if let Some(cursor) = &cursor {
                 params["cursor"] = json!(cursor);
             }
             let message = json!({"jsonrpc": "2.0", "id": id, "method": "tools/list", "params": params});
-            let build = |url: &url::Url| {
-                let mut request = self
-                    .client
-                    .post(url.clone())
-                    .header(ACCEPT, "application/json, text/event-stream")
-                    .header("mcp-protocol-version", PROTOCOL_VERSION)
-                    .json(&message);
-                if let Some((name, value)) = credential.as_ref().and_then(Credential::header) {
-                    request = request.header(name, value);
-                }
-                Some(request)
-            };
-            let exchange = match &self.sessions {
-                Some(sessions) => {
-                    sessions
-                        .send(
-                            credential.as_ref(),
-                            &reqwest::header::HeaderMap::new(),
-                            &message,
-                            Duration::from_secs(10),
-                            true,
-                        )
-                        .await
-                }
-                None => {
-                    self.endpoints
-                        .send(
-                            build,
-                            Duration::from_secs(10),
-                            self.policy.max_response_bytes,
-                            Retry::ReadOnly,
-                        )
-                        .await
-                }
-            };
+            let mut headers = HeaderMap::new();
+            headers.insert(ACCEPT, HeaderValue::from_static("application/json, text/event-stream"));
+            headers.insert("mcp-protocol-version", HeaderValue::from_static(PROTOCOL_VERSION));
+            if let Some((name, value)) = credential.as_ref().and_then(Credential::header) {
+                headers.insert(name, value);
+            }
+            let exchange = self
+                .send_rpc(
+                    credential.as_ref(),
+                    &headers,
+                    &message,
+                    Duration::from_secs(10),
+                    Retry::ReadOnly,
+                )
+                .await;
             let Exchange::Response {
                 status,
                 content_type,
