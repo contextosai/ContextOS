@@ -137,3 +137,29 @@ pub(super) async fn audit_verify<S, L: AppendLog>(
             .into_response()),
     }
 }
+
+/// `GET /v1/audit/archive`: how far the caller tenant's chain is archived.
+pub(super) async fn audit_archive<S: contextos_store::DocumentStore, L: AppendLog>(
+    State(state): State<Arc<AppState<S, L>>>,
+    headers: HeaderMap,
+) -> ApiResult {
+    let caller = authorize(&state, &headers, Some("audit:read"))?;
+    let unavailable = |_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "store_unavailable",
+            "the store is unavailable",
+        )
+    };
+    let head = state
+        .audit
+        .log()
+        .head(&caller.tenant_id)
+        .await
+        .map_err(|e| unavailable(e.to_string()))?
+        .map_or(0, |r| r.sequence);
+    let cursor = crate::audit_archive::cursor(state.store.as_ref(), &caller.tenant_id)
+        .await
+        .map_err(unavailable)?;
+    Ok(axum::Json(crate::audit_archive::status(&caller.tenant_id, cursor.as_ref(), head)).into_response())
+}

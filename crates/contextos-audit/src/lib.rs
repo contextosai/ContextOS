@@ -1,6 +1,7 @@
 //! Tamper-evident audit for ContextOS runtimes: a per-tenant, ed25519-signed hash
 //! chain of governed events, typed DecisionRecords and replay packets.
 
+pub mod archive;
 pub mod chain;
 pub mod decision;
 pub mod evaluation_signature;
@@ -10,8 +11,9 @@ pub mod workload_signature;
 pub mod workload_window;
 
 pub use chain::{
-    AuditEntry, AuditSigner, ChainError, ChainHead, KeyRing, Link, RemoteSigner, UnsignedLink, assemble_entry, link,
-    link_entry, link_unsigned, next_entry, verify_chain, verify_chain_withheld, verify_entry, verify_spine,
+    AuditEntry, AuditSigner, ChainError, ChainHead, EntrySignature, KeyRing, Link, RemoteSigner, UnsignedLink,
+    assemble_entry, link, link_entry, link_unsigned, next_entry, verify_chain, verify_chain_withheld, verify_entry,
+    verify_spine,
 };
 pub use decision::{DecisionDraft, DecisionError, assemble_decision, decision_record_hash, replay_packet};
 
@@ -137,6 +139,13 @@ impl<L: AppendLog> AuditWriter<L> {
     /// Allows embedded gateways to reject a shared governance and runtime signer.
     pub fn verifying_key(&self) -> ed25519_dalek::VerifyingKey {
         self.signer.verifying_key()
+    }
+
+    /// Signs a statement that is not an entry (such as an archive manifest) with the
+    /// audit key. The statement must carry its own domain prefix.
+    pub async fn sign_statement(&self, statement: &str) -> Result<EntrySignature, String> {
+        let mut signed = self.signer.sign_batch(&[statement.to_owned()]).await?;
+        signed.pop().ok_or_else(|| "the signer returned nothing".to_owned())
     }
 
     pub fn log(&self) -> &L {

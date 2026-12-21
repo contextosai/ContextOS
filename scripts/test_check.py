@@ -26,7 +26,7 @@ class CheckScriptTests(unittest.TestCase):
                 tool.write_text("#!/bin/sh\nexit 0\n")
                 tool.chmod(0o755)
             for name in ("support-refund", "shared-guarantees", "metering-proxy", "agent-loop", "peer-coordination",
-                         "compensation", "outcome-witness", "evaluation-loop", "why-not-a-row-lock", "postgres-drill", "replay", "replay-refunds", "failure-lab", "coding-agent", "consequential-tools", "tower", "approval-relay"):
+                         "compensation", "outcome-witness", "evaluation-loop", "why-not-a-row-lock", "postgres-drill", "replay", "replay-refunds", "failure-lab", "coding-agent", "consequential-tools", "tower", "approval-relay", "audit-archive"):
                 example = root / "examples" / name
                 example.mkdir(parents=True)
                 text = "#!/usr/bin/env bash\n"
@@ -63,6 +63,8 @@ class CheckScriptTests(unittest.TestCase):
                     (example / "check.sh").write_text("#!/usr/bin/env bash\necho 'failure lab story matches the runtime'\n")
                 if name == "support-refund":
                     (example / "check_packs.sh").write_text("#!/usr/bin/env bash\necho 'example packs checked'\n")
+                if name == "audit-archive":
+                    (example / "run.sh").write_text("#!/usr/bin/env bash\necho 'audit archive works end to end'\n")
                 if name == "tower":
                     (example / "approvals.sh").write_text("#!/usr/bin/env bash\necho 'tower approvals work end to end'\n")
             # The drill runs only when a database is configured; never inherit one.

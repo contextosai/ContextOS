@@ -94,6 +94,7 @@ pub struct Metrics {
     token_usage: Mutex<BTreeMap<(String, &'static str), TokenHist>>,
     notifications: Mutex<BTreeMap<(String, String), u64>>,
     audit_sinks: Mutex<BTreeMap<(String, String), u64>>,
+    audit_archive: Mutex<BTreeMap<String, u64>>,
     /// Gauges from the leader's last full governance sweep (see `governance_sweep`).
     governance: Mutex<Option<String>>,
     /// Gauges from this replica's last upstream drift check (see `upstream_check`).
@@ -272,6 +273,11 @@ impl Metrics {
         bump(&self.audit_sinks, (sink.to_owned(), outcome.to_owned()));
     }
 
+    /// Counts an audit archive segment by outcome (`sealed`, `failed`).
+    pub fn audit_archive(&self, outcome: &str) {
+        bump(&self.audit_archive, outcome.to_owned());
+    }
+
     /// Counts a recorded decision by its status.
     pub fn decision(&self, status: &str) {
         bump(&self.decisions, status.to_owned());
@@ -418,6 +424,16 @@ impl Metrics {
                 let _ = writeln!(
                     out,
                     "contextos_audit_sink_batches_total{{sink=\"{sink}\",outcome=\"{outcome}\"}} {n}"
+                );
+            }
+        }
+        out.push_str("# HELP contextos_audit_archive_segments_total Audit archive segments by outcome.\n");
+        out.push_str("# TYPE contextos_audit_archive_segments_total counter\n");
+        if let Ok(archive) = self.audit_archive.lock() {
+            for (outcome, n) in archive.iter() {
+                let _ = writeln!(
+                    out,
+                    "contextos_audit_archive_segments_total{{outcome=\"{outcome}\"}} {n}"
                 );
             }
         }

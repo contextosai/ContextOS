@@ -5,6 +5,8 @@ pub mod agent_binding;
 pub mod api_keys;
 pub mod app;
 pub mod attest;
+pub mod audit_archive;
+pub mod audit_archive_store;
 pub mod audit_sink_formats;
 pub mod audit_sinks;
 pub mod auth;
@@ -286,6 +288,20 @@ where
             leader.clone(),
             std::time::Duration::from_secs(5),
         ));
+        if let Some(archive) = &config.audit_archive {
+            let destination = archive.destination(&|k| std::env::var(k).ok(), development)?;
+            runtime.spawn(audit_archive::run(
+                audit_archive::Archiver::new(
+                    store.clone(),
+                    audit.clone(),
+                    metrics.clone(),
+                    destination,
+                    archive.clone(),
+                    packs.iter().map(|(_, p)| p.tenant_id.clone()).collect(),
+                ),
+                leader.clone(),
+            ));
+        }
         runtime.spawn(membership::run(
             store.clone(),
             limits.clone(),

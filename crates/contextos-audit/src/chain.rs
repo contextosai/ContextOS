@@ -410,7 +410,7 @@ impl KeyRing {
         keys
     }
 
-    fn verify(&self, signature: &EntrySignature, message: &str) -> bool {
+    pub(crate) fn verify(&self, signature: &EntrySignature, message: &str) -> bool {
         let Some(key) = self.keys.get(&signature.kid) else {
             return false;
         };

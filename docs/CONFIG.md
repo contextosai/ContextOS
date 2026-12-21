@@ -15,6 +15,7 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `adapters` | array of tables | `[]` | Providers that perform effects: MCP servers or HTTP services. |
 | `api_keys` | array of tables | `[]` | API keys, configured as hashes only (`ctx hash-key`). |
 | `audit` | table | required | The audit chain's signing key. |
+| `audit_archive` | table | unset | Long-term archive of the audit chain in signed segments (`audit_archive`). |
 | `audit_sinks` | array of tables | `[]` | Destinations the audit chain is delivered to, with masked payload fields (see `audit_sinks`). |
 | `capabilities` | array of string | `[]` | Reviewed capability manifest JSON files to pin at startup. |
 | `conformance` | table | see below | Trust anchors for conformance assessment (`POST /v1/conformance/assess`). |
@@ -134,6 +135,30 @@ One tool's request on an HTTP adapter's provider.
 | `kid` | string | required | The retired key's id, as recorded on the entries it signed. |
 | `public_key` | string | required | Base64url (unpadded) of the 32-byte Ed25519 public key, as `GET /v1/audit/keys` published it. |
 | `retired_at` | string | required | When the key stopped signing: it verifies only entries emitted up to then, so a retired key that later leaks cannot sign new history. |
+
+## `[audit_archive]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `destination` | string | required | `directory` or `s3`. |
+| `directory` | string | unset | For `directory`: where segments are written (a mounted volume). |
+| `interval_ms` | integer | `30000` | How often the leader looks for entries to seal. |
+| `prefix` | string | `"contextos/audit/"` | Prefix of every object name; empty, or ending in `/`. |
+| `s3` | table | unset | For `s3`. |
+| `seal_after_minutes` | integer | `60` | Seal a shorter segment once its oldest entry is this old. |
+| `segment_entries` | integer | `10000` | Entries per segment at most. |
+
+### `[audit_archive.s3]`
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `access_key_id_env` | string | `"AWS_ACCESS_KEY_ID"` |  |
+| `bucket` | string | required |  |
+| `endpoint` | string | unset | For S3-compatible stores (path-style requests); unset for AWS. |
+| `object_lock_days` | integer | unset | Write each object in Object Lock compliance mode for this many days. |
+| `region` | string | required |  |
+| `secret_access_key_env` | string | `"AWS_SECRET_ACCESS_KEY"` |  |
+| `session_token_env` | string | unset | For temporary credentials. |
 
 ## `[[audit_sinks]]`
 

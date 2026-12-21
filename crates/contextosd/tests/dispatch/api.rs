@@ -294,6 +294,14 @@ async fn bodies_match_the_api_description() {
         .unwrap();
     documented("get", "/v1/audit/verify", verified.status().as_u16());
     conforms("AuditVerification", &verified.json().await.unwrap());
+    let archive = http
+        .get(format!("{}/v1/audit/archive", w.base))
+        .bearer_auth("acme-key")
+        .send()
+        .await
+        .unwrap();
+    documented("get", "/v1/audit/archive", archive.status().as_u16());
+    conforms("AuditArchiveStatus", &archive.json().await.unwrap());
 
     let case: Value = http
         .get(format!("{}/v1/runs/run_shapes/replay-case", w.base))

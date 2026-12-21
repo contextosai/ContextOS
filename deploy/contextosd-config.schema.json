@@ -255,6 +255,65 @@
       ],
       "type": "string"
     },
+    "AuditArchiveConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "destination": {
+          "description": "`directory` or `s3`.",
+          "type": "string"
+        },
+        "directory": {
+          "default": null,
+          "description": "For `directory`: where segments are written (a mounted volume).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "interval_ms": {
+          "default": 30000,
+          "description": "How often the leader looks for entries to seal.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "prefix": {
+          "default": "contextos/audit/",
+          "description": "Prefix of every object name; empty, or ending in `/`.",
+          "type": "string"
+        },
+        "s3": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/S3Config"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "For `s3`."
+        },
+        "seal_after_minutes": {
+          "default": 60,
+          "description": "Seal a shorter segment once its oldest entry is this old.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "segment_entries": {
+          "default": 10000,
+          "description": "Entries per segment at most.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "destination"
+      ],
+      "type": "object"
+    },
     "AuditConfig": {
       "additionalProperties": false,
       "properties": {
@@ -2322,6 +2381,56 @@
       ],
       "type": "string"
     },
+    "S3Config": {
+      "additionalProperties": false,
+      "properties": {
+        "access_key_id_env": {
+          "default": "AWS_ACCESS_KEY_ID",
+          "type": "string"
+        },
+        "bucket": {
+          "type": "string"
+        },
+        "endpoint": {
+          "default": null,
+          "description": "For S3-compatible stores (path-style requests); unset for AWS.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "object_lock_days": {
+          "default": null,
+          "description": "Write each object in Object Lock compliance mode for this many days.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "region": {
+          "type": "string"
+        },
+        "secret_access_key_env": {
+          "default": "AWS_SECRET_ACCESS_KEY",
+          "type": "string"
+        },
+        "session_token_env": {
+          "default": null,
+          "description": "For temporary credentials.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "bucket",
+        "region"
+      ],
+      "type": "object"
+    },
     "ScoreFloors": {
       "additionalProperties": false,
       "description": "Score floors for `GuardsConfig::completion_requires_scores`, each in 0..=1.",
@@ -3211,6 +3320,18 @@
     "audit": {
       "$ref": "#/$defs/AuditConfig",
       "description": "The audit chain's signing key."
+    },
+    "audit_archive": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AuditArchiveConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Long-term archive of the audit chain in signed segments (`audit_archive`)."
     },
     "audit_sinks": {
       "default": [],

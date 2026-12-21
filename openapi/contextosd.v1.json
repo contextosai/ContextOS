@@ -377,6 +377,37 @@
         "x-contextos-scope": "authenticated"
       }
     },
+    "/v1/audit/archive": {
+      "get": {
+        "operationId": "audit_archive",
+        "summary": "How far the caller tenant's audit chain is sealed into the archive ([audit_archive])",
+        "responses": {
+          "200": {
+            "description": "Archive progress; zero segments when no archive is configured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditArchiveStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "x-contextos-scope": "audit:read"
+      }
+    },
     "/v1/audit/verify": {
       "get": {
         "operationId": "audit_verify",
@@ -8509,6 +8540,71 @@
                 }
               }
             }
+          }
+        }
+      },
+      "AuditArchiveStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tenant_id",
+          "archived_through",
+          "head",
+          "waiting",
+          "segments",
+          "last_sealed_at",
+          "writing"
+        ],
+        "properties": {
+          "tenant_id": {
+            "type": "string"
+          },
+          "archived_through": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The last sequence sealed into a segment"
+          },
+          "head": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "segments": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_sealed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "writing": {
+            "description": "The segment being written, if a write was interrupted",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "first",
+                  "last"
+                ],
+                "properties": {
+                  "first": {
+                    "type": "integer"
+                  },
+                  "last": {
+                    "type": "integer"
+                  }
+                }
+              }
+            ]
           }
         }
       },

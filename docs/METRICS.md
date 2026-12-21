@@ -19,6 +19,7 @@ come only from the replica leading the sweep.
 | `contextos_approvals_redeemed_total` | counter | `capability` | Approvals redeemed for an operation, by capability. |
 | `contextos_approvals_requested_total` | counter | `capability` | Approvals the gateway asked for, by capability. |
 | `contextos_approvals_timed_out_total` | counter | none | Approval requests timed out by this leader's sweeps. |
+| `contextos_audit_archive_segments_total` | counter | none | Audit archive segments by outcome. |
 | `contextos_audit_sink_batches_total` | counter | `sink`, `outcome` | Audit sink batches by sink and outcome. |
 | `contextos_decisions_total` | counter | `status` | Recorded decisions by status. |
 | `contextos_dispatch_outcomes_total` | counter | `capability`, `status` | Governed tool dispatches by capability and status. |
