@@ -115,20 +115,26 @@ them (`null` for devices enrolled before this was recorded).
 }
 ```
 
-### `GET /api/agents?query=&profile=&lifecycle=`
+### `GET /api/agents?query=&profile=&lifecycle=&limit=&cursor=`
 
+A page of agent rows in key order (`agents`) and `next_cursor`, `null` on the last
+page: `limit` defaults to 500 (at most 1000) and `cursor` is the previous page's
+`next_cursor`. The rows are a read model persisted in the store and shared by
+replicas; after filtering a page can hold fewer than `limit` rows while more remain.
 Agent rows: `key`, `agent_id`, `agent_urn`, `owner`, `team`, `business_unit`,
 `lifecycle` (`undeclared` when not declared), `purpose`, `reviewed`,
 `required_profile`, `capabilities`, `external`, `irreversible`, `models`, `sources`,
 `runs`, `last_seen`, `findings` (counts per severity).
 
-### `GET /api/inventory?kind=&shadow=&format=`
+### `GET /api/inventory?kind=&shadow=&format=&limit=&cursor=`
 
 Every agent, capability, adapter, model and owning team, as
 [§4.11](04-governance-model.md#411-inventory) derives them. `kind` filters by kind,
 `shadow=true` keeps rows seen in traffic and not declared, `format=csv` returns the
 rows as CSV (`text/csv`, sets joined with `;`, cells starting with `=`, `+`, `-` or `@`
-prefixed with `'`). JSON: `items`, `shadow` (count), `generated_at`.
+prefixed with `'`). JSON: a page of `items` in `kind:id` order, `shadow` (count over every
+page), `generated_at` and `next_cursor` (`limit` and `cursor` as for `GET /api/agents`;
+CSV holds every row).
 
 ### Incident cases
 
@@ -866,7 +872,7 @@ tokens continue to work in both modes.
 
 | Route | Who | Purpose |
 |---|---|---|
-| `GET /api/endpoints` | viewer | devices with coverage, deployment `profile` and the `guarantees` it does not keep (`degraded`, `unverified`), the `health` checks that failed (`health.failed`), policy acknowledgement, last report and `issues`; fleet `totals` (including devices per profile); the assigned bundle; open enrollment tokens |
+| `GET /api/endpoints?limit=&cursor=` | viewer | a page of devices in id order (`limit` 500 by default, at most 1000; `cursor` from the previous page's `next_cursor`, `null` on the last) with coverage, deployment `profile` and the `guarantees` it does not keep (`degraded`, `unverified`), the `health` checks that failed (`health.failed`), policy acknowledgement, last report and `issues`; fleet `totals` (including devices per profile) on the first page, `null` on later ones; the assigned bundle; open enrollment tokens |
 | `GET /api/endpoints/{id}` | viewer | one device as `GET /api/endpoints` lists it, with each agent `integrations` status from its latest report; 404 for an unknown id |
 | `POST /api/endpoints/enrollments` | operator | `{"note", "hours"?: 24, "uses"?: 1, "release"?, "agents"?: ["claude-code"], "tower_url"?}` → `201 {"id", "token", "expires_at", "uses", "installer"}`; the token and the installer (a shell script that enrolls, runs `ctx endpoint install` for each agent of `claude-code`, `codex`, `cursor`, and reports) are shown once, and the token is stored as a hash. With `release`, each device the token enrolls gets that release ahead of the fleet's policy |
 | `GET /api/endpoints/enrollments` | viewer | every token, newest first: `note`, `state` (`open`, `used`, `expired`, `revoked`), `uses`, `uses_left`, `enrolled`, `revoked_devices`, `release`, `agents`, `expires_at`, `revoked` |

@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../lib/api";
+import { apiAll } from "../lib/paging";
 import { ago, n } from "../lib/format";
 import { KINDS, downloadCsv, isShadow, matches, type InventoryItem, type Kind } from "../lib/inventory";
 import { Badge, Card, Empty, ErrorNote, PageHead } from "../components/ui";
@@ -14,7 +14,7 @@ export function Inventory() {
   const [exportError, setExportError] = useState<unknown>(null);
   const { data, error } = useQuery({
     queryKey: ["inventory"],
-    queryFn: () => api<{ items: InventoryItem[]; shadow: number; generated_at: string }>("/api/inventory"),
+    queryFn: () => apiAll<{ items: InventoryItem[]; shadow: number; generated_at: string }>("/api/inventory", "items"),
     refetchInterval: 30_000,
   });
   const rows = useMemo(

@@ -3818,6 +3818,40 @@ business_unit = "Customer Operations"
 Roles: `viewer`, `owner` (their teams' agents), `risk`, `operator`, `admin`. Try it:
 `./examples/tower/run.sh --serve`, then open `http://127.0.0.1:8090/tower/`.
 
+### Page through Tower's agents, inventory and endpoints
+
+`GET /api/agents`, `GET /api/inventory` and `GET /api/endpoints` answer a page at a
+time, in key order: `?limit=` (default 500, at most 1000) and `?cursor=`, the opaque
+`next_cursor` of the previous page. `next_cursor` is `null` on the last page. A page
+starts strictly after the cursor's key, so rows added while a client pages never repeat
+or shift the rows it has yet to read; a cursor made for one list is refused by another.
+Without a cursor each route answers its first page, so a fleet that fits in one page
+reads as before. The console reads every page.
+
+```sh
+page=$(curl -s -H "authorization: Bearer $KEY" "$TOWER/api/agents?limit=200")
+curl -s -H "authorization: Bearer $KEY" \
+  "$TOWER/api/agents?limit=200&cursor=$(jq -r .next_cursor <<<"$page")"
+```
+
+Agent rows are a read model persisted in Tower's store, one document per agent. Each
+replica writes them from the audit chains it has verified when they are stale (a
+source's chain moved on, a declaration, review, guardrail, waiver or break-glass review
+changed, or the hour turned) and never from a fleet model behind the one the rows came
+from. Replicas share the rows, so a request does not rebuild the fleet's governance
+view. A caller limited to some sources still sees only agents that run solely on them;
+a filtered page can hold fewer rows than `limit` while `next_cursor` is set.
+
+Each enrolled endpoint device is its own document, journaled on its own, so reports
+from many devices do not contend on one document and the fleet size is not bound by a
+document's limits. Devices that an earlier version kept in the endpoint registry move
+to their own documents at startup and on every journal-recovery sweep, which also
+moves devices an older replica enrolls during a rolling upgrade (journaled as
+`endpoint_devices_migrated`). The first page of `GET /api/endpoints` also carries the
+fleet `totals`; later pages read only their own devices. Enrollment now journals
+`endpoint_enrollment_used` (the token spent) before `endpoint_enrolled` (the device),
+and a pilot's health observation is journaled as `endpoint_pilot_reported`.
+
 ### Hold a consequential workflow to the full set of controls
 
 A refund is safe to run unattended only when several separately configured mechanisms

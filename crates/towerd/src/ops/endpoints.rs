@@ -3,7 +3,7 @@
 //!
 //! | Route | Role | Purpose |
 //! |---|---|---|
-//! | `GET /api/endpoints` | viewer | every enrolled endpoint with its coverage, policy acknowledgement and health, and fleet totals |
+//! | `GET /api/endpoints?limit=&cursor=` | viewer | enrolled endpoints in id order, a page at a time, with coverage, policy acknowledgement and health; the first page also carries fleet totals |
 //! | `POST /api/endpoints/enroll` | the enrollment token, in a body signed by the device key | register a device |
 //! | `POST /api/endpoints/report` | a body signed by an enrolled device key | report coverage, policy and health; answered with the assigned bundle when not yet applied |
 //! | `PUT /api/endpoints/policy` | operator | upload a signed policy bundle and publish it to the fleet in one step |
@@ -13,8 +13,9 @@
 //! Drafts, releases and per-device assignment are in `endpoint_policies`; issuing,
 //! listing and revoking enrollment tokens in `endpoint_enrollments`.
 //!
-//! The registry (enrollment tokens, devices, releases, assignments) is the `endpoints`
-//! record collection, so every enrollment, assignment and revocation is journaled.
+//! The registry (enrollment tokens, releases, assignments) is the `endpoints` record
+//! collection; each device is a record of its own (`device_rows`). Every enrollment,
+//! assignment and revocation is journaled.
 //! Reports are telemetry: each device's latest is a status document, written by
 //! compare-and-swap on its sequence number, and only the state changes they reveal
 //! (coverage, the acknowledged bundle) are journaled. Tower never signs policy: it
@@ -33,7 +34,8 @@ use contextos_store::{AppendLog, DocumentStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::endpoints_view::{Device, coverage_of, summarize};
+use super::device_rows;
+use super::endpoints_view::coverage_of;
 use crate::api::{ApiError, ApiResult, Shared, body, caller, ok};
 use crate::collector::wall_clock;
 use crate::records::{RecordError, object};
@@ -46,11 +48,11 @@ where
     L: AppendLog + 'static,
 {
     Router::new()
-        .route("/api/endpoints", get(list::<S, L>))
+        .route("/api/endpoints", get(super::endpoints_list::list::<S, L>))
         .route("/api/endpoints/enroll", post(enroll::<S, L>))
         .route("/api/endpoints/report", post(report::<S, L>))
         .route("/api/endpoints/policy", put(assign::<S, L>))
-        .route("/api/endpoints/{id}", get(one::<S, L>))
+        .route("/api/endpoints/{id}", get(super::endpoints_list::one::<S, L>))
         .route("/api/endpoints/{id}/revoke", post(revoke::<S, L>))
 }
 
@@ -68,17 +70,21 @@ pub(crate) fn token_digest(token: &str) -> String {
     contextos_contract::canonical::sha256_text(token)
 }
 
-pub(crate) async fn registry<S: DocumentStore, L: AppendLog>(t: &crate::Tower<S, L>) -> Result<Value, ApiError> {
+/// The registry collection's items as stored: enrollment tokens, releases and
+/// assignments (devices live in their own rows, see `device_rows`).
+pub(crate) async fn registry_items<S: DocumentStore, L: AppendLog>(t: &crate::Tower<S, L>) -> Result<Value, ApiError> {
     let items = t.records.load(COLLECTION).await?;
     Ok(if items.is_object() { items } else { json!({}) })
 }
 
-pub(crate) fn devices(items: &mut Value) -> &mut serde_json::Map<String, Value> {
-    let o = object(items);
-    if !o.get("devices").is_some_and(Value::is_object) {
-        o.insert("devices".into(), json!({}));
-    }
-    o["devices"].as_object_mut().expect("just set")
+/// The registry with every device under `devices`, for fleet-wide views and checks.
+/// It reads every device row: request paths about one device use
+/// [`registry_items`] and `device_rows::get`.
+pub(crate) async fn registry<S: DocumentStore, L: AppendLog>(t: &crate::Tower<S, L>) -> Result<Value, ApiError> {
+    let mut items = registry_items(t).await?;
+    let devices = device_rows::all(t, &items).await?;
+    object(&mut items).insert("devices".into(), Value::Object(devices));
+    Ok(items)
 }
 
 pub(crate) fn enrollments(items: &mut Value) -> &mut serde_json::Map<String, Value> {
@@ -103,71 +109,6 @@ fn answer<S, L>(t: &crate::Tower<S, L>, items: &Value, device_id: &str, applied:
     json!({"device_id": device_id, "policy": policy.map(|(_, b)| b), "policy_keys": t.config.endpoints.policy_keys})
 }
 
-async fn one<S: DocumentStore, L: AppendLog>(
-    State(t): State<Shared<S, L>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
-    let mut items = registry(&t).await?;
-    let record = devices(&mut items)
-        .get(&id)
-        .cloned()
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "No device with this id."))?;
-    let latest = t.records.status(&format!("endpoint/{id}")).await?.map(|(_, b)| b);
-    let integrations = latest
-        .as_ref()
-        .map_or_else(|| json!([]), |l| l["report"]["integrations"].clone());
-    let stale_after = t.config.endpoints.stale_after_minutes.saturating_mul(60);
-    let (rows, _) = summarize(
-        &[Device::new(id, record, latest)],
-        &|d| assigned_for(&items, d).map(|(digest, _)| digest),
-        unix_now(),
-        stale_after,
-    );
-    ok(json!({"device": rows[0], "integrations": integrations}))
-}
-
-async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
-    let mut items = registry(&t).await?;
-    let now = unix_now();
-    let mut rows = Vec::new();
-    for (id, record) in devices(&mut items).clone() {
-        let latest = t.records.status(&format!("endpoint/{id}")).await?.map(|(_, b)| b);
-        rows.push(Device::new(id, record, latest));
-    }
-    let stale_after = t.config.endpoints.stale_after_minutes.saturating_mul(60);
-    let (devices, totals) = summarize(
-        &rows,
-        &|d| assigned_for(&items, d).map(|(digest, _)| digest),
-        now,
-        stale_after,
-    );
-    let open: Vec<Value> = enrollments(&mut items)
-        .iter()
-        .filter(|(_, e)| {
-            e["expires_at_secs"].as_u64().is_some_and(|x| x > now)
-                && e["uses_left"].as_u64() > Some(0)
-                && !e["revoked"].is_object()
-        })
-        .map(|(id, e)| {
-            json!({"id": id, "note": e["note"], "issued_by": e["issued_by"], "expires_at": e["expires_at"],
-                "uses_left": e["uses_left"]})
-        })
-        .collect();
-    let policy = items["policy"].as_object().map(|p| {
-        json!({"digest": p["digest"], "policy_id": p["bundle"]["policy"]["id"], "issuer": p["bundle"]["issuer"],
-            "valid_until": p["bundle"]["valid_until"], "suspended": p["bundle"]["suspended"],
-            "expired": p["bundle"]["valid_until"].as_u64().is_some_and(|v| v < now),
-            "assigned_by": p["assigned_by"], "assigned_at": p["assigned_at"]})
-    });
-    ok(
-        json!({"devices": devices, "totals": totals, "policy": policy, "enrollments": open,
-        "policy_keys": t.config.endpoints.policy_keys.iter().map(|k| &k.kid).collect::<Vec<_>>()}),
-    )
-}
-
 async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, bytes: Bytes) -> ApiResult {
     let signed: Signed<Enrollment> = body(&bytes)?;
     let e = &signed.body;
@@ -190,9 +131,27 @@ async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
     let record = json!({"public_key": e.public_key, "hostname": e.hostname, "os": e.os, "version": e.version, "user": e.user,
         "enrolled_at": now});
     let journaled = json!({"device_id": device_id, "hostname": e.hostname, "os": e.os});
-    let items = t
+    // Refuse a known key before spending a token use on it.
+    match device_rows::get(&t, &device_id).await? {
+        Some(d) if d["revoked"].is_object() => {
+            return Err(ApiError::forbidden(
+                "This device key was revoked; enroll with a new key.",
+            ));
+        }
+        Some(d) if d.is_object() => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                "this device key is already enrolled",
+            ));
+        }
+        _ => {}
+    }
+    // The token first: a device row exists only once a valid token was spent on it.
+    let used = json!({"device_id": device_id});
+    let (items, token_id, issued_by) = t
         .records
-        .change(COLLECTION, "endpoint_enrolled", journaled, &now, |items| {
+        .change(COLLECTION, "endpoint_enrollment_used", used, &now, |items| {
             let fleet_only = t.config.endpoints.require_rollout || !items["open_rollout"].is_null();
             let (token_id, token) = enrollments(items)
                 .iter_mut()
@@ -213,18 +172,7 @@ async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
                 ));
             }
             token["uses_left"] = json!(token["uses_left"].as_u64().unwrap_or(1) - 1);
-            let mut record = record.clone();
-            record["enrollment_id"] = json!(token_id);
-            record["enrolled_by"] = token["issued_by"].clone();
-            if devices(items).get(&device_id).is_some_and(|d| d["revoked"].is_object()) {
-                return Err(RecordError::Forbidden(
-                    "This device key was revoked; enroll with a new key.",
-                ));
-            }
-            if devices(items).contains_key(&device_id) {
-                return Err(RecordError::Conflict("this device key is already enrolled"));
-            }
-            devices(items).insert(device_id.clone(), record);
+            let (token_id, issued_by) = (token_id.clone(), token["issued_by"].clone());
             // The token's release, if it is still there, ahead of the fleet's.
             if let Some(digest) = release.filter(|d| items["releases"][d].is_object()) {
                 let o = object(items);
@@ -233,17 +181,33 @@ async fn enroll<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
                 }
                 o["device_policies"][&device_id] = json!(digest);
             }
-            Ok(items.clone())
+            Ok((items.clone(), token_id, issued_by))
         })
         .await?;
+    let mut record = record;
+    record["enrollment_id"] = json!(token_id);
+    record["enrolled_by"] = issued_by;
+    device_rows::change(&t, &device_id, "endpoint_enrolled", journaled, &now, |d| {
+        if d["revoked"].is_object() {
+            return Err(RecordError::Forbidden(
+                "This device key was revoked; enroll with a new key.",
+            ));
+        }
+        if d.is_object() {
+            return Err(RecordError::Conflict("this device key is already enrolled"));
+        }
+        *d = record.clone();
+        Ok(())
+    })
+    .await?;
     Ok((StatusCode::CREATED, axum::Json(answer(&t, &items, &device_id, None))).into_response())
 }
 
 async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, bytes: Bytes) -> ApiResult {
     let signed: Signed<Report> = body(&bytes)?;
     let r = &signed.body;
-    let items = registry(&t).await?;
-    let device = &items["devices"][&r.device_id];
+    let items = registry_items(&t).await?;
+    let device = &device_rows::get(&t, &r.device_id).await?.unwrap_or_default();
     let key = device["public_key"]
         .as_str()
         .ok_or_else(|| unauthorized("report: unknown device"))?;
@@ -301,60 +265,79 @@ async fn report<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, b
     }
     let sample = super::endpoint_rollouts::health::sample(&items, r, now, !drifted.is_empty());
     let pilot = sample.is_some();
-    record_changes(&t, &items, r, sample).await?;
-    // A pilot can have ended while we recorded its report. Avoid a second
-    // registry read for normal fleet traffic.
-    let current = if pilot { registry(&t).await? } else { items };
-    if current["devices"][&r.device_id]["revoked"].is_object() {
+    record_changes(&t, &items, device, r, sample).await?;
+    // A pilot can have ended, or the device been revoked, while we recorded its
+    // report. Avoid second reads for normal fleet traffic.
+    let current = if pilot { registry_items(&t).await? } else { items };
+    if pilot
+        && device_rows::get(&t, &r.device_id)
+            .await?
+            .is_some_and(|d| d["revoked"].is_object())
+    {
         return Err(ApiError::forbidden("This device was revoked."));
     }
     ok(answer(&t, &current, &r.device_id, r.policy.bundle_digest.as_deref()))
 }
 
-/// Journal coverage and bundle changes and every pilot health observation.
+/// Journal coverage and bundle changes, in the device's row, and every pilot health
+/// observation, in the rollout's registry.
 async fn record_changes<S: DocumentStore, L: AppendLog>(
     t: &crate::Tower<S, L>,
     items: &Value,
+    device: &Value,
     r: &Report,
     sample: Option<Value>,
 ) -> Result<(), ApiError> {
-    let device = &items["devices"][&r.device_id];
     let coverage = coverage_of(&r.integrations);
     let applied = r.policy.bundle_digest.clone();
-    if sample.is_none() && device["coverage"] == json!(coverage) && device["applied_bundle"] == json!(applied) {
+    let changed = device["coverage"] != json!(coverage) || device["applied_bundle"] != json!(applied);
+    let acknowledged = assigned_for(items, &r.device_id).is_some_and(|(d, _)| applied.as_deref() == Some(d.as_str()));
+    let payload = json!({"device_id": r.device_id, "coverage": coverage, "applied_bundle": applied,
+        "acknowledged": acknowledged, "policy_state": r.policy.state, "mode": r.policy.mode});
+    let (id, now) = (r.device_id.as_str(), wall_clock());
+    if let Some(s) = &sample {
+        let mut journaled = payload.clone();
+        journaled["pilot_report"] = s.clone();
+        let observed = t
+            .records
+            .change(COLLECTION, "endpoint_pilot_reported", journaled, &now, |items| {
+                if super::endpoint_rollouts::health::record(items, id, s) {
+                    Ok(())
+                } else {
+                    Err(RecordError::Conflict("already recorded"))
+                }
+            })
+            .await;
+        settled(observed)?;
+    }
+    if !changed {
         return Ok(());
     }
-    let acknowledged = assigned_for(items, &r.device_id).is_some_and(|(d, _)| applied.as_deref() == Some(d.as_str()));
-    let mut payload = json!({"device_id": r.device_id, "coverage": coverage, "applied_bundle": applied,
-        "acknowledged": acknowledged, "policy_state": r.policy.state, "mode": r.policy.mode});
-    if let Some(s) = &sample {
-        payload["pilot_report"] = s.clone();
-    }
-    let (id, now) = (r.device_id.clone(), wall_clock());
-    let result = t
-        .records
-        .change(COLLECTION, "endpoint_state_changed", payload, &now, |items| {
-            let observed = sample
-                .as_ref()
-                .is_some_and(|s| super::endpoint_rollouts::health::record(items, &id, s));
-            let d = devices(items).get_mut(&id).ok_or(RecordError::NotFound)?;
-            if d["revoked"].is_object() {
-                return Err(RecordError::Forbidden("This device was revoked."));
-            }
-            if d["state_sequence"].as_u64().is_some_and(|seq| seq >= r.sequence)
-                || (!observed && d["coverage"] == json!(coverage) && d["applied_bundle"] == json!(applied))
-            {
-                return Err(RecordError::Conflict("already recorded"));
-            }
-            d["state_sequence"] = json!(r.sequence);
-            d["coverage"] = json!(coverage);
-            d["applied_bundle"] = json!(applied);
-            d["state_changed_at"] = json!(now);
-            Ok(())
-        })
-        .await;
+    let result = device_rows::change(t, id, "endpoint_state_changed", payload, &now, |d| {
+        if !d.is_object() {
+            return Err(RecordError::NotFound);
+        }
+        if d["revoked"].is_object() {
+            return Err(RecordError::Forbidden("This device was revoked."));
+        }
+        if d["state_sequence"].as_u64().is_some_and(|seq| seq >= r.sequence)
+            || (d["coverage"] == json!(coverage) && d["applied_bundle"] == json!(applied))
+        {
+            return Err(RecordError::Conflict("already recorded"));
+        }
+        d["state_sequence"] = json!(r.sequence);
+        d["coverage"] = json!(coverage);
+        d["applied_bundle"] = json!(applied);
+        d["state_changed_at"] = json!(now);
+        Ok(())
+    })
+    .await;
+    settled(result)
+}
+
+/// A concurrent report recorded the same change first: nothing is left to do.
+fn settled(result: Result<(), RecordError>) -> Result<(), ApiError> {
     match result {
-        // A concurrent report recorded the same change first.
         Ok(()) | Err(RecordError::Conflict("already recorded")) => Ok(()),
         Err(e) => Err(e.into()),
     }
@@ -413,15 +396,16 @@ async fn revoke<S: DocumentStore, L: AppendLog>(
     let now = wall_clock();
     let journaled = json!({"device_id": id, "reason": b.reason, "by": c.principal_id});
     let revoked = json!({"at": now, "by": c.principal_id, "reason": b.reason});
-    t.records
-        .change(COLLECTION, "endpoint_revoked", journaled, &now, |items| {
-            let d = devices(items).get_mut(&id).ok_or(RecordError::NotFound)?;
-            if d["revoked"].is_object() {
-                return Err(RecordError::Conflict("the device is already revoked"));
-            }
-            d["revoked"] = revoked.clone();
-            Ok(())
-        })
-        .await?;
+    device_rows::change(&t, &id, "endpoint_revoked", journaled, &now, |d| {
+        if !d.is_object() {
+            return Err(RecordError::NotFound);
+        }
+        if d["revoked"].is_object() {
+            return Err(RecordError::Conflict("the device is already revoked"));
+        }
+        d["revoked"] = revoked.clone();
+        Ok(())
+    })
+    .await?;
     ok(json!({"revoked": true, "device_id": id}))
 }

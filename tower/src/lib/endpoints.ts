@@ -38,7 +38,9 @@ export interface EndpointRow {
 }
 
 export interface EndpointsView {
+  /** Every page's devices, in id order; the totals come with the first page. */
   devices: EndpointRow[];
+  next_cursor?: string | null;
   totals: { devices: number; revoked: number; coverage: Record<string, number>; issues: Record<string, number>; open_holds: number };
   policy: { digest: string; policy_id: string | null; issuer: string | null; suspended: boolean | null; expired: boolean; assigned_at: string } | null;
 }

@@ -60,6 +60,7 @@ async fn main() {
                     .unwrap_or_else(|e| fail(e)),
             );
             towerd::sources_admin::spawn(&tower);
+            tower.spawn_read_model();
             tower.spawn_journal_recovery();
             tower.spawn_sso();
             towerd::endpoint_alerts::spawn(&tower).unwrap_or_else(|e| fail(e));
@@ -91,8 +92,10 @@ async fn main() {
                     .unwrap_or_else(|e| fail(e)),
             );
             tower.restore_checkpoint().await;
+            tower.migrate_endpoint_devices().await;
             tower.spawn_checkpoint_saver();
             towerd::sources_admin::spawn(&tower);
+            tower.spawn_read_model();
             tower.spawn_journal_recovery();
             tower.spawn_sso();
             towerd::endpoint_alerts::spawn(&tower).unwrap_or_else(|e| fail(e));

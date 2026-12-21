@@ -112,9 +112,14 @@ impl Visible {
 
     /// An agent is visible when every source it runs on is.
     pub fn agent(&self, activity: &AgentActivity) -> bool {
+        self.agent_sources(&activity.sources)
+    }
+
+    /// An agent that runs on `sources` is visible when every one of them is.
+    pub fn agent_sources(&self, sources: &BTreeSet<String>) -> bool {
         self.0
             .as_ref()
-            .is_none_or(|ids| !activity.sources.is_empty() && activity.sources.iter().all(|s| ids.contains(s)))
+            .is_none_or(|ids| !sources.is_empty() && sources.iter().all(|s| ids.contains(s)))
     }
 
     /// A finding is visible when its agent and its source are; a finding about
