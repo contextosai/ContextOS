@@ -45,6 +45,9 @@ pub struct Config {
     /// Tower as the runtimes' constraints service (see [`crate::constraints_service`]).
     #[serde(default)]
     pub constraints_service: Option<crate::constraints_service::ConstraintsServiceConfig>,
+    /// Long-term archive of the journal in signed segments (see [`crate::journal_archive`]).
+    #[serde(default)]
+    pub journal_archive: Option<contextos_adapters::archive::ArchiveConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -535,6 +538,11 @@ impl Config {
         }
         if let Some(sso) = &self.sso {
             sso.validate(self.server.development).map_err(ConfigError::Invalid)?;
+        }
+        if let Some(archive) = &self.journal_archive {
+            archive
+                .check("journal_archive", self.server.development)
+                .map_err(ConfigError::Invalid)?;
         }
         if let Some(approvals) = &self.approval_service {
             approvals.check().map_err(ConfigError::Invalid)?;

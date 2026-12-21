@@ -33,6 +33,7 @@ mod guardrail_fields;
 pub mod inbox;
 pub mod intel;
 pub mod inventory;
+pub mod journal_archive;
 pub mod operations;
 pub mod ops;
 pub mod paging;

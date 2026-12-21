@@ -282,16 +282,7 @@
       ],
       "type": "object"
     },
-    "ArgumentScanMode": {
-      "description": "How arguments are scanned for secrets.",
-      "enum": [
-        "off",
-        "observe",
-        "block"
-      ],
-      "type": "string"
-    },
-    "AuditArchiveConfig": {
+    "ArchiveConfig": {
       "additionalProperties": false,
       "properties": {
         "destination": {
@@ -313,10 +304,20 @@
           "minimum": 0,
           "type": "integer"
         },
+        "keep_days": {
+          "default": 183,
+          "description": "Days an entry stays in the store at least, archived or not (183 at least outside development).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "prefix": {
-          "default": "contextos/audit/",
-          "description": "Prefix of every object name; empty, or ending in `/`.",
-          "type": "string"
+          "default": null,
+          "description": "Prefix of every object name; empty, or ending in `/` (default `contextos/audit/`; Tower's journal: `contextos/tower-journal/`).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "s3": {
           "anyOf": [
@@ -343,12 +344,26 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "trim_after_archive": {
+          "default": false,
+          "description": "Remove entries from the store once their segment is archived, read back and matched, and they are older than `keep_days`.",
+          "type": "boolean"
         }
       },
       "required": [
         "destination"
       ],
       "type": "object"
+    },
+    "ArgumentScanMode": {
+      "description": "How arguments are scanned for secrets.",
+      "enum": [
+        "off",
+        "observe",
+        "block"
+      ],
+      "type": "string"
     },
     "AuditConfig": {
       "additionalProperties": false,
@@ -3575,7 +3590,7 @@
     "audit_archive": {
       "anyOf": [
         {
-          "$ref": "#/$defs/AuditArchiveConfig"
+          "$ref": "#/$defs/ArchiveConfig"
         },
         {
           "type": "null"

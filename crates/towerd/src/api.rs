@@ -262,16 +262,43 @@ async fn journal<S: DocumentStore, L: AppendLog>(
         .ok()
         .flatten()
         .map_or(0, |r| r.sequence);
-    let limit = q.limit.unwrap_or(100).clamp(1, 500);
-    let from = q.from.unwrap_or_else(|| head.saturating_sub(limit as u64 - 1).max(1));
-    let rows = log.range(crate::records::NAMESPACE, from, limit).await.map_err(|_| {
+    let unavailable = |_| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "unavailable",
             "The journal is unavailable.",
         )
-    })?;
-    ok(json!({"entries": rows.into_iter().map(|r| r.body).collect::<Vec<_>>(), "head": head}))
+    };
+    // Entries archived and trimmed from the store are read from the archive.
+    let trimmed = log
+        .anchor(crate::records::NAMESPACE)
+        .await
+        .map_err(unavailable)?
+        .map_or(0, |a| a.row.sequence);
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let from = match q.from {
+        Some(from) if from <= trimmed => {
+            return Err(ApiError::new(
+                StatusCode::GONE,
+                "journal_trimmed",
+                format!(
+                    "Journal entries through {trimmed} are archived and trimmed from the store; read them from the \
+                     journal archive, or page from {}.",
+                    trimmed + 1
+                ),
+            ));
+        }
+        Some(from) => from,
+        None => head.saturating_sub(limit as u64 - 1).max(trimmed + 1),
+    };
+    let rows = log
+        .range(crate::records::NAMESPACE, from, limit)
+        .await
+        .map_err(unavailable)?;
+    ok(
+        json!({"entries": rows.into_iter().map(|r| r.body).collect::<Vec<_>>(), "head": head,
+        "trimmed_through": trimmed}),
+    )
 }
 
 async fn journal_keys<S, L>(State(t): State<Shared<S, L>>) -> ApiResult {

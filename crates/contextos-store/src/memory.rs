@@ -226,6 +226,8 @@ type StoredRow = (u64, String, String);
 #[derive(Debug, Default)]
 pub struct MemoryLog {
     rows: RwLock<HashMap<String, Vec<StoredRow>>>,
+    /// Each trimmed tenant's anchor row and archive reference.
+    anchors: RwLock<HashMap<String, (StoredRow, String)>>,
 }
 
 impl MemoryLog {
@@ -297,6 +299,53 @@ impl crate::AppendLog for MemoryLog {
                 .take(limit)
                 .map(|(sequence, hash, text)| row(*sequence, hash, text))
                 .collect()
+        })
+    }
+
+    fn anchor(&self, tenant_id: &str) -> impl Future<Output = Result<Option<crate::LogAnchor>, StoreError>> + Send {
+        deferred(move || {
+            let anchors = self.anchors.read().map_err(|_| MemoryStore::poisoned())?;
+            anchors
+                .get(tenant_id)
+                .map(|((sequence, hash, text), reference)| {
+                    Ok(crate::LogAnchor {
+                        row: row(*sequence, hash, text)?,
+                        reference: reference.clone(),
+                    })
+                })
+                .transpose()
+        })
+    }
+
+    fn trim(
+        &self,
+        tenant_id: &str,
+        through: u64,
+        record_hash: &str,
+        reference: &str,
+    ) -> impl Future<Output = Result<u64, StoreError>> + Send {
+        deferred(move || {
+            // Rows, then anchors: the order every writer takes both locks in.
+            let mut rows = self.rows.write().map_err(|_| MemoryStore::poisoned())?;
+            let mut anchors = self.anchors.write().map_err(|_| MemoryStore::poisoned())?;
+            let chain = rows.entry(tenant_id.to_owned()).or_default();
+            let current = anchors.get(tenant_id).map(|((sequence, _, _), _)| *sequence);
+            let head = chain.last().map(|(sequence, _, _)| *sequence);
+            let at = chain.iter().position(|(sequence, _, _)| *sequence == through);
+            let refused = StoreError::Conflict {
+                expected: Some(through),
+                actual: current,
+            };
+            let Some(at) = at.filter(|&i| chain[i].1 == record_hash) else {
+                return Err(refused);
+            };
+            if head.is_none_or(|h| through >= h) || current.is_some_and(|c| through <= c) {
+                return Err(refused);
+            }
+            let removed: Vec<StoredRow> = chain.drain(..=at).collect();
+            let last = removed.last().cloned().ok_or(StoreError::Integrity)?;
+            anchors.insert(tenant_id.to_owned(), (last, reference.to_owned()));
+            Ok(removed.len() as u64)
         })
     }
 }

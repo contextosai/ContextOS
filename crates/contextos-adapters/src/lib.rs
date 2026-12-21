@@ -4,6 +4,9 @@
 //! request and report what is *known* about the effect. They never decide whether an
 //! effect is allowed; the gateway has already done so before an adapter runs.
 
+pub mod archive;
+pub mod archive_store;
+pub mod archive_trim;
 pub mod endpoints;
 pub mod http;
 pub mod http_routes;

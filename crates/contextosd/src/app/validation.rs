@@ -129,7 +129,15 @@ pub(super) async fn audit_verify<S, L: AppendLog>(
 ) -> ApiResult {
     let caller = authorize(&state, &headers, Some("audit:read"))?;
     match verify_tenant_chain(state.audit.log(), &caller.tenant_id, &state.audit_keys).await {
-        Ok(entries) => Ok(axum::Json(json!({"verified": true, "entries": entries})).into_response()),
+        Ok(entries) => {
+            // A trimmed chain verifies from its anchor; the archive holds the rest.
+            let trimmed = state.audit.log().anchor(&caller.tenant_id).await.ok().flatten();
+            let trimmed_through = trimmed.as_ref().map_or(0, |a| a.row.sequence);
+            Ok(
+                axum::Json(json!({"verified": true, "entries": entries, "trimmed_through": trimmed_through}))
+                    .into_response(),
+            )
+        }
         Err(e) => Ok((
             StatusCode::CONFLICT,
             axum::Json(json!({"verified": false, "error": e.to_string()})),
@@ -161,5 +169,18 @@ pub(super) async fn audit_archive<S: contextos_store::DocumentStore, L: AppendLo
     let cursor = crate::audit_archive::cursor(state.store.as_ref(), &caller.tenant_id)
         .await
         .map_err(unavailable)?;
-    Ok(axum::Json(crate::audit_archive::status(&caller.tenant_id, cursor.as_ref(), head)).into_response())
+    let trimmed = state
+        .audit
+        .log()
+        .anchor(&caller.tenant_id)
+        .await
+        .map_err(|e| unavailable(e.to_string()))?
+        .map_or(0, |a| a.row.sequence);
+    Ok(axum::Json(crate::audit_archive::status(
+        &caller.tenant_id,
+        cursor.as_ref(),
+        head,
+        trimmed,
+    ))
+    .into_response())
 }

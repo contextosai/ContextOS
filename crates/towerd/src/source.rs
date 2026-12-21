@@ -25,6 +25,9 @@ pub enum SourceError {
     Refused { status: u16, code: String, message: String },
     #[error("unexpected response: {0}")]
     Shape(String),
+    /// The runtime archived and trimmed its chain through `anchor` (`410 audit_trimmed`).
+    #[error("entries through {} are archived and trimmed from the runtime's store", anchor.sequence)]
+    Trimmed { anchor: Box<AuditEntry> },
 }
 
 /// One page of the tenant's audit chain.
@@ -211,6 +214,14 @@ impl Source {
         }
         if !status.is_success() {
             let body: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+            if status.as_u16() == 410
+                && body["error"]["code"] == "audit_trimmed"
+                && let Ok(anchor) = serde_json::from_value::<AuditEntry>(body["error"]["detail"]["anchor"].clone())
+            {
+                return Err(SourceError::Trimmed {
+                    anchor: Box::new(anchor),
+                });
+            }
             return Err(SourceError::Refused {
                 status: status.as_u16(),
                 code: body["error"]["code"].as_str().unwrap_or("error").to_owned(),

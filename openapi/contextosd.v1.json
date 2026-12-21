@@ -468,7 +468,7 @@
     "/v1/audit/entries": {
       "get": {
         "operationId": "audit_entries",
-        "summary": "Page the tenant's signed audit chain out",
+        "summary": "Page the tenant's signed audit chain out; `410 audit_trimmed` for entries archived and trimmed from the store, with the anchor in `detail`",
         "parameters": [
           {
             "name": "from",
@@ -510,6 +510,9 @@
             "$ref": "#/components/responses/Error"
           },
           "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "410": {
             "$ref": "#/components/responses/Error"
           },
           "422": {
@@ -9658,11 +9661,17 @@
           "waiting",
           "segments",
           "last_sealed_at",
-          "writing"
+          "writing",
+          "trimmed_through"
         ],
         "properties": {
           "tenant_id": {
             "type": "string"
+          },
+          "trimmed_through": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The last sequence archived and trimmed from the store (0: none)"
           },
           "archived_through": {
             "type": "integer",
@@ -9720,7 +9729,8 @@
             "additionalProperties": false,
             "required": [
               "verified",
-              "entries"
+              "entries",
+              "trimmed_through"
             ],
             "properties": {
               "verified": {
@@ -9729,6 +9739,11 @@
               "entries": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "trimmed_through": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The chain verifies from this archived entry, kept as the store's anchor (0: from genesis)"
               }
             }
           },

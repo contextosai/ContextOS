@@ -151,7 +151,7 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
             Some(s3) => format!(
                 "s3://{}/{}{}",
                 s3.bucket,
-                archive.prefix,
+                archive.prefix_or(crate::audit_archive::DEFAULT_PREFIX),
                 s3.object_lock_days
                     .map_or(String::new(), |d| format!(" (object lock {d} days)"))
             ),
@@ -161,7 +161,7 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
                     .directory
                     .as_deref()
                     .unwrap_or_else(|| std::path::Path::new(""))
-                    .join(&archive.prefix)
+                    .join(archive.prefix_or(crate::audit_archive::DEFAULT_PREFIX))
                     .display()
             ),
         };

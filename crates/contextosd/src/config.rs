@@ -392,9 +392,6 @@ impl Config {
         }
         self.limits.check().map_err(ConfigError::Invalid)?;
         self.retention.check().map_err(ConfigError::Invalid)?;
-        if let Some(archive) = &self.audit_archive {
-            archive.check().map_err(ConfigError::Invalid)?;
-        }
         if let Some(tls) = &self.server.tls
             && !tls.spiffe_agents.is_empty()
         {
@@ -407,6 +404,11 @@ impl Config {
         }
         contextos_gateway::privacy::validate_pointers(&self.privacy.subject_pointers).map_err(ConfigError::Invalid)?;
         let development = self.server.mode == Mode::Development;
+        if let Some(archive) = &self.audit_archive {
+            archive
+                .check("audit_archive", development)
+                .map_err(ConfigError::Invalid)?;
+        }
         for issuer in &self.oidc {
             issuer.check(development).map_err(ConfigError::Invalid)?;
         }

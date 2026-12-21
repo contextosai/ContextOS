@@ -73,6 +73,18 @@ fn unavailable() -> ApiError {
     )
 }
 
+/// The evidence reaches into entries archived and trimmed from the store.
+fn trimmed(through: u64) -> ApiError {
+    ApiError::new(
+        StatusCode::GONE,
+        "incident_trimmed",
+        format!(
+            "The incident evidence reaches into entries archived and trimmed from the store (through {through}). \
+             Export it with ctx incident-export from the archive and the store together."
+        ),
+    )
+}
+
 fn mismatch() -> ApiError {
     ApiError::new(
         StatusCode::CONFLICT,
@@ -91,7 +103,11 @@ async fn collect(source: &Source, tenant: String, recovery: Recovery) -> Result<
         }
         let limit = usize::try_from(end).unwrap_or(PAGE).min(PAGE);
         let start = end - limit as u64 + 1;
-        let mut page = source.entries(start, limit).await.map_err(|_| unavailable())?.entries;
+        let mut page = match source.entries(start, limit).await {
+            Ok(page) => page.entries,
+            Err(crate::source::SourceError::Trimmed { anchor }) => return Err(trimmed(anchor.sequence)),
+            Err(_) => return Err(unavailable()),
+        };
         if page.len() != limit
             || page
                 .iter()
@@ -151,6 +167,14 @@ async fn collect(source: &Source, tenant: String, recovery: Recovery) -> Result<
 /// Read forward from the signed request pointer. Never search the journal
 /// by a name, reason or timestamp. Keep only the two matching payloads.
 async fn review_entries<L: AppendLog>(log: &L, link: &provenance::RecordRef) -> Result<Vec<AuditEntry>, ApiError> {
+    if let Some(anchor) = log
+        .anchor(crate::records::NAMESPACE)
+        .await
+        .map_err(|_| unavailable())?
+        .filter(|a| a.row.sequence >= link.sequence)
+    {
+        return Err(trimmed(anchor.row.sequence));
+    }
     let mut from = link.sequence;
     let mut entries = Vec::new();
     let reference = json!(link);
