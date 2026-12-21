@@ -1512,8 +1512,37 @@ HTTP method is offered only as a hint. Copy `adapter_route` into the adapter's
 `[[adapters.routes]]` (see HTTP adapter routes below). Operations a route cannot
 call are refused: header or cookie parameters, a body on `GET` or `DELETE`, a body
 that is not a JSON object, remote `$ref`s, and an `operationId` that is not a path
-segment. Adapters: MCP `2026-07-28` (stateless Streamable HTTP) or
-HTTP/JSON, HTTPS only, no redirects, credentials from your broker.
+segment. Adapters: MCP over Streamable HTTP, stateless `2026-07-28` by default or
+session-based `2025-03-26` to `2025-11-25` (below), or HTTP/JSON. All are HTTPS only, follow
+no redirects, and take credentials from your broker.
+
+Most MCP servers deployed today use sessions: an `initialize` handshake and an
+`Mcp-Session-Id` on every later request. Select it per adapter:
+
+```toml
+[[adapters]]
+id = "adp_tickets"
+kind = "mcp"
+endpoint = "https://tickets.internal/mcp"
+mcp_protocol = "session"           # default "stateless"
+```
+
+- **Opening a session.** Before its first call the adapter sends `initialize` with no
+  client capabilities, so the server never asks anything back. It accepts the version
+  the server answers with (`2025-03-26`, `2025-06-18` or `2025-11-25`), sends
+  `notifications/initialized`, then sends the session id and version on every request.
+  Each credential gets its own session. A failed handshake means the tool request was
+  never sent: `not_dispatched`.
+- **A session that ended.** The server answers 404 after a restart or an idle timeout.
+  A read-only call gets a new session and is sent once more. An effectful call is
+  never sent twice. Before one, a session idle for 30 seconds or more is checked with
+  `ping` and replaced if it has ended. An effectful call answered 404 all the same is
+  `unknown`, as any unlisted client error is, and reconciled as usual; the next call
+  opens a new session.
+- **One server.** A session belongs to the server that opened it, so a session adapter
+  takes no `fallback_endpoints`. Put replicas behind a load balancer with session
+  affinity on `Mcp-Session-Id`.
+- Results map exactly as for the stateless protocol.
 
 Under `idempotent_retry`, the provider key (`Idempotency-Key`, MCP
 `io.contextos/idempotencyKey`) is `ctxos:v1:<sha256>` over tenant, run and operation id,

@@ -1,4 +1,6 @@
-//! MCP adapter for the stateless `2026-07-28` protocol over Streamable HTTP.
+//! MCP adapter for the stateless `2026-07-28` protocol over Streamable HTTP, and, with
+//! [`McpAdapter::with_sessions`], for the session-based versions most deployed servers
+//! speak (see [`crate::mcp_session`]). The outcome mapping below is the same for both.
 //!
 //! Stateless means: no `initialize`, no `Mcp-Session-Id`, no GET event stream and no
 //! resumption. Every `tools/call` request carries the protocol version and client
@@ -79,6 +81,8 @@ pub struct McpAdapter {
     credentials: std::sync::Arc<dyn CredentialBroker>,
     client_name: String,
     projection: ResultProjection,
+    /// Session-based protocol versions, when selected.
+    sessions: Option<crate::mcp_session::Sessions>,
 }
 
 impl std::fmt::Debug for McpAdapter {
@@ -104,7 +108,21 @@ impl McpAdapter {
             credentials,
             client_name: client_name.into(),
             projection: ResultProjection::Flat,
+            sessions: None,
         })
+    }
+
+    /// Speaks the session-based protocol versions to the primary endpoint. Sessions are
+    /// bound to one server: fallback endpoints are not used.
+    #[must_use]
+    pub fn with_sessions(mut self) -> Self {
+        self.sessions = Some(crate::mcp_session::Sessions::new(
+            self.endpoints.primary().clone(),
+            self.client.clone(),
+            self.client_name.clone(),
+            self.policy.max_response_bytes,
+        ));
+        self
     }
 
     /// Adds replicas of the same server, tried as [`Endpoints`] describes. Each must
@@ -112,6 +130,16 @@ impl McpAdapter {
     pub fn with_fallback_endpoints(mut self, fallbacks: &[String]) -> Result<Self, EndpointError> {
         self.endpoints = Endpoints::new(self.endpoints.primary().as_str(), fallbacks, &self.policy)?;
         Ok(self)
+    }
+
+    /// How long a session may sit idle before an effectful call checks it with `ping`
+    /// ([`crate::mcp_session::IDLE_CHECK`] unless set).
+    #[must_use]
+    pub fn with_session_idle_check(mut self, idle: Duration) -> Self {
+        if let Some(sessions) = &mut self.sessions {
+            sessions.idle_check = idle;
+        }
+        self
     }
 
     /// Selects the result projection. Changing it changes the output shape consumers
@@ -130,7 +158,7 @@ pub fn fuzz_rpc_response(content_type: &str, body: &[u8], id: &str, max: usize) 
 }
 
 /// Extracts the JSON-RPC response with `id` from a JSON or SSE body.
-fn rpc_response(content_type: &str, body: &[u8], id: &str, max: usize) -> Option<Value> {
+pub(crate) fn rpc_response(content_type: &str, body: &[u8], id: &str, max: usize) -> Option<Value> {
     let matches =
         |v: &Value| v["jsonrpc"] == "2.0" && v["id"] == id && (v.get("result").is_some() ^ v.get("error").is_some());
     if content_type.starts_with("application/json") {
@@ -159,12 +187,16 @@ fn rpc_response(content_type: &str, body: &[u8], id: &str, max: usize) -> Option
 impl McpAdapter {
     fn meta(&self, call: &AdapterCall) -> Value {
         let mut meta = json!({
-            "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-            "io.modelcontextprotocol/clientCapabilities": {},
-            "io.modelcontextprotocol/clientInfo": {"name": self.client_name, "version": env!("CARGO_PKG_VERSION")},
             "io.contextos/operationId": call.operation_id,
             "io.contextos/actionDigest": call.action_digest,
         });
+        // A session carries the version and client in its handshake instead.
+        if self.sessions.is_none() {
+            meta["io.modelcontextprotocol/protocolVersion"] = json!(PROTOCOL_VERSION);
+            meta["io.modelcontextprotocol/clientCapabilities"] = json!({});
+            meta["io.modelcontextprotocol/clientInfo"] =
+                json!({"name": self.client_name, "version": env!("CARGO_PKG_VERSION")});
+        }
         if let Some(tp) = traceparent(call) {
             meta["traceparent"] = json!(tp);
         }
@@ -194,15 +226,24 @@ impl McpAdapter {
         } else {
             Retry::NotSentOnly
         };
-        let exchange = self
-            .endpoints
-            .send(
-                |url| Some(self.client.post(url.clone()).headers(headers.clone()).json(body)),
-                Duration::from_millis(manifest.timeout_ms),
-                self.policy.max_response_bytes,
-                retry,
-            )
-            .await;
+        let timeout = Duration::from_millis(manifest.timeout_ms);
+        let exchange = match &self.sessions {
+            Some(sessions) => {
+                sessions
+                    .send(credential.as_ref(), &headers, body, timeout, retry == Retry::ReadOnly)
+                    .await
+            }
+            None => {
+                self.endpoints
+                    .send(
+                        |url| Some(self.client.post(url.clone()).headers(headers.clone()).json(body)),
+                        timeout,
+                        self.policy.max_response_bytes,
+                        retry,
+                    )
+                    .await
+            }
+        };
         let (content_type, body) = match exchange {
             Exchange::NotSent => return Err(not_dispatched()),
             Exchange::Lost => return Err(AdapterResponse::unknown()),
@@ -210,6 +251,7 @@ impl McpAdapter {
                 status,
                 content_type,
                 body,
+                ..
             } => {
                 if (400..500).contains(&status) && rejected_before_execution(manifest, status) {
                     return Err(AdapterResponse {
@@ -258,11 +300,15 @@ impl McpAdapter {
         let mut cursor: Option<String> = None;
         for page in 0..MAX_TOOL_PAGES {
             let id = format!("contextos-tools-{page}");
-            let mut params = json!({"_meta": {
-                "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-                "io.modelcontextprotocol/clientCapabilities": {},
-                "io.modelcontextprotocol/clientInfo": {"name": self.client_name, "version": env!("CARGO_PKG_VERSION")},
-            }});
+            let mut params = if self.sessions.is_some() {
+                json!({})
+            } else {
+                json!({"_meta": {
+                    "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+                    "io.modelcontextprotocol/clientCapabilities": {},
+                    "io.modelcontextprotocol/clientInfo": {"name": self.client_name, "version": env!("CARGO_PKG_VERSION")},
+                }})
+            };
             if let Some(cursor) = &cursor {
                 params["cursor"] = json!(cursor);
             }
@@ -279,19 +325,35 @@ impl McpAdapter {
                 }
                 Some(request)
             };
+            let exchange = match &self.sessions {
+                Some(sessions) => {
+                    sessions
+                        .send(
+                            credential.as_ref(),
+                            &reqwest::header::HeaderMap::new(),
+                            &message,
+                            Duration::from_secs(10),
+                            true,
+                        )
+                        .await
+                }
+                None => {
+                    self.endpoints
+                        .send(
+                            build,
+                            Duration::from_secs(10),
+                            self.policy.max_response_bytes,
+                            Retry::ReadOnly,
+                        )
+                        .await
+                }
+            };
             let Exchange::Response {
                 status,
                 content_type,
                 body,
-            } = self
-                .endpoints
-                .send(
-                    build,
-                    Duration::from_secs(10),
-                    self.policy.max_response_bytes,
-                    Retry::ReadOnly,
-                )
-                .await
+                ..
+            } = exchange
             else {
                 return Err(failed("tools/list unreachable"));
             };

@@ -201,6 +201,8 @@ pub(crate) enum Exchange {
         status: u16,
         content_type: String,
         body: Vec<u8>,
+        /// The `Mcp-Session-Id` the server assigned, when it did.
+        session: Option<String>,
     },
 }
 
@@ -217,6 +219,13 @@ pub(crate) async fn send(request: reqwest::RequestBuilder, timeout: Duration, ma
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_ascii_lowercase();
+    // Visible ASCII only, as the MCP transport requires of a session id.
+    let session = response
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| !v.is_empty() && v.len() <= 256 && v.bytes().all(|b| (0x21..=0x7e).contains(&b)))
+        .map(str::to_owned);
     let mut response = response;
     let mut body = Vec::new();
     loop {
@@ -235,5 +244,6 @@ pub(crate) async fn send(request: reqwest::RequestBuilder, timeout: Duration, ma
         status,
         content_type,
         body,
+        session,
     }
 }

@@ -290,6 +290,12 @@ pub struct AdapterConfig {
     /// original mapping; `mcp_result_v1` preserves structured content losslessly.
     #[serde(default)]
     pub result_projection: Option<ResultProjectionConfig>,
+    /// MCP only: `stateless` (the default; protocol `2026-07-28`) or `session` (the
+    /// session-based versions `2025-03-26` to `2025-11-25` most servers speak: an
+    /// `initialize` handshake and an `Mcp-Session-Id`). A session adapter takes no
+    /// `fallback_endpoints`; see [`contextos_adapters::mcp_session`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_protocol: Option<McpProtocolConfig>,
     /// HTTP only: how tools map onto the provider's existing API. A tool without a
     /// route is sent as `POST {endpoint}/{protocol_tool}` with its arguments as the body.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -413,6 +419,13 @@ fn default_refresh_before() -> u64 {
 pub enum ResultProjectionConfig {
     Flat,
     McpResultV1,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpProtocolConfig {
+    Stateless,
+    Session,
 }
 
 /// One registered result schema.

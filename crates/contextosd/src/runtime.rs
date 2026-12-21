@@ -302,13 +302,24 @@ pub fn dispatch_setup_from_config(config: &crate::Config) -> Result<Option<Dispa
                 adapter.id
             ));
         }
+        let sessions = adapter.mcp_protocol == Some(crate::config::McpProtocolConfig::Session);
+        if adapter.kind != crate::config::AdapterKind::Mcp && adapter.mcp_protocol.is_some() {
+            return Err(format!("{}: mcp_protocol applies only to mcp adapters", adapter.id));
+        }
+        if sessions && !adapter.fallback_endpoints.is_empty() {
+            return Err(format!(
+                "{}: a session is bound to one server; use one endpoint (behind a load balancer with session affinity)",
+                adapter.id
+            ));
+        }
         let built: Arc<dyn Adapter> = match adapter.kind {
-            crate::config::AdapterKind::Mcp => Arc::new(
-                McpAdapter::new(&adapter.endpoint, policy.clone(), broker, "contextosd")
+            crate::config::AdapterKind::Mcp => {
+                let mcp = McpAdapter::new(&adapter.endpoint, policy.clone(), broker, "contextosd")
                     .and_then(|a| a.with_fallback_endpoints(&adapter.fallback_endpoints))
                     .map_err(|e| format!("{}: {e}", adapter.id))?
-                    .with_projection(projection),
-            ),
+                    .with_projection(projection);
+                Arc::new(if sessions { mcp.with_sessions() } else { mcp })
+            }
             crate::config::AdapterKind::Http => Arc::new(
                 HttpAdapter::new(&adapter.endpoint, policy.clone(), broker)
                     .and_then(|a| a.with_fallback_endpoints(&adapter.fallback_endpoints))
