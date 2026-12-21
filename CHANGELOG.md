@@ -15,6 +15,12 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- MCP adapters can call session-based servers (`mcp_protocol = "session"`), the
+  `2025-03-26` to `2025-11-25` versions of Streamable HTTP most deployed servers speak.
+  The adapter opens a session per credential and replaces one that ended. A read-only
+  call is retried on the new session; an effectful call is never sent twice, and an
+  idle session is checked with `ping` before one. Checked against a server built on the
+  official TypeScript SDK.
 - Long-term audit archive (`[audit_archive]`). The leader seals each tenant's audit
   chain into segments in S3 (or an S3-compatible store) or a directory. Each segment's
   manifest is signed with the audit key and links the previous one, and S3 objects can

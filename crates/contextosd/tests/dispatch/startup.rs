@@ -296,3 +296,22 @@ async fn http_routes_are_checked_at_startup() {
         assert!(refused.contains(expected), "{refused}");
     }
 }
+
+#[tokio::test]
+async fn session_mcp_upstreams_are_checked_at_startup() {
+    use contextosd::config::{AdapterKind, McpProtocolConfig};
+    let (mut config, _) = world_setup(&ALL_CONTROLS).await;
+    config.adapters[0].mcp_protocol = Some(McpProtocolConfig::Session);
+    assert!(dispatch_setup_from_config(&config).is_ok());
+    // A session is bound to one server.
+    config.adapters[0].fallback_endpoints = vec!["http://127.0.0.1:9/mcp".into()];
+    let refused = dispatch_setup_from_config(&config).err().unwrap();
+    assert!(refused.contains("a session is bound to one server"), "{refused}");
+    config.adapters[0].fallback_endpoints.clear();
+    config.adapters[0].kind = AdapterKind::Http;
+    let refused = dispatch_setup_from_config(&config).err().unwrap();
+    assert!(
+        refused.contains("mcp_protocol applies only to mcp adapters"),
+        "{refused}"
+    );
+}

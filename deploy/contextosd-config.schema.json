@@ -77,6 +77,17 @@
           "$ref": "#/$defs/AdapterKind",
           "description": "Protocol: `mcp` (Streamable HTTP) or `http`."
         },
+        "mcp_protocol": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/McpProtocolConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "MCP only: `stateless` (the default; protocol `2026-07-28`) or `session` (the session-based versions `2025-03-26` to `2025-11-25` most servers speak: an `initialize` handshake and an `Mcp-Session-Id`). A session adapter takes no `fallback_endpoints`; see `contextos_adapters::mcp_session`."
+        },
         "oauth": {
           "anyOf": [
             {
@@ -1665,6 +1676,13 @@
         }
       },
       "type": "object"
+    },
+    "McpProtocolConfig": {
+      "enum": [
+        "stateless",
+        "session"
+      ],
+      "type": "string"
     },
     "Mode": {
       "oneOf": [
