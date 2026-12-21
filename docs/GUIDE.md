@@ -671,6 +671,62 @@ the masked entries under `payload_unverified_sequences`: their payloads are the 
 masked copy, not evidence of what was recorded. To prove a masked payload, fetch the
 entry from `GET /v1/audit/entries`.
 
+### Archive the audit chain
+
+Audit records often have to be kept for years, and beyond the reach of the people who
+run the runtime. `[audit_archive]` seals each tenant's chain into signed segments in
+an S3 bucket (or a store speaking the S3 API) or in a directory:
+
+```toml
+[audit_archive]
+destination = "s3"                  # or "directory", with directory = "/mnt/archive"
+prefix = "contextos/audit/"         # default
+# segment_entries = 10000           # entries per segment at most
+# seal_after_minutes = 60           # seal a shorter segment once its oldest entry is this old
+[audit_archive.s3]
+bucket = "acme-audit-archive"
+region = "eu-west-1"
+object_lock_days = 2555             # compliance-mode Object Lock: seven years
+# endpoint = "https://minio.internal:9000"   # S3-compatible stores (path-style)
+# access_key_id_env = "AWS_ACCESS_KEY_ID", secret_access_key_env = "AWS_SECRET_ACCESS_KEY",
+# session_token_env = "AWS_SESSION_TOKEN"
+```
+
+- **What is written.** `<prefix><tenant>/<first>-<last>.jsonl` holds the entries
+  exactly as the chain does. `<first>-<last>.manifest.json` names the range, the hashes
+  at both edges, the SHA-256 of the segment, and the digest of the previous segment's
+  manifest. It is signed with the runtime's audit key. The manifests form their own
+  chain from the tenant's genesis entry, so a segment that is missing, replaced,
+  reordered or changed by one byte is detected.
+- **Anchor.** With `object_lock_days`, each object is written in Object Lock
+  compliance mode: until then, nobody can delete or overwrite it, the bucket's owner
+  and the runtime's operators included. The bucket must have Object Lock enabled. Each
+  upload carries `x-amz-checksum-sha256`, so a body changed in transit is refused.
+- **Delivery.** The leader replica seals and writes. A segment's range and seal time
+  are recorded before it is written. If a replica stops mid-write, the next leader
+  writes byte-identical objects, so a write-once bucket never holds two versions of a
+  segment. Nothing is skipped: a failed write is retried with backoff.
+  `GET /v1/audit/archive` (`audit:read`) reports `archived_through`, `head`, `waiting`
+  and `segments`. `contextos_audit_archive_segments_total{outcome}` counts segments
+  sealed and writes that failed.
+- **Verifying.** Copy the archive and check it offline against the published keys,
+  retired keys included:
+
+  ```sh
+  aws s3 sync s3://acme-audit-archive/contextos/audit/ ./archive/
+  curl -H "Authorization: Bearer $KEY" "$CONTEXTOS/v1/audit/keys" > keys.json
+  ctx audit-verify-archive --dir ./archive --keys keys.json
+  ```
+
+  It checks every manifest's signature and link, every segment's bytes, and every
+  entry's hash, signature and link from genesis, across segment boundaries. It exits
+  non-zero and names the segment when anything does not hold.
+  `./examples/audit-archive/run.sh` runs a real gateway through it.
+
+The archive holds payloads unmasked, as the chain does: grant access to the bucket as
+you would to the audit chain itself. Entries stay in the runtime's store as well.
+Trimming the store once entries are archived is not part of this release.
+
 ### Completing and cancelling runs
 
 - `POST /v1/runs/{run_id}/complete` (executor, fenced) succeeds only when no effect is

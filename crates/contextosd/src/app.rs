@@ -11,6 +11,7 @@
 //! | `POST /v1/contracts/negotiate` | `admit` | negotiate an execution contract against this deployment |
 //! | `POST /v1/schemas/{doc}/validate` | – (authenticated) | validate a payload against a published schema |
 //! | `GET /v1/audit/verify` | `audit:read` | verify the caller tenant's audit chain |
+//! | `GET /v1/audit/archive` | `audit:read` | how far the caller tenant's chain is sealed into the archive ([`crate::audit_archive`]) |
 //! | `GET /v1/deployment` | – (authenticated) | the caller's identity and scopes, and what this deployment enforces |
 //! | `GET /v1/packs` | `audit:read` | the caller tenant's loaded Context Packs |
 //! | `POST /v1/packs/reload` | `control` | re-read the pack sources and add new pack versions (see [`crate::pack_registry`]) |
@@ -239,6 +240,7 @@ where
         .route("/v1/contracts/negotiate", post(negotiate::<S, L>))
         .route("/v1/schemas/{doc}/validate", post(validate_schema::<S, L>))
         .route("/v1/audit/verify", get(audit_verify::<S, L>))
+        .route("/v1/audit/archive", get(audit_archive::<S, L>))
         .route("/v1/audit/entries", get(audit_entries::<S, L>))
         .route("/v1/audit/keys", get(audit_keys::<S, L>))
         .route("/v1/deployment", get(deployment::<S, L>))
@@ -475,7 +477,7 @@ pub fn load_pack(text: &str) -> Result<(String, LoadedPack), String> {
 }
 
 mod validation;
-use validation::{audit_verify, compile, negotiate, validate_schema};
+use validation::{audit_archive, audit_verify, compile, negotiate, validate_schema};
 
 mod admission;
 use admission::admit;

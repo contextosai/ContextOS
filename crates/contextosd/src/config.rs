@@ -49,6 +49,9 @@ pub struct Config {
     /// [`crate::audit_sinks`]).
     #[serde(default)]
     pub audit_sinks: Vec<crate::audit_sinks::AuditSinkConfig>,
+    /// Long-term archive of the audit chain in signed segments ([`crate::audit_archive`]).
+    #[serde(default)]
+    pub audit_archive: Option<crate::audit_archive::AuditArchiveConfig>,
     /// Trust anchors for conformance assessment (`POST /v1/conformance/assess`).
     #[serde(default)]
     pub conformance: ConformanceConfig,
@@ -431,6 +434,9 @@ impl Config {
         }
         self.limits.check().map_err(ConfigError::Invalid)?;
         self.retention.check().map_err(ConfigError::Invalid)?;
+        if let Some(archive) = &self.audit_archive {
+            archive.check().map_err(ConfigError::Invalid)?;
+        }
         if let Some(tls) = &self.server.tls
             && !tls.spiffe_agents.is_empty()
         {

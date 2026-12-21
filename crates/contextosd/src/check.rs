@@ -147,6 +147,29 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
             sinks.len()
         ));
     }
+    if let Some(archive) = &config.audit_archive {
+        let development = config.server.mode == crate::config::Mode::Development;
+        archive.destination(&|k| std::env::var(k).ok(), development)?;
+        let target = match &archive.s3 {
+            Some(s3) => format!(
+                "s3://{}/{}{}",
+                s3.bucket,
+                archive.prefix,
+                s3.object_lock_days
+                    .map_or(String::new(), |d| format!(" (object lock {d} days)"))
+            ),
+            None => format!(
+                "{}",
+                archive
+                    .directory
+                    .as_deref()
+                    .unwrap_or_else(|| std::path::Path::new(""))
+                    .join(&archive.prefix)
+                    .display()
+            ),
+        };
+        report.push(format!("audit archive to {target}; credentials set (not contacted)"));
+    }
     let hooks = crate::notifications::webhooks(&config)?;
     if !hooks.is_empty() {
         report.push(format!(

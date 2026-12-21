@@ -15,6 +15,12 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Long-term audit archive (`[audit_archive]`). The leader seals each tenant's audit
+  chain into segments in S3 (or an S3-compatible store) or a directory. Each segment's
+  manifest is signed with the audit key and links the previous one, and S3 objects can
+  be written with compliance-mode Object Lock. `ctx audit-verify-archive` checks a copy
+  offline from genesis. `GET /v1/audit/archive` reports progress, and
+  `contextos_audit_archive_segments_total` counts segments.
 - Tower can be the runtimes' approval service (`[approval_service]`). Requests are
   durable and routed by capability and runtime, with escalation tiers and delegation.
   The requester never decides. People decide on the new *Approve* page, and every

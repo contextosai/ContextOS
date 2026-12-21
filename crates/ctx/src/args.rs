@@ -113,6 +113,9 @@ pub enum Command {
         #[arg(long)]
         continues: Option<PathBuf>,
     },
+    /// Verify a copy of the audit archive offline: signed segment manifests, their
+    /// order and every entry from genesis (`[audit_archive]` in contextosd).
+    AuditVerifyArchive(crate::archive_verify::Verify),
     /// Export one closed workload recovery from an unmasked tenant audit chain.
     IncidentExport(crate::incident::Export),
     /// Check a workload incident bundle offline against independent audit keys.

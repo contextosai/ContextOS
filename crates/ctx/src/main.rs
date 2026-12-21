@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 mod adapter_check;
+mod archive_verify;
 mod args;
 mod attest;
 mod audit_pack;
@@ -229,6 +230,7 @@ fn run(command: Command) -> Result<Value, Failure> {
             keys,
             continues,
         } => audit_verify::verify(&entries, &keys, continues.as_ref()).map(|(report, _)| report),
+        Command::AuditVerifyArchive(options) => archive_verify::verify(&options),
         Command::IncidentExport(options) => incident::export(&options),
         Command::IncidentVerify(options) => incident::verify(&options),
         Command::EvidencePack {
