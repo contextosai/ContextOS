@@ -36,11 +36,11 @@ where
     L: AppendLog + 'static,
 {
     let caller = authorize(&state, &headers, Some("control"))?;
-    if !may_release(&state.quarantine_releasers, &caller.tenant_id, &caller.principal_id) {
+    if !may_release(&state.quarantine_releasers, &caller) {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "quarantine_release_forbidden",
-            "Only principals in [guards] quarantine_releasers may release a quarantine.",
+            "Only principals in [guards] quarantine_releasers or bound to a deployment-wide role may release a quarantine.",
         ));
     }
     let gateway = dispatch_gateway(&state)?;
@@ -79,8 +79,8 @@ where
     }
 }
 
-/// Whether `principal` may release a quarantine: anyone with `control` when no
-/// releasers are named, otherwise only those named.
-fn may_release(releasers: &[crate::config::TenantPrincipal], tenant: &str, principal: &str) -> bool {
-    releasers.is_empty() || releasers.iter().any(|p| p.is(tenant, principal))
+/// Whether the caller may release a quarantine: anyone with `control` when no
+/// releasers are named, otherwise those named and those bound to a deployment-wide role.
+fn may_release(releasers: &[crate::config::TenantPrincipal], caller: &crate::auth::Caller) -> bool {
+    releasers.is_empty() || caller.runtime_wide(releasers)
 }

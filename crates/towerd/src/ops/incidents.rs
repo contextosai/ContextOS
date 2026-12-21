@@ -207,6 +207,7 @@ async fn export<S: DocumentStore, L: AppendLog>(
     with_review: bool,
 ) -> ApiResult {
     let c = caller_any(&t, &headers, &["risk", "operator"])?;
+    crate::tenant_scope::require_source(&t, &c, &source_id)?;
     let source = t
         .sources
         .active()

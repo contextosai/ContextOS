@@ -52,6 +52,8 @@ async fn a_global_revocation_stops_every_tenant_until_restored() {
                 agent_ids: None,
                 key_id: None,
                 expires_at: None,
+                roles: Vec::new(),
+                deployment_roles: Vec::new(),
             });
         }
     })
@@ -115,6 +117,8 @@ async fn only_named_releasers_may_lift_a_quarantine() {
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await;

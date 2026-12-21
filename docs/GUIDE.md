@@ -331,6 +331,66 @@ expires_at = "2027-03-31T00:00:00Z"       # refused after this time
   (webhooks subscribed to `revocation` receive it). It cannot be undone: issue a new
   key. Remove a revoked key from the configuration at the next change.
 
+#### Admin roles
+
+Instead of listing scopes on every key, bind a key or an identity-provider group to a
+named role. Six roles are built in:
+
+| Role | Scopes |
+|---|---|
+| `agent_runtime` | `compile`, `admit`, `dispatch`, `reconcile`, `outcome:report` |
+| `operator` | `control`, `audit:read`, `reconcile` |
+| `auditor` | `audit:read` |
+| `config_admin` | `config`, `audit:read` |
+| `approver` | `authorize` |
+| `evaluator` | `evaluate` |
+
+`[[roles]]` adds others. A key may list `scopes`, `roles` or both; its effective scopes
+are the union, and keys that list scopes only work as before:
+
+```toml
+[[roles]]
+name = "refund_runtime"
+scopes = ["admit", "dispatch"]
+
+[[api_keys]]
+key_sha256 = "sha256:…"
+tenant_id = "tenant_acme_prod"
+principal_id = "svc_refunds"
+roles = ["refund_runtime", "auditor"]     # bound in tenant_acme_prod
+
+[[api_keys]]
+key_sha256 = "sha256:…"
+tenant_id = "tenant_platform"
+principal_id = "svc_platform_oncall"
+deployment_roles = ["operator"]           # bound deployment-wide
+
+[[oidc]]
+# …
+role_claim = "groups"                     # or realm_access.roles, a JSON Pointer, …
+role_map = { "agent-hosts" = ["agent_runtime"], "audit" = ["auditor"] }
+deployment_role_map = { "platform-oncall" = ["operator"] }
+```
+
+- **Tenant-bound or deployment-wide.** A role in `roles` (or `role_map`) grants its
+  scopes in the key's or token's tenant. A role in `deployment_roles` (or
+  `deployment_role_map`) grants the same scopes and makes the principal a platform
+  operator for every tenant this runtime serves: the global kill switch and releasing
+  a quarantine accept it as if it were listed in `[kill_switch] global_principals` and
+  `[guards] quarantine_releasers`. A deployment-wide binding must include a role with
+  `control`. Every request is still bound to the caller's own tenant.
+- **Separation of duties holds through roles.** The checks that keep a principal from
+  both running agents (`admit`, `dispatch`) and evaluating, metering, opening
+  break-glass, authorizing tasks, attesting absence or holding `config` apply to
+  effective scopes: startup refuses a role, a principal's keys, or a `role_map` entry
+  that combine them, and a token whose groups map to such a combination is refused.
+- **Unknown names are refused** at startup: a role a key or mapping names but nobody
+  defined, a `[[roles]]` entry with an unknown scope, or one named like a built-in role.
+- **What a caller holds.** `GET /v1/deployment` returns the caller's effective `scopes`,
+  its `roles` and `deployment_wide`; `GET /v1/api-keys` lists each key's effective
+  scopes with its `roles` and `deployment_roles`. A change to a key's roles is
+  classified like a change to its scopes by `POST /v1/config/validate`.
+
 #### Bind runs to the agent the credential is issued for
 
 A token proves the principal; the agent a run declares (`run_context.agent.agent_id`)
@@ -3949,6 +4009,29 @@ moves devices an older replica enrolls during a rolling upgrade (journaled as
 fleet `totals`; later pages read only their own devices. Enrollment now journals
 `endpoint_enrollment_used` (the token spent) before `endpoint_enrolled` (the device),
 and a pilot's health observation is journaled as `endpoint_pilot_reported`.
+
+### Give a business unit Tower without the rest of the organisation
+
+A Tower key or single sign-on group with `sources` or `business_units` sees and acts on
+those sources only ([details](tower/09-operations.md#tenant-boundary)). Besides agents,
+findings, runs, evidence and escalations, such a caller gets these views limited to its
+sources and to the agents that run only on them:
+
+- the governance dashboard (its sources' chains, ceilings and history; the approvals
+  backlog, counted across every source, is left out), workload alerts and spend
+  (including the chargeback CSV);
+- compliance readiness and its report (`scope.limited_to` names the sources it
+  covers), the access review and its attestation (recorded with `limited_to`), and the
+  inventory;
+- waivers, break-glass grants and their reviews, lifecycle requests and decisions, the
+  revocations in force on its sources, and incident-bundle exports from its inbox;
+- incident cases whose every link is inside the scope (it opens cases and adds links
+  inside the scope only), and *Ask Tower* and the other intelligence jobs over the
+  same limited view.
+
+Guardrails, the fleet kill switch and restore requests, Tower's journal, approval
+quality, users, source administration and coding-agent devices stay the
+organisation's and answer `403` with the reason.
 
 ### Hold a consequential workflow to the full set of controls
 

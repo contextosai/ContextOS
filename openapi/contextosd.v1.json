@@ -4052,7 +4052,22 @@
                             "type": "array",
                             "items": {
                               "type": "string"
-                            }
+                            },
+                            "description": "Effective scopes: listed on the key and granted by its roles"
+                          },
+                          "roles": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Roles bound in the key's tenant"
+                          },
+                          "deployment_roles": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Roles bound deployment-wide"
                           },
                           "expires_at": {
                             "type": [
@@ -9785,7 +9800,19 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "Effective scopes: granted directly and through roles"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Roles bound to the credential, tenant-bound then deployment-wide"
+              },
+              "deployment_wide": {
+                "type": "boolean",
+                "description": "Bound to a deployment-wide role: the global kill switch and quarantine release accept the caller"
               }
             }
           },

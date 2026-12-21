@@ -1,10 +1,11 @@
 use super::inventory::{
     AgentQuery, FindingQuery, RunQuery, agent_row, fetch_evidence, filter_findings, matches_agent, open, run_rows,
 };
-use super::{ApiError, ApiResult, Caller, Shared, Snapshot, Tower, body, caller, caller_any, ok, snapshot};
+use super::{ApiError, ApiResult, Caller, Shared, Snapshot, Tower, body, caller, caller_any, ok};
 use crate::collector::wall_clock;
 use crate::governance::{self, Finding};
 use crate::intel::{self, IntelError, jobs};
+use crate::tenant_scope::{self, Visible};
 use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
@@ -38,11 +39,13 @@ pub(crate) async fn journal_use<S: DocumentStore, L: AppendLog>(
         .map_err(ApiError::from)
 }
 
-/// The analyst's read-only tools, answered from one snapshot.
+/// The analyst's read-only tools, answered from one snapshot, limited to what the
+/// caller may see.
 struct Host<'a, S, L> {
     tower: &'a Tower<S, L>,
     snap: Snapshot,
     runs: Vec<Value>,
+    visible: Visible,
 }
 
 #[async_trait::async_trait]
@@ -57,7 +60,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> jobs::Tools for Host<'_
                     *sev.entry(f.severity).or_insert(0usize) += 1;
                 }
                 json!({"agents": self.snap.views.len(), "findings": sev, "anomalies": self.snap.anomalies,
-                    "sources": fleet.sources.values().map(|s| json!({"id": s.id, "verified_to": s.verified_to, "broken": s.broken})).collect::<Vec<_>>()})
+                    "sources": fleet.sources.values().filter(|s| self.visible.source(&s.id)).map(|s| json!({"id": s.id, "verified_to": s.verified_to, "broken": s.broken})).collect::<Vec<_>>()})
             }
             "list_agents" => {
                 let q = AgentQuery {
@@ -103,13 +106,23 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> jobs::Tools for Host<'_
                         .map(|n| usize::try_from(n.min(50)).unwrap_or(50)),
                 };
                 let fleet = self.tower.fleet.read().await;
-                json!(run_rows(&fleet, &q, &crate::tenant_scope::Visible::everything()))
+                json!(run_rows(&fleet, &q, &self.visible))
             }
             "recent_changes" => {
                 let fleet = self.tower.fleet.read().await;
                 let n = usize::try_from(input["limit"].as_u64().unwrap_or(30).min(100)).unwrap_or(30);
-                json!(fleet.changes.iter().rev().take(n).collect::<Vec<_>>())
+                json!(
+                    fleet
+                        .changes
+                        .iter()
+                        .rev()
+                        .filter(|c| self.visible.source(&c.source))
+                        .take(n)
+                        .collect::<Vec<_>>()
+                )
             }
+            // Guardrails are the organisation's policy, outside a limited scope.
+            "list_guardrails" if !self.visible.is_everything() => json!({"error": "guardrails are not in your scope"}),
             "list_guardrails" => self.snap.guardrails.clone(),
             _ => json!({"error": "unknown tool"}),
         }
@@ -148,7 +161,7 @@ pub(super) async fn ask<S: DocumentStore + 'static, L: AppendLog + 'static>(
         return Err(ApiError::bad("a question of up to 4000 characters is required"));
     }
     let m = model(&t)?;
-    let snap = snapshot(&t).await?;
+    let (snap, visible) = tenant_scope::snapshot(&t, &c).await?;
     let runs = run_rows(
         &*t.fleet.read().await,
         &RunQuery {
@@ -158,9 +171,14 @@ pub(super) async fn ask<S: DocumentStore + 'static, L: AppendLog + 'static>(
             refused: None,
             limit: Some(500),
         },
-        &crate::tenant_scope::Visible::everything(),
+        &visible,
     );
-    let host = Host { tower: &t, snap, runs };
+    let host = Host {
+        tower: &t,
+        snap,
+        runs,
+        visible,
+    };
     let out = jobs::ask(m, &host, &request.question, t.config.intelligence.max_turns).await?;
     journal_use(&t, &c, "ask", &request.question, &out).await?;
     ok(out)
@@ -173,7 +191,7 @@ pub(super) async fn assess<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     let c = caller_any(&t, &headers, &["owner", "risk"])?;
     let m = model(&t)?;
-    let snap = snapshot(&t).await?;
+    let (snap, _) = tenant_scope::snapshot(&t, &c).await?;
     let view = snap
         .views
         .iter()
@@ -204,7 +222,7 @@ pub(super) async fn brief<S: DocumentStore, L: AppendLog>(
     let c = caller_any(&t, &headers, &["operator", "risk"])?;
     let request: BriefBody = body(&bytes)?;
     let m = model(&t)?;
-    let snap = snapshot(&t).await?;
+    let (snap, visible) = tenant_scope::snapshot(&t, &c).await?;
     let anomaly = snap
         .anomalies
         .iter()
@@ -224,7 +242,7 @@ pub(super) async fn brief<S: DocumentStore, L: AppendLog>(
             refused: None,
             limit: Some(20),
         },
-        &crate::tenant_scope::Visible::everything(),
+        &visible,
     );
     let out = jobs::brief_anomaly(m, &json!(anomaly), &governance::facts(view), &json!(runs)).await?;
     journal_use(
@@ -244,6 +262,7 @@ pub(super) async fn explain<S: DocumentStore, L: AppendLog>(
     Path((source, run)): Path<(String, String)>,
 ) -> ApiResult {
     let c = caller(&t, &headers, "viewer")?;
+    tenant_scope::require_source(&t, &c, &source)?;
     let m = model(&t)?;
     let summary = t
         .fleet

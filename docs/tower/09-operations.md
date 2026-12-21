@@ -95,12 +95,37 @@ A caller limited to some sources:
 - **Acts** only inside the scope: opening evidence, declaring and reviewing agents,
   assigning findings and resolving escalations. A target outside the scope answers
   `404`, as if it did not exist.
-- **Cannot use** organisation-wide views and controls: the dashboard, inventory,
-  spend, guardrails, waivers, cases, access review, compliance, revocations and the
-  fleet kill switch, coding-agent endpoints, the journal, source management and *Ask
-  Tower*. These answer `403`. A new route is refused to limited callers until it
-  filters by scope, so it cannot leak across tenants by default. The console shows a
-  limited person only the pages they can use.
+- **Sees the operational views of its scope.** The dashboard (`approvals_backlog` is
+  `null`: it is counted per capability across every source), workload alerts, spend
+  and the chargeback CSV, compliance readiness and its report (`scope.limited_to`),
+  the access review, the inventory, waivers, break-glass grants, lifecycle requests,
+  the revocations in force on its sources (`pending_requests` is `null`) and *Ask
+  Tower* and the other intelligence jobs are all computed from its sources and agents
+  alone. It requests and decides waivers and lifecycle changes, reviews break-glass
+  grants, exports incident bundles and attests the access review (recorded with
+  `limited_to`) inside the scope only.
+- **Cases.** A case names its evidence only by its links, so a limited caller sees a
+  case when it has at least one link and every link is inside the scope: a run, audit
+  entry or anomaly whose `source` it may see, an agent it may see, or a finding it may
+  see. It opens cases and adds links inside its scope only (a case it opens must link
+  something), so its cases stay visible to it.
+- **Cannot use** organisation-wide views and controls. These answer `403` with the
+  reason:
+
+  | Route | Why it stays the organisation's |
+  |---|---|
+  | `/api/guardrails…` | guardrails are the organisation's policy and apply to every source |
+  | `/api/fleet/revoke`, `/api/fleet/restore` | the kill switch acts on every runtime at once |
+  | `/api/revocations/restore-requests…`, `/api/revocations/pending` | restores and the kill-switch retry queue act on every runtime |
+  | `/api/journal` | Tower's journal records every tenant's decisions in one signed chain |
+  | `/api/approvals` | approval quality is counted per capability and approver across every source |
+  | `/api/users` | people, keys and sign-on groups are administered for the whole organisation |
+  | `POST /api/sources`, `/api/sources/health`, `/api/sources/probe`, `/api/sources/{id}/{action}` | source administration |
+  | `/api/endpoints…` | coding-agent devices are enrolled for the organisation, not for a source |
+
+  A new route is refused to limited callers until it filters by scope
+  (`tenant_scope::ROUTES`), so it cannot leak across tenants by default. The console
+  shows a limited person only the pages they can use.
 - `admin` covers the whole organisation and cannot be limited; such a configuration
   stops startup.
 - With single sign-on, roles are not granted per scope. A person whose groups grant

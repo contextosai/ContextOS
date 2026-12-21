@@ -6,6 +6,9 @@
 //! |---|---|---|
 //! | `GET /api/spend?hours=24\|168\|720&group=agent\|team\|business_unit\|owner\|tenant\|model&format=json\|csv` | viewer | totals, ranked rows, series and refusals over a window; `format=csv` the rows for chargeback (see [`crate::chargeback`]) |
 //! | `GET /api/agents/{key}/spend?hours=…` | viewer | one agent's spend: window, models, refusals, series |
+//!
+//! A caller limited to some sources ([`crate::tenant_scope`]) sees the spend of the
+//! agents it may see only.
 
 use std::collections::BTreeMap;
 
@@ -19,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::api::{ApiError, ApiResult, Shared, caller, ok};
-use crate::chargeback::{self, active, rank, rows, usage_json};
+use crate::chargeback::{self, active_where, rank, rows_where, usage_json};
 use crate::collector::wall_clock;
 use crate::fleet::hour_index;
 use crate::spend::{AgentSpend, Usage};
@@ -84,12 +87,15 @@ async fn spend<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Query(q): Query<SpendQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
     let (from, to, bucket) = window(q.hours)?;
     let group = q.group.as_deref().unwrap_or("agent");
     let declarations = t.records.load("declarations").await?;
+    let visible = crate::tenant_scope::visible(&t, &c);
     let fleet = t.fleet.read().await;
-    let mut rows = rows(&fleet, &declarations, from, to, group).map_err(|e| ApiError::bad(&e))?;
+    let agents = visible.agents(&fleet);
+    let keep = |key: &str| agents.has(key);
+    let mut rows = rows_where(&fleet, &declarations, (from, to), group, &keep).map_err(|e| ApiError::bad(&e))?;
     if q.format.as_deref() == Some("csv") {
         return Ok((
             [
@@ -103,7 +109,7 @@ async fn spend<S: DocumentStore, L: AppendLog>(
     if q.format.as_deref().is_some_and(|f| f != "json") {
         return Err(ApiError::bad("format must be json or csv"));
     }
-    let by_agent = active(&fleet, from, to);
+    let by_agent = active_where(&fleet, from, to, &keep);
     let mut totals = Usage::default();
     let mut refusals: BTreeMap<String, u64> = BTreeMap::new();
     for (_, s, u) in &by_agent {
@@ -128,13 +134,14 @@ async fn agent_spend<S: DocumentStore, L: AppendLog>(
     Path(key): Path<String>,
     Query(q): Query<SpendQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
     if q.group.is_some() {
         return Err(ApiError::bad("group does not apply to one agent"));
     }
     let (from, to, bucket) = window(q.hours)?;
+    let visible = crate::tenant_scope::visible(&t, &c);
     let fleet = t.fleet.read().await;
-    if !fleet.agents.contains_key(&key) {
+    if !fleet.agents.get(&key).is_some_and(|a| visible.agent(a)) {
         return Err(ApiError::not_found("agent"));
     }
     let empty = AgentSpend::default();

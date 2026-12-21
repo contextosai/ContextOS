@@ -24,7 +24,8 @@ interface Ceiling {
 export interface Dashboard {
   held_effects: { total: number; agents: { agent: string; held: number }[] };
   denials: { total: number; by_reason: { reason: string; count: number }[] };
-  approvals_backlog: { waiting: number; by_capability: { capability_id: string; waiting: number }[] };
+  /** Counted per capability across every source: null for someone limited to some sources. */
+  approvals_backlog: { waiting: number; by_capability: { capability_id: string; waiting: number }[] } | null;
   waivers: { active: number };
   policy_drift: number;
   break_glass_unreviewed: number;
@@ -51,7 +52,9 @@ export function Governance() {
       <div className="grid kpis">
         <Kpi label="Held effects" value={n(d.held_effects.total)} hint="outcome unknown, capacity held until reconciled" plane="action" alert={d.held_effects.total > 0} to="/findings?rule=unresolved_effects" />
         <Kpi label="Refused" value={n(d.denials.total)} hint={d.denials.by_reason[0] ? `most: ${d.denials.by_reason[0].reason}` : "no refusals"} plane="decision" to="/activity" />
-        <Kpi label="Approvals waiting" value={n(d.approvals_backlog.waiting)} hint="asked and not yet decided" plane="decision" alert={d.approvals_backlog.waiting > 0} to="/approvals" />
+        {d.approvals_backlog && (
+          <Kpi label="Approvals waiting" value={n(d.approvals_backlog.waiting)} hint="asked and not yet decided" plane="decision" alert={d.approvals_backlog.waiting > 0} to="/approvals" />
+        )}
         <Kpi label="Near a ceiling" value={n(near.length)} hint={`shared limits at ${Math.round(NEAR_CEILING * 100)}% or more`} plane="action" alert={near.length > 0} />
         <Kpi label="Policy drift" value={n(d.policy_drift)} hint={`${n(d.waivers.active)} waivers active · ${n(d.break_glass_unreviewed)} break-glass to review`} plane="context" alert={d.policy_drift + d.break_glass_unreviewed > 0} to="/findings" />
         <Kpi label="Evidence" value={d.evidence.broken ? `${d.evidence.broken} broken` : "intact"} hint={`${n(d.evidence.sources)} chains verified${lagging ? `, ${lagging} catching up` : ""}`} plane="trust" alert={d.evidence.broken > 0} to="/fleet" />

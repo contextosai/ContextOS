@@ -81,6 +81,8 @@ async fn outcome_world(witness: &Witness, within_seconds: u64) -> World {
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await

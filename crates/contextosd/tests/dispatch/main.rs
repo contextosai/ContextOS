@@ -46,6 +46,7 @@ mod pack_intents;
 mod privacy;
 mod release_evaluations;
 mod risk_tiers;
+mod roles;
 mod signed_evaluations;
 mod startup;
 mod stdio_upstream;

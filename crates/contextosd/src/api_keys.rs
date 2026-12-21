@@ -173,8 +173,14 @@ where
             } else {
                 "active"
             };
+            let grant = state
+                .auth
+                .roles()
+                .grant(&k.scopes, &k.roles, &k.deployment_roles)
+                .unwrap_or_default();
             json!({"key_id": k.key_id, "key_sha256_prefix": short(&k.key_sha256), "tenant_id": k.tenant_id,
-                "principal_id": k.principal_id, "scopes": k.scopes, "expires_at": k.expires_at, "status": status})
+                "principal_id": k.principal_id, "scopes": grant.scopes, "roles": k.roles,
+                "deployment_roles": k.deployment_roles, "expires_at": k.expires_at, "status": status})
         })
         .collect();
     Ok(axum::Json(json!({"api_keys": keys})).into_response())

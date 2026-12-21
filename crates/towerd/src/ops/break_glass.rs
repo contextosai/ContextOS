@@ -4,6 +4,9 @@
 //! |---|---|---|
 //! | `GET /api/break-glass` | viewer | every grant the runtimes' chains show, with its calls and review |
 //! | `POST /api/break-glass/review` | risk, not the grant's opener | record the review (journal `break_glass_reviewed`) |
+//!
+//! A caller limited to some sources ([`crate::tenant_scope`]) lists and reviews their
+//! grants only.
 
 use axum::Router;
 use axum::body::Bytes;
@@ -30,11 +33,12 @@ where
 }
 
 async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
+    let visible = crate::tenant_scope::visible(&t, &c);
     let reviews = t.records.load("break_glass_reviews").await?;
     let fleet = t.fleet.read().await;
     let mut grants: Vec<Value> = Vec::new();
-    for state in fleet.sources.values() {
+    for state in fleet.sources.values().filter(|s| visible.source(&s.id)) {
         for g in state.break_glass.iter().rev() {
             let mut row = g.clone();
             row["source"] = json!(state.id);
@@ -63,6 +67,7 @@ async fn review<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     let c = caller(&t, &headers, "risk")?;
     let r: ReviewBody = body(&bytes)?;
+    crate::tenant_scope::require_source(&t, &c, &r.source)?;
     if r.notes.trim().len() < 20 || r.notes.len() > 4096 {
         return Err(ApiError::bad("notes of 20 to 4096 characters are required"));
     }

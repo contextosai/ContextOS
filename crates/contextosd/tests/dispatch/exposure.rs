@@ -25,6 +25,8 @@ async fn holds_are_listed_and_explained_without_arguments_until_reconciled() {
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await;
@@ -194,6 +196,8 @@ async fn attesting_absence_needs_its_own_scope_and_a_started_attempt_without_a_f
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await;

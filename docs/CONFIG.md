@@ -39,6 +39,7 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `result_schemas` | array of tables | `[]` | Schemas delegated runs' results must meet, by the `output_schema_ref` a delegation names: `[[result_schemas]] ref = "schema://…", path = "…json"`. |
 | `retention` | table | see below | Retention of runs' personal content (see `retention`); off by default. |
 | `retired_capabilities` | array of string | `[]` | Manifests of versions `capabilities` replaced, kept while operations claimed under them may still need reconciliation or attestation. Never dispatched. |
+| `roles` | array of tables | unset | Named sets of scopes that keys and OIDC claim values bind (see `roles`). |
 | `server` | table | required | The listener, request limits and mode. |
 | `store` | table | required | Where runs, ledgers and the audit chain are kept. |
 | `support` | table | required | What this deployment declares it implements (`RuntimeSupportDeclaration`). |
@@ -117,11 +118,13 @@ A stdio MCP server the gateway starts and keeps running. The process gets only t
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `agent_ids` | array of string | unset | The agent ids this key is issued for (see `agent_binding`). |
+| `deployment_roles` | array of string | unset | Roles bound deployment-wide: their scopes, and the principal is a platform operator for every tenant (global kill switch, quarantine release). Must include a role with `control`. |
 | `expires_at` | string | unset | RFC 3339 time after which the key no longer authenticates. |
 | `key_id` | string | unset | How listings, revocations and audit records name the key (unique). |
 | `key_sha256` | string | required | `sha256:<hex>` of the raw key. |
 | `principal_id` | string | required | Principal the key authenticates. |
-| `scopes` | array of string | required | API scopes granted, such as `admit`, `dispatch` or `audit:read`. |
+| `roles` | array of string | unset | Roles bound in the key's tenant (see `roles`): built-in such as `agent_runtime`, `operator`, `auditor`, `config_admin`, `approver`, `evaluator`, or `[[roles]]`. Their scopes add to `scopes`. |
+| `scopes` | array of string | `[]` | API scopes granted, such as `admit`, `dispatch` or `audit:read`. |
 | `tenant_id` | string | required | Tenant the key acts in. |
 
 ## `[audit]`
@@ -677,10 +680,13 @@ A stable MCP endpoint, `/v1/mcp/{id}`, whose sessions each admit a run.
 | `algorithms` | array of string | `["RS256","ES256"]` | Accepted signature algorithms (asymmetric only). |
 | `audience` | string | required | Required `aud` value. |
 | `delegation` | table | unset | Accept RFC 8693 delegated tokens: the caller is the actor, acting for a user. |
+| `deployment_role_map` | table of any | unset | Maps a `role_claim` value to roles bound deployment-wide (each must include a role with `control`). |
 | `issuer` | string | required | Exact `iss` value. |
 | `jwks_url` | string | unset | HTTPS URL of the issuer's JWKS (HTTP is allowed only in development mode). Unset: discovered from the issuer's OpenID Provider Metadata. |
 | `leeway_seconds` | integer | `60` | Clock skew tolerated on `exp` and `nbf`. |
 | `refresh_seconds` | integer | `300` | How often the JWKS is fetched again. |
+| `role_claim` | string | unset | Claim path whose values (groups or IdP roles) `role_map` and `deployment_role_map` read (see `oidc_roles`). |
+| `role_map` | table of any | unset | Maps a `role_claim` value to roles bound in the token's tenant. |
 | `scope_claim` | string | `"scope"` | Space-separated string or array of scopes. |
 | `tenant_claim` | string | `"tenant_id"` | Claim path naming the tenant: a string, an array or an object keyed by name (Keycloak's `organization`). It must name exactly one of `tenants`. |
 | `tenant_map` | table of any | see below | Maps `tenant_claim` values (for example Keycloak organization aliases) to tenant ids. Empty: the claim value itself is the tenant id. |
@@ -845,6 +851,15 @@ One registered result schema.
 | `batch` | integer | `500` | Runs erased per sweep at most. |
 | `run_content_days` | integer | unset | Erase a run's personal content this many days after admission; unset keeps it. |
 | `sweep_interval_ms` | integer | `60000` | How often the erasure sweep runs. |
+
+## `[[roles]]`
+
+`[[roles]]`: a named set of scopes.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `name` | string | required | The role's name, as keys and identity-provider mappings reference it. Must not be a built-in role's name. |
+| `scopes` | array of string | required | The scopes it grants. |
 
 ## `[server]`
 

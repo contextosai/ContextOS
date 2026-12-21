@@ -17,7 +17,7 @@ use contextos_store::{AppendLog, DocumentStore};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::api::{ApiError, ApiResult, Shared, caller, ok, snapshot};
+use crate::api::{ApiError, ApiResult, Shared, caller, ok};
 use crate::inventory::{KINDS, csv, inventory};
 use crate::paging::{self, PageQuery};
 
@@ -55,7 +55,7 @@ async fn list<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Query(q): Query<InventoryQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
     if q.kind.as_deref().is_some_and(|k| !KINDS.contains(&k)) {
         return Err(ApiError::bad(format!("kind must be one of {KINDS:?}")));
     }
@@ -81,7 +81,8 @@ async fn list<S: DocumentStore, L: AppendLog>(
                 .map(|e| (l.source.id().to_owned(), e))
         })
         .collect();
-    let snap = snapshot(&t).await?;
+    // A limited caller's inventory is that of the agents it may see.
+    let (snap, _) = crate::tenant_scope::snapshot(&t, &c).await?;
     let items: Vec<_> = inventory(&snap.views, &environments)
         .into_iter()
         .filter(|i| q.kind.as_deref().is_none_or(|k| i.kind == k))

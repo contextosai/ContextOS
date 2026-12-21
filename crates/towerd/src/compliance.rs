@@ -25,7 +25,8 @@ fn control_map() -> Value {
 }
 
 /// Evaluates live compliance readiness for `selected` frameworks (or all 5 when empty),
-/// optionally scoped to one `source_filter`.
+/// optionally scoped to one `source_filter`, over the sources `visible` lets the caller
+/// see (`findings` are already limited to them).
 #[must_use]
 pub fn evaluate(
     fleet: &Fleet,
@@ -33,6 +34,7 @@ pub fn evaluate(
     selected: &[&str],
     source_filter: Option<&str>,
     generated_at: &str,
+    visible: &crate::tenant_scope::Visible,
 ) -> Value {
     let mut counts: BTreeMap<String, u64> = BTreeMap::new();
     let mut sources_checked = 0usize;
@@ -41,7 +43,7 @@ pub fn evaluate(
     let mut verified_entries = 0u64;
 
     for (id, state) in &fleet.sources {
-        if source_filter.is_some_and(|s| s != id) {
+        if source_filter.is_some_and(|s| s != id) || !visible.source(id) {
             continue;
         }
         sources_checked += 1;
@@ -151,6 +153,7 @@ pub fn evaluate(
         "disclaimer": "Live control index derived from verified runtime audit chains and Tower governance findings. Counts show events recorded, not regulatory certification or control effectiveness; calls bypassing ContextOS gateways are outside coverage.",
         "scope": {
             "source": source_filter,
+            "limited_to": visible.sources(),
             "sources_checked": sources_checked,
             "verified_sources": verified_sources,
             "broken_sources": broken_sources,
@@ -264,7 +267,14 @@ mod tests {
         fleet.apply("eu-prod", &e1);
         fleet.apply("eu-prod", &e2);
 
-        let report = evaluate(&fleet, &[], &["soc2"], None, "2026-11-27T10:05:00Z");
+        let report = evaluate(
+            &fleet,
+            &[],
+            &["soc2"],
+            None,
+            "2026-11-27T10:05:00Z",
+            &crate::tenant_scope::Visible::everything(),
+        );
         assert_eq!(report["certification"], false);
         assert_eq!(report["scope"]["verified_sources"], 1);
         assert_eq!(report["scope"]["verified_entries"], 2);

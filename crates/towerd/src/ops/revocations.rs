@@ -9,6 +9,11 @@
 //! | `POST /api/revocations/restore-requests/{id}/cancel` | the requester | withdraw the request |
 //! | `GET /api/revocations/pending` | viewer | kill-switch changes not yet confirmed by a runtime, queued for retry |
 //!
+//! A caller limited to some sources ([`crate::tenant_scope`]) sees the revocations in
+//! force on its sources, attributed to its agents, and no restore-request count; restore
+//! requests and the pending queue act on every runtime, so they stay the
+//! organisation's.
+//!
 //! Revoking is one operator's action (`POST /api/fleet/revoke`): containment is never
 //! slowed down. Restoring re-grants authority, so with `[governance] two_person_restore`
 //! (the default) it takes a second operator. The approval is recorded before any
@@ -27,9 +32,7 @@ use contextos_store::{AppendLog, DocumentStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::api::{
-    ApiError, ApiResult, Shared, add_days, apply_revocation, body, caller, ok, revocation_targets, snapshot,
-};
+use crate::api::{ApiError, ApiResult, Shared, add_days, apply_revocation, body, caller, ok, revocation_targets};
 use crate::collector::wall_clock;
 use crate::records::{RecordError, array, new_id, push_new};
 use crate::revocations::{attribute, reconcile};
@@ -68,8 +71,10 @@ async fn pending<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, 
 }
 
 async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
-    let listed = t.sources.listed();
+    let c = caller(&t, &headers, "viewer")?;
+    let visible = crate::tenant_scope::visible(&t, &c);
+    let mut listed = t.sources.listed();
+    listed.retain(|l| visible.source(l.source.id()));
     // Every live list at once, each bounded, so one slow runtime cannot stall the page.
     let live = futures_join(listed.iter().map(|l| {
         let source = l.source.clone();
@@ -90,7 +95,7 @@ async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, hea
         }
     }))
     .await;
-    let snap = snapshot(&t).await?;
+    let (snap, _) = crate::tenant_scope::snapshot(&t, &c).await?;
     let mut active = Vec::new();
     {
         let fleet = t.fleet.read().await;
@@ -112,11 +117,18 @@ async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, hea
             row
         })
         .collect();
-    let pending = load(&t)
-        .await?
-        .iter()
-        .filter(|r| status(r, &snap.now) == "requested")
-        .count();
+    // Restore requests act on every runtime: the organisation's, not a limited caller's.
+    let pending = if visible.is_everything() {
+        json!(
+            load(&t)
+                .await?
+                .iter()
+                .filter(|r| status(r, &snap.now) == "requested")
+                .count()
+        )
+    } else {
+        Value::Null
+    };
     ok(json!({
         "revocations": rows,
         "mismatches": active.iter().filter(|a| a.mismatch()).count(),

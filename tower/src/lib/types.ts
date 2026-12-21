@@ -285,7 +285,8 @@ export interface RevocationsView {
   revocations: Revocation[];
   mismatches: number;
   sources: { id: string; live: "read" | "no_control_key" | "paused" | "error"; error?: string }[];
-  pending_requests: number;
+  /** Null for someone limited to some sources: restore requests act on every runtime. */
+  pending_requests: number | null;
   two_person_restore: boolean;
 }
 

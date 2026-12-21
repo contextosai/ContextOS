@@ -354,7 +354,7 @@ fn classify(path: &str, from: &Value, to: &Value) -> (&'static str, Option<&'sta
         ),
         "store" | "store.kind" => ("changes", Some("a different store does not carry state or audit over")),
         _ if path.starts_with("api_keys") => {
-            if leaf == "scopes" {
+            if matches!(leaf, "scopes" | "roles" | "deployment_roles") {
                 (
                     if added { "loosens" } else { "tightens" },
                     Some("scopes granted to a principal"),

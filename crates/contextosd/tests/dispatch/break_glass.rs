@@ -67,6 +67,8 @@ async fn frozen_world(break_glass: bool) -> World {
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await
@@ -171,6 +173,8 @@ async fn a_grant_lifts_an_open_breaker_but_never_a_revocation() {
                 agent_ids: None,
                 key_id: None,
                 expires_at: None,
+                roles: Vec::new(),
+                deployment_roles: Vec::new(),
             });
         })
         .await;

@@ -26,6 +26,8 @@ async fn imports_need_their_scope_answer_each_row_and_raise_over_limit() {
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await;

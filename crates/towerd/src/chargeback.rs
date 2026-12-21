@@ -44,9 +44,20 @@ pub fn rank(rows: &mut [Value]) {
 
 /// Each agent with spend in `[from, to)`: key, spend, window usage.
 pub fn active(fleet: &Fleet, from: i64, to: i64) -> Vec<(&String, &AgentSpend, Usage)> {
+    active_where(fleet, from, to, &|_| true)
+}
+
+/// [`active`], for the agents `keep` accepts (a caller's scope).
+pub fn active_where<'a>(
+    fleet: &'a Fleet,
+    from: i64,
+    to: i64,
+    keep: &dyn Fn(&str) -> bool,
+) -> Vec<(&'a String, &'a AgentSpend, Usage)> {
     fleet
         .spend
         .iter()
+        .filter(|(key, _)| keep(key))
         .map(|(key, s)| (key, s, s.window(from, to)))
         .filter(|(_, _, u)| *u != Usage::default())
         .collect()
@@ -62,10 +73,21 @@ fn declared(declarations: &Value, key: &str, field: &str) -> String {
 
 /// The ranked rows for `group` (one of [`GROUPS`]) over `[from, to)`.
 pub fn rows(fleet: &Fleet, declarations: &Value, from: i64, to: i64, group: &str) -> Result<Vec<Value>, String> {
+    rows_where(fleet, declarations, (from, to), group, &|_| true)
+}
+
+/// [`rows`], for the agents `keep` accepts (a caller's scope).
+pub fn rows_where(
+    fleet: &Fleet,
+    declarations: &Value,
+    (from, to): (i64, i64),
+    group: &str,
+    keep: &dyn Fn(&str) -> bool,
+) -> Result<Vec<Value>, String> {
     if !GROUPS.contains(&group) {
         return Err(format!("group must be one of {}", GROUPS.join(", ")));
     }
-    let agents = active(fleet, from, to);
+    let agents = active_where(fleet, from, to, keep);
     let mut rows: Vec<Value> = match group {
         "agent" => agents
             .iter()

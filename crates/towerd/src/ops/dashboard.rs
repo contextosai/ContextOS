@@ -4,6 +4,10 @@
 //! |---|---|---|
 //! | `GET /api/workload-alerts` | viewer | approaching and expired workload measurements |
 //! | `GET /api/dashboard` | viewer | held effects, denials, approvals waiting, waivers, policy drift, unreviewed break-glass, ceilings in use, evidence-chain health |
+//!
+//! A caller limited to some sources ([`crate::tenant_scope`]) sees its sources' and
+//! agents' numbers; the approvals backlog, counted per capability across every source,
+//! is `null` for it.
 
 use std::time::Duration;
 
@@ -14,8 +18,9 @@ use axum::routing::get;
 use contextos_store::{AppendLog, DocumentStore};
 use serde_json::{Value, json};
 
-use crate::api::{ApiResult, Shared, caller, ok, snapshot};
+use crate::api::{ApiResult, Shared, caller, ok};
 use crate::dashboard::{dashboard, utilisation};
+use crate::tenant_scope;
 
 /// How long a runtime may take to list its ceilings before the dashboard shows it as
 /// unavailable.
@@ -34,7 +39,8 @@ where
 }
 
 async fn workloads<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
+    let visible = tenant_scope::visible(&t, &c);
     let mut sources = std::collections::BTreeMap::new();
     for item in t.sources.listed() {
         sources.insert(item.source.id().to_owned(), item.collecting && !item.paused);
@@ -42,6 +48,7 @@ async fn workloads<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>
     for id in t.source_admin.unavailable().into_keys() {
         sources.insert(id, false);
     }
+    sources.retain(|id, _| visible.source(id));
     let fleet = t.fleet.read().await;
     ok(crate::fleet::workloads::alerts(
         &fleet,
@@ -80,15 +87,17 @@ async fn ceilings(source: std::sync::Arc<crate::source::Source>) -> Vec<Value> {
 }
 
 async fn view<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
-    let snap = snapshot(&t).await?;
+    let c = caller(&t, &headers, "viewer")?;
+    let (snap, visible) = tenant_scope::snapshot(&t, &c).await?;
     let waivers = t.records.load("waivers").await?;
     let mut body = {
         let fleet = t.fleet.read().await;
-        dashboard(&fleet, &snap.findings, &waivers, &snap.now)
+        let agents = visible.agents(&fleet);
+        let waivers = tenant_scope::waivers(waivers, &agents);
+        dashboard(&fleet, &snap.findings, &waivers, &snap.now, &visible)
     };
     let mut tasks = tokio::task::JoinSet::new();
-    for source in t.sources.active() {
+    for source in t.sources.active().into_iter().filter(|s| visible.source(s.id())) {
         tasks.spawn(ceilings(source));
     }
     let mut rows = Vec::new();

@@ -233,22 +233,146 @@ async fn a_limited_caller_sees_and_acts_on_its_sources_only() {
     assert_eq!(status, 200, "{body}");
     assert!(!findings["findings"].as_array().unwrap().is_empty(), "{findings}");
 
-    // Organisation-wide views are refused; the organisation still reads them.
-    for (method, path) in [
-        ("GET", "/api/journal"),
-        ("GET", "/api/dashboard"),
-        ("GET", "/api/guardrails"),
-        ("GET", "/api/inventory"),
-        ("GET", "/api/spend"),
-        ("GET", "/api/revocations"),
-        ("POST", "/api/ask"),
-        ("POST", "/api/fleet/revoke"),
+    // Organisation-wide views are refused, saying why; the organisation still reads them.
+    for (method, path, why) in [
+        ("GET", "/api/journal", "journal"),
+        ("GET", "/api/guardrails", "policy"),
+        ("GET", "/api/approvals", "approver"),
+        ("GET", "/api/users", "administered"),
+        ("GET", "/api/revocations/pending", "every runtime"),
+        ("GET", "/api/endpoints", "devices"),
+        ("POST", "/api/fleet/revoke", "kill switch"),
     ] {
         let (status, body) = call(&base, method, path, "eu-risk", Some(json!({}))).await;
         assert_eq!(status, 403, "{method} {path}: {body}");
+        assert!(body.to_string().contains(why), "{method} {path}: {body}");
     }
     assert_eq!(call(&base, "GET", "/api/journal", "ciso", None).await.0, 200);
     assert_eq!(call(&base, "GET", "/api/journal/keys", "eu-risk", None).await.0, 200);
+}
+
+fn esc(key: &str) -> String {
+    key.replace('/', "%2F")
+}
+
+/// Every item of `list` in `body` passes `ok`, and there is at least one.
+fn all(body: &Value, list: &str, ok: impl Fn(&Value) -> bool) {
+    let items = body[list].as_array().unwrap_or_else(|| panic!("no {list} in {body}"));
+    assert!(!items.is_empty(), "no {list} in {body}");
+    assert!(items.iter().all(ok), "{list}: {body}");
+}
+
+#[tokio::test]
+async fn the_remaining_views_are_limited_to_the_callers_sources() {
+    let eu = runtime(&[admitted("r1", "agt_support"), admitted("r2", "agt_shared")]).await;
+    let us = runtime(&[admitted("r3", "agt_billing"), admitted("r4", "agt_shared")]).await;
+    let base = tower(&eu, &us).await;
+    let get = |path: &'static str| {
+        let base = base.clone();
+        async move {
+            let (status, body) = call(&base, "GET", path, "eu-risk", None).await;
+            assert_eq!(status, 200, "{path}: {body}");
+            body
+        }
+    };
+
+    let dashboard = get("/api/dashboard").await;
+    all(&dashboard["evidence"], "chains", |c| c["source"] == "eu-support");
+    assert!(dashboard["approvals_backlog"].is_null(), "{dashboard}");
+    let (_, whole) = call(&base, "GET", "/api/dashboard", "ciso", None).await;
+    assert_eq!(whole["evidence"]["sources"], 2, "{whole}");
+    assert!(whole["approvals_backlog"].is_object());
+    get("/api/workload-alerts").await;
+    let compliance = get("/api/compliance").await;
+    assert_eq!(compliance["scope"]["limited_to"], json!(["eu-support"]), "{compliance}");
+    assert_eq!(compliance["scope"]["sources_checked"], 1);
+    assert_eq!(
+        call(&base, "GET", "/api/compliance?source=us-payments", "eu-risk", None)
+            .await
+            .0,
+        404
+    );
+    let review = get("/api/access-review").await;
+    all(&review, "grants", |g| g["agent"] == SUPPORT);
+    let inventory = get("/api/inventory").await;
+    all(&inventory, "items", |i| {
+        i["sources"].as_array().unwrap().iter().all(|s| s == "eu-support")
+    });
+    let revocations = get("/api/revocations").await;
+    all(&revocations, "sources", |s| s["id"] == "eu-support");
+    assert!(revocations["pending_requests"].is_null());
+    let spend = get("/api/spend").await;
+    assert!(
+        spend["rows"].as_array().unwrap().iter().all(|r| r["key"] == SUPPORT),
+        "{spend}"
+    );
+    let spend_of = |key: &str| format!("/api/agents/{}/spend", esc(key));
+    assert_eq!(call(&base, "GET", &spend_of(BILLING), "eu-risk", None).await.0, 404);
+    assert_eq!(call(&base, "GET", &spend_of(SUPPORT), "eu-risk", None).await.0, 200);
+    get("/api/break-glass").await;
+    get("/api/lifecycle-requests").await;
+    let lifecycle = format!("/api/agents/{}/lifecycle", esc(BILLING));
+    let change = json!({"to": "suspended", "reason": "a long enough reason"});
+    assert_eq!(call(&base, "POST", &lifecycle, "eu-risk", Some(change)).await.0, 404);
+    // Tower's analyst is reachable (here without a model configured), not refused.
+    let (status, _) = call(&base, "POST", "/api/ask", "eu-risk", Some(json!({"question": "why?"}))).await;
+    assert_eq!(status, 501);
+
+    // Waivers: requested, listed and decided inside the scope only.
+    let waiver =
+        |agent: &str| json!({"rule": "undeclared_agent", "agent": agent, "reason": "pilot ends in March", "days": 30});
+    assert_eq!(
+        call(&base, "POST", "/api/waivers", "eu-risk", Some(waiver(BILLING)))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call(&base, "POST", "/api/waivers", "eu-risk", Some(waiver(SUPPORT)))
+            .await
+            .0,
+        201
+    );
+    let (status, billing) = call(&base, "POST", "/api/waivers", "ciso", Some(waiver(BILLING))).await;
+    assert_eq!(status, 201, "{billing}");
+    let (_, waivers) = call(&base, "GET", "/api/waivers", "eu-risk", None).await;
+    all(&waivers, "waivers", |w| w["agent"] == SUPPORT);
+    let decide = format!("/api/waivers/{}/decide", billing["id"].as_str().unwrap());
+    let decision = json!({"approve": true, "reason": "fine"});
+    assert_eq!(call(&base, "POST", &decide, "eu-risk", Some(decision)).await.0, 404);
+
+    // Cases: opened with links inside the scope, and hidden when any link is outside.
+    let open = |links: Value| json!({"title": "Refund spike", "severity": "high", "links": links});
+    let eu_run = json!([{"kind": "run", "ref": "r1", "source": "eu-support"}]);
+    let us_run = json!([{"kind": "run", "ref": "r3", "source": "us-payments"}]);
+    assert_eq!(
+        call(&base, "POST", "/api/cases", "eu-risk", Some(open(json!([]))))
+            .await
+            .0,
+        422
+    );
+    assert_eq!(
+        call(&base, "POST", "/api/cases", "eu-risk", Some(open(us_run.clone())))
+            .await
+            .0,
+        404
+    );
+    let (status, mine) = call(&base, "POST", "/api/cases", "eu-risk", Some(open(eu_run))).await;
+    assert_eq!(status, 201, "{mine}");
+    let (_, theirs) = call(&base, "POST", "/api/cases", "ciso", Some(open(us_run))).await;
+    let (_, cases) = call(&base, "GET", "/api/cases", "eu-risk", None).await;
+    assert_eq!(keys(&cases, "cases", "id"), [mine["id"].as_str().unwrap()]);
+    let theirs = format!("/api/cases/{}", theirs["id"].as_str().unwrap());
+    assert_eq!(call(&base, "GET", &theirs, "eu-risk", None).await.0, 404);
+    let note = json!({"text": "looking"});
+    assert_eq!(
+        call(&base, "POST", &format!("{theirs}/notes"), "eu-risk", Some(note))
+            .await
+            .0,
+        404
+    );
+    let (_, all_cases) = call(&base, "GET", "/api/cases", "ciso", None).await;
+    assert_eq!(all_cases["cases"].as_array().unwrap().len(), 2);
 }
 
 #[test]

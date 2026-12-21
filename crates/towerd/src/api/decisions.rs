@@ -162,12 +162,11 @@ pub(super) async fn waivers<S: DocumentStore, L: AppendLog>(
     State(t): State<Shared<S, L>>,
     headers: HeaderMap,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
     let now = wall_clock();
-    let list: Vec<Value> = t
-        .records
-        .load("waivers")
-        .await?
+    let all = t.records.load("waivers").await?;
+    let (_, agents) = crate::tenant_scope::agents(&t, &c).await;
+    let list: Vec<Value> = crate::tenant_scope::waivers(all, &agents)
         .as_array()
         .cloned()
         .unwrap_or_default()
@@ -189,6 +188,7 @@ pub(super) async fn request_waiver<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     let c = caller_any(&t, &headers, &["owner", "risk"])?;
     let w: WaiverBody = body(&bytes)?;
+    crate::tenant_scope::require_agent(&t, &c, &w.agent).await?;
     if w.reason.trim().len() < 10 || !(1..=180).contains(&w.days) {
         return Err(ApiError::bad(
             "a reason (at least 10 characters) and 1 to 180 days are required",
@@ -228,6 +228,15 @@ pub(super) async fn decide_waiver<S: DocumentStore, L: AppendLog>(
     let d: DecideBody = body(&bytes)?;
     if d.reason.trim().is_empty() {
         return Err(ApiError::bad("a reason is required"));
+    }
+    // A waiver of an agent outside the caller's scope answers as if it did not exist.
+    let (_, agents) = crate::tenant_scope::agents(&t, &c).await;
+    let waivers = crate::tenant_scope::waivers(t.records.load("waivers").await?, &agents);
+    if !waivers
+        .as_array()
+        .is_some_and(|w| w.iter().any(|w| w["id"] == id.as_str()))
+    {
+        return Err(ApiError::not_found("waiver"));
     }
     let now = wall_clock();
     let by = c.principal_id.clone();
