@@ -186,10 +186,12 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             .store
             .get(&DocKey::new(tenant, DocKind::Escalation, "open"))
             .await?;
-        let watched = self
-            .store
-            .get(&DocKey::new(tenant, DocKind::ApprovalTimeouts, "open"))
-            .await?;
+        // The fullest page: a full page refuses entries however empty the others are.
+        let mut fullest_page = 0;
+        for key in crate::approval_timeout::watch_page_keys(tenant) {
+            let page = self.store.get(&key).await?;
+            fullest_page = fullest_page.max(len(page.as_ref().map(|d| &d.body), "ids"));
+        }
         let outcomes = self.store.get(&DocKey::new(tenant, DocKind::Outcome, "open")).await?;
         #[allow(clippy::cast_precision_loss)]
         let ratio = |n: usize, cap: usize| n as f64 / cap as f64;
@@ -203,10 +205,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             ),
             (
                 "approval_timeouts",
-                ratio(
-                    len(watched.as_ref().map(|d| &d.body), "ids"),
-                    crate::approval_timeout::MAX_TRACKED,
-                ),
+                ratio(fullest_page, crate::approval_timeout::PAGE_CAPACITY),
             ),
             (
                 "outcomes",

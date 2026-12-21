@@ -133,7 +133,10 @@ async fn a_redeemed_request_leaves_the_watch_without_timing_out() {
     assert_eq!(audited(&h, "approval_timed_out").await, Vec::<Value>::new());
     let watch = h
         .store
-        .get(&DocKey::new(&tenant, DocKind::ApprovalTimeouts, "open"))
+        .get(&contextos_gateway::approval_timeout::watch_page_key(
+            &tenant,
+            &request_id,
+        ))
         .await
         .unwrap()
         .unwrap();
@@ -227,16 +230,16 @@ async fn a_full_watch_list_is_reported_not_silently_skipped() {
         capabilities: vec![],
     }));
     let tenant = h.admission.tenant_id.clone();
-    let ids: Vec<String> = (0..contextos_gateway::approval_timeout::MAX_TRACKED)
-        .map(|i| format!("apr_{i}"))
-        .collect();
-    h.store
-        .create(
-            &DocKey::new(&tenant, DocKind::ApprovalTimeouts, "open"),
-            &json!({"ids": ids}),
-        )
-        .await
-        .unwrap();
+    // Every page full: whichever page a new request lands on refuses it.
+    for (page, key) in contextos_gateway::approval_timeout::watch_page_keys(&tenant)
+        .iter()
+        .enumerate()
+    {
+        let ids: Vec<String> = (0..contextos_gateway::approval_timeout::PAGE_CAPACITY)
+            .map(|i| format!("apr_{page}_{i}"))
+            .collect();
+        h.store.create(key, &json!({"ids": ids})).await.unwrap();
+    }
     let fill = h.gateway.index_fill(&tenant).await.unwrap();
     assert!(fill.contains(&("approval_timeouts", 1.0)), "{fill:?}");
     assert!(fill.contains(&("escalations", 0.0)), "{fill:?}");
