@@ -94,13 +94,14 @@ fn setup() -> Setup {
 }
 
 fn archiver(s: &Setup, destination: Destination, config: AuditArchiveConfig) -> Archiver<MemoryStore, MemoryLog> {
-    Archiver::new(
+    contextosd::audit_archive::archiver(
         s.store.clone(),
         s.writer.clone(),
         Arc::new(Metrics::default()),
         destination,
         config,
         vec![TENANT.into()],
+        Vec::new(),
     )
 }
 
@@ -124,7 +125,7 @@ async fn segments_seal_by_size_and_age_and_verify_from_genesis() {
     let report = verify_segments(&read_archive(&root), &s.keys).unwrap();
     assert_eq!((report.segments, report.last_sequence), (4, 280));
     let c = cursor(s.store.as_ref(), TENANT).await.unwrap().unwrap();
-    let st = status(TENANT, Some(&c), 285);
+    let st = status(TENANT, Some(&c), 285, 0);
     assert_eq!(
         (
             st["archived_through"].as_u64(),
@@ -193,7 +194,7 @@ async fn s3_uploads_are_signed_checksummed_and_locked() {
         "segment_entries": 100, "s3": {"bucket": "acme-audit", "region": "eu-west-1", "endpoint": endpoint,
         "object_lock_days": 2555}}))
     .unwrap();
-    config.check().unwrap();
+    config.check("audit_archive", false).unwrap();
     let env = |k: &str| match k {
         "AWS_ACCESS_KEY_ID" => Some("AKIDEXAMPLE".to_owned()),
         "AWS_SECRET_ACCESS_KEY" => Some("secret-example".to_owned()),
@@ -263,7 +264,11 @@ async fn s3_uploads_are_signed_checksummed_and_locked() {
 
 #[test]
 fn configuration_is_checked() {
-    let check = |v: serde_json::Value| serde_json::from_value::<AuditArchiveConfig>(v).unwrap().check();
+    let check = |v: serde_json::Value| {
+        serde_json::from_value::<AuditArchiveConfig>(v)
+            .unwrap()
+            .check("audit_archive", false)
+    };
     assert!(check(json!({"destination": "directory", "directory": "/var/archive"})).is_ok());
     assert!(check(json!({"destination": "directory"})).is_err());
     assert!(check(json!({"destination": "s3", "directory": "/x", "s3": {"bucket": "b", "region": "r"}})).is_err());
@@ -271,4 +276,11 @@ fn configuration_is_checked() {
     assert!(check(json!({"destination": "directory", "directory": "/x", "prefix": "no-slash"})).is_err());
     assert!(check(json!({"destination": "directory", "directory": "/x", "segment_entries": 5})).is_err());
     assert!(check(json!({"destination": "s3", "s3": {"bucket": "b", "region": "r", "object_lock_days": 0}})).is_err());
+    // Trimming keeps six months in the store, except in development.
+    let trim = |days: u32| json!({"destination": "directory", "directory": "/x", "trim_after_archive": true, "keep_days": days});
+    assert!(check(trim(183)).is_ok());
+    assert!(check(trim(30)).unwrap_err().contains("EU AI Act"));
+    let development = serde_json::from_value::<AuditArchiveConfig>(trim(1)).unwrap();
+    assert!(development.check("audit_archive", true).is_ok());
+    assert!(check(json!({"destination": "directory", "directory": "/x", "keep_days": 0})).is_err());
 }

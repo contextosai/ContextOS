@@ -200,6 +200,42 @@ async fn append_log_semantics<L: AppendLog>(log: &L, tenant: &str) {
     assert_eq!((rows[0].sequence, &rows[0].body), (2, &json!({"s": 2})));
 }
 
+/// Trimming removes an archived prefix and keeps its last row as the anchor; it never
+/// removes the head, never moves back and never anchors on a row it does not hold.
+async fn trim_semantics<L: AppendLog>(log: &L, tenant: &str) {
+    let row = |sequence: u64| {
+        AppendRow::encode(&LogRow {
+            sequence,
+            record_hash: format!("sha256:{sequence:064x}"),
+            body: json!({"s": sequence}),
+        })
+        .unwrap()
+    };
+    let hash = |sequence: u64| format!("sha256:{sequence:064x}");
+    let batch: Vec<AppendRow> = (1..=10).map(row).collect();
+    log.append_batch(tenant, &batch).await.unwrap();
+    assert_eq!(log.anchor(tenant).await.unwrap(), None);
+    let refused = |r: Result<u64, StoreError>| assert!(r.unwrap_err().is_conflict());
+    refused(log.trim(tenant, 10, &hash(10), "{}").await);
+    refused(log.trim(tenant, 4, &hash(5), "{}").await);
+    refused(log.trim(tenant, 11, &hash(11), "{}").await);
+    assert_eq!(log.trim(tenant, 4, &hash(4), r#"{"segment":"a"}"#).await.unwrap(), 4);
+    let anchor = log.anchor(tenant).await.unwrap().unwrap();
+    assert_eq!((anchor.row.sequence, &anchor.row.body), (4, &json!({"s": 4})));
+    assert_eq!(anchor.reference, r#"{"segment":"a"}"#);
+    let rest = log.range(tenant, 1, 100).await.unwrap();
+    assert_eq!(rest.first().map(|r| r.sequence), Some(5));
+    refused(log.trim(tenant, 4, &hash(4), "{}").await);
+    refused(log.trim(tenant, 3, &hash(3), "{}").await);
+    assert_eq!(log.trim(tenant, 9, &hash(9), "{}").await.unwrap(), 5);
+    // The head stays, so the chain goes on from it.
+    assert_eq!(log.head(tenant).await.unwrap().unwrap().sequence, 10);
+    log.append(tenant, &row(11)).await.unwrap();
+    assert!(log.append(tenant, &row(5)).await.unwrap_err().is_conflict());
+    assert_eq!(log.range(tenant, 1, 100).await.unwrap().len(), 2);
+    assert_eq!(log.anchor(tenant).await.unwrap().unwrap().row.sequence, 9);
+}
+
 fn now_us() -> u64 {
     u64::try_from(
         std::time::SystemTime::now()
@@ -323,6 +359,7 @@ async fn listing_semantics<S: DocumentStore>(store: &S, tenant: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn memory_store_suite() {
     append_log_semantics(&MemoryLog::new(), "tenant_a").await;
+    trim_semantics(&MemoryLog::new(), "tenant_a").await;
     let store = Arc::new(MemoryStore::new());
     basic_semantics(store.as_ref(), "tenant_a").await;
     expiry_semantics(store.as_ref(), "tenant_a").await;
@@ -349,6 +386,13 @@ async fn postgres_store_suite() {
     expiry_semantics(&store, &tenant).await;
     listing_semantics(&store, &tenant).await;
     append_log_semantics(&store, &tenant).await;
+    trim_semantics(&store, &format!("{tenant}_trim")).await;
+    // Outside a trim, rows cannot be deleted.
+    let deleted = sqlx::query("DELETE FROM contextos_audit_log WHERE tenant_id = $1")
+        .bind(format!("{tenant}_trim"))
+        .execute(store.pool())
+        .await;
+    assert!(deleted.is_err(), "the audit log stays append-only");
     let store = Arc::new(store);
     concurrent_budget_is_conserved(store.clone(), &tenant).await;
     concurrent_claims_admit_one(store, &tenant).await;

@@ -11,11 +11,14 @@ use sqlx::postgres::{PgPool, PgPoolOptions};
 
 use crate::{DocKey, DocumentStore, Encoded, StoreError, Versioned, decode};
 
+mod log;
+
 const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_documents.sql"),
     include_str!("../migrations/0002_audit_log.sql"),
     include_str!("../migrations/0003_document_age.sql"),
     include_str!("../migrations/0004_schema_version.sql"),
+    include_str!("../migrations/0005_audit_trim.sql"),
 ];
 
 /// Advisory lock key held while migrating (`"ctxos_mg"` as bytes).
@@ -419,90 +422,6 @@ impl DocumentStore for PostgresStore {
         .await?;
         Ok(rows.iter().map(|r| r.get::<String, _>(0)).collect())
     }
-}
-
-impl crate::AppendLog for PostgresStore {
-    async fn head(&self, tenant_id: &str) -> Result<Option<crate::LogRow>, StoreError> {
-        let row = read(|| sqlx::query(
-            "SELECT sequence, record_hash, body FROM contextos_audit_log WHERE tenant_id = $1 ORDER BY sequence DESC LIMIT 1",
-        )
-        .bind(tenant_id)
-        .fetch_optional(&self.pool))
-        .await?;
-        row.map(|r| log_row(&r)).transpose()
-    }
-
-    async fn append_batch(&self, tenant_id: &str, batch: &[crate::AppendRow]) -> Result<(), StoreError> {
-        let Some(first) = batch.first() else {
-            return Ok(());
-        };
-        if batch
-            .windows(2)
-            .any(|w| w[0].sequence.checked_add(1) != Some(w[1].sequence))
-        {
-            return Err(StoreError::Integrity);
-        }
-        let sequences = batch
-            .iter()
-            .map(|r| i64::try_from(r.sequence).map_err(|_| StoreError::Integrity))
-            .collect::<Result<Vec<_>, _>>()?;
-        let hashes: Vec<&str> = batch.iter().map(|r| r.record_hash.as_str()).collect();
-        let texts: Vec<&str> = batch.iter().map(|r| r.text.as_str()).collect();
-        // One statement: the batch must start right after the current head, and the
-        // primary key rejects a concurrent writer for any of its sequences, which
-        // aborts the whole statement.
-        let inserted = sqlx::query(
-            "INSERT INTO contextos_audit_log (tenant_id, sequence, record_hash, body) \
-             SELECT $1, r.sequence, r.record_hash, r.body FROM unnest($2::bigint[], $3::text[], $4::text[]) \
-               AS r(sequence, record_hash, body) \
-             WHERE $5 = COALESCE((SELECT max(sequence) FROM contextos_audit_log WHERE tenant_id = $1), 0) + 1",
-        )
-        .bind(tenant_id)
-        .bind(&sequences)
-        .bind(&hashes)
-        .bind(&texts)
-        .bind(sequences[0])
-        .execute(&self.pool)
-        .await;
-        match inserted {
-            Ok(done) if done.rows_affected() == batch.len() as u64 => Ok(()),
-            Ok(_) => Err(StoreError::Conflict {
-                expected: Some(first.sequence.saturating_sub(1)),
-                actual: crate::AppendLog::head(self, tenant_id).await?.map(|h| h.sequence),
-            }),
-            Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(StoreError::Conflict {
-                expected: Some(first.sequence.saturating_sub(1)),
-                actual: None,
-            }),
-            Err(e) => Err(backend(&e)),
-        }
-    }
-
-    async fn range(&self, tenant_id: &str, from: u64, limit: usize) -> Result<Vec<crate::LogRow>, StoreError> {
-        let from = i64::try_from(from).map_err(|_| StoreError::Integrity)?;
-        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let rows = read(|| {
-            sqlx::query(
-                "SELECT sequence, record_hash, body FROM contextos_audit_log WHERE tenant_id = $1 AND sequence >= $2 \
-             ORDER BY sequence ASC LIMIT $3",
-            )
-            .bind(tenant_id)
-            .bind(from)
-            .bind(limit)
-            .fetch_all(&self.pool)
-        })
-        .await?;
-        rows.iter().map(log_row).collect()
-    }
-}
-
-fn log_row(row: &sqlx::postgres::PgRow) -> Result<crate::LogRow, StoreError> {
-    let body = serde_json::from_str(row.get::<&str, _>(2)).map_err(|_| StoreError::Integrity)?;
-    Ok(crate::LogRow {
-        sequence: revision_of(row.get::<i64, _>(0))?,
-        record_hash: row.get::<String, _>(1),
-        body,
-    })
 }
 
 #[cfg(test)]

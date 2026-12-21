@@ -99,7 +99,7 @@ async fn entries_signed_before_a_rotation_still_verify() {
         .await
         .unwrap();
     // Two entries by the old key, the rotation itself (signed by the new key), two more.
-    assert_eq!(verified, json!({"verified": true, "entries": 5}));
+    assert_eq!(verified, json!({"verified": true, "entries": 5, "trimmed_through": 0}));
     let page: Value = http
         .get(format!("{base}/v1/audit/entries"))
         .bearer_auth("acme-key")

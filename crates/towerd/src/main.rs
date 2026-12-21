@@ -66,6 +66,7 @@ async fn main() {
             towerd::revocation_outbox::spawn(&tower);
             towerd::approval_notify::spawn(&tower);
             towerd::finding_ledger::spawn(&tower);
+            towerd::journal_archive::spawn(&tower, &|k| std::env::var(k).ok()).unwrap_or_else(|e| fail(e));
             api::router(tower)
         }
         StoreConfig::Postgres {
@@ -99,6 +100,7 @@ async fn main() {
             towerd::revocation_outbox::spawn(&tower);
             towerd::approval_notify::spawn(&tower);
             towerd::finding_ledger::spawn(&tower);
+            towerd::journal_archive::spawn(&tower, &|k| std::env::var(k).ok()).unwrap_or_else(|e| fail(e));
             api::router(tower)
         }
     };

@@ -768,8 +768,64 @@ object_lock_days = 2555             # compliance-mode Object Lock: seven years
   `./examples/audit-archive/run.sh` runs a real gateway through it.
 
 The archive holds payloads unmasked, as the chain does: grant access to the bucket as
-you would to the audit chain itself. Entries stay in the runtime's store as well.
-Trimming the store once entries are archived is not part of this release.
+you would to the audit chain itself. Entries stay in the runtime's store as well,
+unless you trim them.
+
+### Trim archived entries from the store
+
+The store's audit log otherwise grows for ever. With `trim_after_archive`, entries
+leave the store once they are archived and old enough:
+
+```toml
+[audit_archive]
+# ...destination as above
+trim_after_archive = true
+keep_days = 183        # default; less is refused outside development
+```
+
+- **What is trimmed.** One archived segment at a time, oldest first, and only when
+  all of these hold: the leader read the segment and its manifest back from the
+  archive and they are, byte for byte, what the store holds for that range; on S3
+  with `object_lock_days`, both objects report compliance-mode Object Lock retention
+  that has not run out (grant the runtime `s3:GetObject`, `s3:GetObjectRetention` and
+  `s3:ListBucket` on the prefix); the segment's newest entry is older than
+  `keep_days`; every audit sink and webhook has delivered it; and the tenant has no
+  active legal hold (see [Legal holds](#legal-holds): while any hold is active, the
+  tenant's whole chain stays in the store). The head entry is never trimmed.
+- **Six months by default.** Article 19 and Article 26(6) of the EU AI Act
+  ([Regulation (EU) 2024/1689](https://eur-lex.europa.eu/eli/reg/2024/1689/oj)) require
+  logs to be kept for at least six months. A `keep_days` under 183 is refused unless
+  `[server] mode = "development"`. The archive keeps everything regardless, under its
+  own Object Lock retention.
+- **The anchor.** The store keeps the last trimmed entry as its anchor, with the
+  segment's object name and manifest digest. `GET /v1/audit/verify` checks the anchor's
+  hash and signature and verifies the rest of the chain from it, and reports
+  `trimmed_through`. On PostgreSQL the anchor only moves forward, and the audit log's
+  immutability trigger lets a trim delete rows at or below its tenant's anchor and
+  nothing else (migration `0005_audit_trim.sql`).
+- **Reading a trimmed range.** `GET /v1/audit/entries` answers `410 audit_trimmed`
+  for a `from` at or below the anchor, with `trimmed_through`, the anchor entry and its
+  segment in `error.detail`; page from `trimmed_through + 1`, and read older entries
+  from the archive. Tower, meeting a trimmed runtime for the first time, checks the
+  anchor's signature and reads on from it. Each trim is audited as `audit_trimmed`
+  (range, entries removed, segment, manifest digest).
+- **Verifying archive and store as one chain.** Export the store and check that it
+  continues the archive:
+
+  ```sh
+  curl -H "Authorization: Bearer $KEY" "$CONTEXTOS/v1/audit/entries?from=$((TRIMMED + 1))&limit=1000" \
+    | jq '.entries' > store.json        # page through `next` for longer chains
+  ctx audit-verify-archive --dir ./archive --keys keys.json --tenant acme --entries store.json
+  ```
+
+  Entries both hold must be identical, and the store's must link on from the archive's
+  last entry; a gap or a difference is refused. To build an evidence pack or an
+  incident export that reaches into a trimmed range, concatenate the archive's
+  `.jsonl` segments with the store export (`jq -s` over the lines) and pass that to
+  `ctx audit-verify`, `ctx evidence-pack` or `ctx incident-export`.
+- **Metrics.** `contextos_audit_archive_segments_total{outcome}` also counts
+  `trimmed` and `trim_failed` (a segment that did not read back as the store holds
+  it, or a store error; retried with backoff). Alert on `trim_failed`.
 
 ### Completing and cancelling runs
 
@@ -3244,6 +3300,8 @@ curl -X POST "$CONTEXTOS/v1/legal-holds/case-2026-114/release" -H "Authorization
 
 While a hold covers a run (named, indexed under a named subject, or every run of the
 tenant), `POST /v1/runs/{id}/erase` answers `409 legal_hold` and retention skips it.
+While any hold of a tenant is active, none of its audit entries is trimmed from the
+store ([Trim archived entries from the store](#trim-archived-entries-from-the-store)).
 Placing and releasing are audited (`legal_hold_placed`, `legal_hold_released`) with a
 reason of at least 10 characters; subjects are kept and audited as digests, and a
 released hold stays listed (`GET /v1/legal-holds`).

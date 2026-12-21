@@ -158,10 +158,12 @@ A stdio MCP server the gateway starts and keeps running. The process gets only t
 | `destination` | string | required | `directory` or `s3`. |
 | `directory` | string | unset | For `directory`: where segments are written (a mounted volume). |
 | `interval_ms` | integer | `30000` | How often the leader looks for entries to seal. |
-| `prefix` | string | `"contextos/audit/"` | Prefix of every object name; empty, or ending in `/`. |
+| `keep_days` | integer | `183` | Days an entry stays in the store at least, archived or not (183 at least outside development). |
+| `prefix` | string | unset | Prefix of every object name; empty, or ending in `/` (default `contextos/audit/`; Tower's journal: `contextos/tower-journal/`). |
 | `s3` | table | unset | For `s3`. |
 | `seal_after_minutes` | integer | `60` | Seal a shorter segment once its oldest entry is this old. |
 | `segment_entries` | integer | `10000` | Entries per segment at most. |
+| `trim_after_archive` | boolean | `false` | Remove entries from the store once their segment is archived, read back and matched, and they are older than `keep_days`. |
 
 ### `[audit_archive.s3]`
 

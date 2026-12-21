@@ -3,6 +3,11 @@
 //! signature and link to the one before, every segment's bytes, and every entry from the
 //! genesis entry on (see `contextos_audit::archive`).
 //!
+//! With `--entries`, it then checks that an export of the store (`GET /v1/audit/entries`
+//! from the store's first entry, or Tower's journal) continues the archive: entries
+//! both hold must be identical, and the rest must link on from the archive's last
+//! entry. The archive and the trimmed store then verify as one chain from genesis.
+//!
 //! Copy the archive first, for example `aws s3 sync s3://bucket/contextos/audit/ ./archive/`.
 //! A segment written without its manifest (a writer stopped between the two) is
 //! skipped: the next writer writes it again, whole.
@@ -11,10 +16,11 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use contextos_audit::archive::{SegmentManifest, verify_segments};
+use contextos_audit::{AuditEntry, KeyRing, verify_chain};
 use serde_json::{Value, json};
 
-use crate::Failure;
 use crate::audit_verify::trusted_keys;
+use crate::{Failure, read, typed};
 
 #[derive(Args)]
 pub struct Verify {
@@ -28,6 +34,10 @@ pub struct Verify {
     /// Check only this tenant.
     #[arg(long)]
     tenant: Option<String>,
+    /// An export of the store's entries for `--tenant` (a JSON array, or
+    /// `{"entries": [...]}`) that must continue the archive.
+    #[arg(long, requires = "tenant")]
+    entries: Option<PathBuf>,
 }
 
 fn usage(path: &Path, e: impl std::fmt::Display) -> Failure {
@@ -84,10 +94,14 @@ pub(crate) fn verify(args: &Verify) -> Result<Value, Failure> {
                 "error": "a manifest names another tenant than its directory"})));
         }
         match verify_segments(&found, &keys) {
-            Ok(r) => reports.push(
-                json!({"tenant_id": r.tenant_id, "segments": r.segments, "entries": r.entries,
-                "last_sequence": r.last_sequence, "last_record_hash": r.last_record_hash}),
-            ),
+            Ok(r) => {
+                let mut report = json!({"tenant_id": r.tenant_id, "segments": r.segments, "entries": r.entries,
+                "last_sequence": r.last_sequence, "last_record_hash": r.last_record_hash});
+                if let Some(path) = &args.entries {
+                    report["store"] = continues(&found, path, &keys)?;
+                }
+                reports.push(report);
+            }
             Err(e) => {
                 return Err(Failure::Rejected(json!({"verified": false, "tenant_id": tenant,
                     "error": e.to_string()})));
@@ -95,4 +109,45 @@ pub(crate) fn verify(args: &Verify) -> Result<Value, Failure> {
         }
     }
     Ok(json!({"verified": true, "tenants": reports}))
+}
+
+fn rejected(tenant: &str, error: impl std::fmt::Display) -> Failure {
+    Failure::Rejected(json!({"verified": false, "tenant_id": tenant, "error": error.to_string()}))
+}
+
+/// Checks that the store export at `path` continues the verified `segments`.
+fn continues(segments: &[(SegmentManifest, String)], path: &PathBuf, keys: &KeyRing) -> Result<Value, Failure> {
+    let loaded = read(path)?;
+    let live: Vec<AuditEntry> = typed(loaded.get("entries").cloned().unwrap_or(loaded), "entries")?;
+    let tenant = segments.first().map(|(m, _)| m.tenant_id.clone()).unwrap_or_default();
+    let archived_last = segments.last().map_or(0, |(m, _)| m.last_sequence);
+    let first = live.first().map_or(archived_last + 1, |e| e.sequence);
+    if first > archived_last + 1 {
+        return Err(rejected(
+            &tenant,
+            format!("the store export starts at entry {first}, after a gap: the archive ends at {archived_last}"),
+        ));
+    }
+    // The entries the archive and the export both hold must be the same entries.
+    let mut last_archived: Option<AuditEntry> = None;
+    for (_, text) in segments {
+        for line in text.lines() {
+            let entry: AuditEntry = serde_json::from_str(line).map_err(|e| rejected(&tenant, e))?;
+            if entry.sequence >= first
+                && let Some(held) = live.iter().find(|l| l.sequence == entry.sequence)
+                && held.record_hash != entry.record_hash
+            {
+                return Err(rejected(
+                    &tenant,
+                    format!("entry {} differs between the archive and the store", entry.sequence),
+                ));
+            }
+            last_archived = Some(entry);
+        }
+    }
+    let rest: Vec<AuditEntry> = live.into_iter().filter(|e| e.sequence > archived_last).collect();
+    verify_chain(&rest, last_archived.as_ref(), keys)
+        .map_err(|e| rejected(&tenant, format!("the store does not continue the archive: {e}")))?;
+    Ok(json!({"first_sequence": first, "entries_after_archive": rest.len(),
+        "last_sequence": rest.last().map_or(archived_last, |e| e.sequence)}))
 }

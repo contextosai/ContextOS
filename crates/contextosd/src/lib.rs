@@ -6,7 +6,7 @@ pub mod api_keys;
 pub mod app;
 pub mod attest;
 pub mod audit_archive;
-pub mod audit_archive_store;
+pub use contextos_adapters::archive_store as audit_archive_store;
 pub mod audit_sink_formats;
 pub mod audit_sinks;
 pub mod auth;
@@ -293,14 +293,24 @@ where
         ));
         if let Some(archive) = &config.audit_archive {
             let destination = archive.destination(&|k| std::env::var(k).ok(), development)?;
+            // Entries leave the store only once every sink and webhook delivered them.
+            let mut deliveries: Vec<String> = config
+                .audit_sinks
+                .iter()
+                .map(|s| format!("audit_sink:{}", s.id))
+                .collect();
+            if gateway.is_some() {
+                deliveries.extend(config.notifications.iter().map(|w| format!("webhook:{}", w.id)));
+            }
             runtime.spawn(audit_archive::run(
-                audit_archive::Archiver::new(
+                audit_archive::archiver(
                     store.clone(),
                     audit.clone(),
                     metrics.clone(),
                     destination,
                     archive.clone(),
                     packs.iter().map(|(_, p)| p.tenant_id.clone()).collect(),
+                    deliveries,
                 ),
                 leader.clone(),
             ));

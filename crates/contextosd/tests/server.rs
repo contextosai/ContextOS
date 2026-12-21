@@ -279,7 +279,7 @@ async fn negotiate_validate_metrics_and_audit() {
         .json()
         .await
         .unwrap();
-    assert_eq!(audit, json!({"verified": true, "entries": 0}));
+    assert_eq!(audit, json!({"verified": true, "entries": 0, "trimmed_through": 0}));
 
     let metrics = http
         .get(format!("{base}/metrics"))

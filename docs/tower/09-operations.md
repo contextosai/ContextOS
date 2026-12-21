@@ -39,6 +39,41 @@ under tenant `tower`). A dedicated database is recommended.
 | `signing_seed_env` | Environment variable holding a 32-byte hex Ed25519 seed |
 | `key_id` | Key id published at `/api/journal/keys`; change it when you rotate |
 
+### `[journal_archive]` (long-term archive of the journal)
+
+The journal sealed into signed segments in a directory or an S3 bucket (with Object
+Lock), exactly as a runtime's `[audit_archive]` seals its audit chain (see "Archive the
+audit chain" in the GUIDE): the same keys, the same segment format, the same checks.
+
+```toml
+[journal_archive]
+destination = "s3"                   # or "directory", with directory = "/mnt/archive"
+prefix = "contextos/tower-journal/"  # default; objects are <prefix>tower/<first>-<last>.*
+trim_after_archive = true            # optional: trim archived entries from the store
+keep_days = 183                      # default; less is refused unless [server] development
+[journal_archive.s3]
+bucket = "acme-governance-archive"
+region = "eu-west-1"
+object_lock_days = 2555
+```
+
+Every replica runs the archiver: a segment's range is claimed by compare-and-swap
+before anything is written, and the store's anchor only moves forward, so replicas
+never seal or trim the same segment twice. With `trim_after_archive`, a segment leaves
+the store only once it reads back from the archive as the store holds it (under
+compliance-mode retention on S3 with `object_lock_days`) and its newest entry is older
+than `keep_days`; each trim is journaled as `audit_trimmed`. `GET /api/journal` then
+answers `410 journal_trimmed` for a `from` at or below `trimmed_through`. Verify a copy
+offline, archive and store as one chain:
+
+```sh
+aws s3 sync s3://acme-governance-archive/contextos/tower-journal/ ./archive/
+curl -s "$TOWER/api/journal/keys" > keys.json
+curl -s -H "authorization: Bearer $KEY" "$TOWER/api/journal?from=$((TRIMMED + 1))&limit=500" \
+  | jq .entries > store.json
+ctx audit-verify-archive --dir ./archive --keys keys.json --tenant tower --entries store.json
+```
+
 ### `[[sources]]` (one per runtime tenant)
 
 | Key | Default | Meaning |
@@ -490,7 +525,11 @@ the number of agents and active guardrails, not with traffic.
   `towerd_http_request_duration_seconds{route}`, `towerd_requests_shed_total` and
   `towerd_revocations_pending`, the kill-switch changes not yet delivered to a runtime.
   Alert on a `towerd_revocations_pending` above zero for more than a few minutes (a
-  runtime is not getting a revocation), on 5xx rates, and on any shed requests.
+  runtime is not getting a revocation), on 5xx rates, and on any shed requests. With
+  `[journal_archive]`, `towerd_journal_archive_waiting` counts journal entries not yet
+  archived and `towerd_journal_trimmed_through` is the last entry trimmed from the
+  store; alert when `waiting` keeps growing (log: `chain segment not archived` or
+  `archived entries not trimmed`).
 - Logs are JSON (`RUST_LOG` filters). Watch for `audit chain failed verification`
   (error), and `startup failed`.
 - The Runtimes page and `GET /api/sources/health` show each source's `state`, `lag`
@@ -502,7 +541,10 @@ the number of agents and active guardrails, not with traffic.
 
 - Back up the PostgreSQL database. The journal is append-only; verify exports with
   `ctx audit-verify` (use `--continues` to verify only new entries against the last
-  verified one).
+  verified one). For long-term retention, archive it with `[journal_archive]`.
+- A runtime that trims its archived audit entries answers `410 audit_trimmed` below
+  its anchor. Tower meeting such a runtime for the first time checks the anchor's
+  signature and reads on from it; the trimmed entries are in the runtime's archive.
 - The fleet model needs no backup: it is derived from the runtimes' chains.
 
 ## Troubleshooting

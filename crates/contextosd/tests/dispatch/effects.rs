@@ -67,7 +67,7 @@ async fn admitted_run_dispatches_governed_effects() {
         .await
         .unwrap();
     // run admitted, run start, authorization decision, operation claim, effect observation
-    assert_eq!(audit, json!({"verified": true, "entries": 5}));
+    assert_eq!(audit, json!({"verified": true, "entries": 5, "trimmed_through": 0}));
     let page: Value = http
         .get(format!("{}/v1/audit/entries?from=1&limit=1", w.base))
         .bearer_auth("acme-key")

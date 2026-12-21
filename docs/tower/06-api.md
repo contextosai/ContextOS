@@ -375,7 +375,9 @@ when this replica last converged (`reconciled_at`, `reconcile_error`) and
 ### `GET /api/journal?from=&limit=`, `GET /api/journal/keys`
 
 Tower's signed journal (newest `limit` when `from` is omitted; at most 500 per page) and
-its public key. `/api/journal/keys` needs no authentication, like a JWKS endpoint.
+its public key. `/api/journal/keys` needs no authentication, like a JWKS endpoint. Pages
+carry `trimmed_through`: with `[journal_archive] trim_after_archive`, entries through it
+are in the archive only, and a `from` at or below it answers `410 journal_trimmed`.
 
 ## Change
 
