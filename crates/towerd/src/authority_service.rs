@@ -115,6 +115,15 @@ pub struct GrantRule {
     /// Tenant ids; empty matches every tenant.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tenants: Vec<String>,
+    /// User ids, or prefixes ending in `*`: the rule applies only to runs acting for
+    /// such a user, as the gateway verified from a delegated credential. Empty: any
+    /// run, with or without a user.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub users: Vec<String>,
+    /// The rule applies only to runs for a user holding one of these roles (as the
+    /// credential's issuer stated them). Empty: no role is needed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub user_roles: Vec<String>,
     /// Purpose ids, or prefixes ending in `*`.
     pub purposes: Vec<String>,
     /// Capability ids, or prefixes ending in `*`.
@@ -243,9 +252,11 @@ impl GrantRule {
             .chain(&self.capabilities)
             .chain(&self.sources)
             .chain(&self.tenants)
+            .chain(&self.users)
+            .chain(&self.user_roles)
             .all(|p| pattern_ok(p, false))
         {
-            return fail("purposes, capabilities, sources and tenants must not be empty or `*`");
+            return fail("purposes, capabilities, sources, tenants, users and user_roles must not be empty or `*`");
         }
         if !self
             .resources
@@ -408,6 +419,7 @@ pub fn decide<'a>(
     config: &'a AuthorityServiceConfig,
     source: &str,
     principal: &Value,
+    user: Option<&Value>,
     binding: &Value,
     depth: usize,
 ) -> Result<(&'a GrantRule, Value), Refusal> {
@@ -431,6 +443,10 @@ pub fn decide<'a>(
     }
     let mut first_gap = None;
     for rule in named {
+        if let Err(gap) = user_covered(rule, user) {
+            first_gap.get_or_insert(format!("Rule {} does not cover {gap}.", rule.id));
+            continue;
+        }
         match scope(rule, binding, depth) {
             Ok(scope) => return Ok((rule, scope)),
             Err(gap) => {
@@ -439,6 +455,34 @@ pub fn decide<'a>(
         }
     }
     Err(Refusal(first_gap.unwrap_or_default()))
+}
+
+/// Whether the run's user (if any) satisfies the rule's `users` and `user_roles`.
+fn user_covered(rule: &GrantRule, user: Option<&Value>) -> Result<(), String> {
+    if rule.users.is_empty() && rule.user_roles.is_empty() {
+        return Ok(());
+    }
+    let Some(user) = user else {
+        return Err("runs without a verified user".into());
+    };
+    let id = user["user_id"].as_str().unwrap_or_default();
+    if !rule.users.is_empty() && !any_match(&rule.users, id) {
+        return Err(format!("user {id}"));
+    }
+    if !rule.user_roles.is_empty() {
+        let roles = user["roles"].as_array().map(Vec::as_slice).unwrap_or_default();
+        if !roles
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|r| rule.user_roles.iter().any(|w| w == r))
+        {
+            return Err(format!(
+                "user {id} without one of the roles {}",
+                rule.user_roles.join(", ")
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The grant scope `rule` gives `binding`, or what it does not cover.

@@ -213,7 +213,8 @@ where
     check_request(run, binding)?;
     let below = delegated_actors(run)?;
     let root = root_actor(t, source, run, !below.is_empty()).await?;
-    let (rule, mut scope) = match decide(config, source, &root, binding, below.len()) {
+    let user = run.get("user").filter(|u| u["user_id"].is_string());
+    let (rule, mut scope) = match decide(config, source, &root, user, binding, below.len()) {
         Ok(found) => found,
         Err(refusal) => return Err(refuse(t, source, binding, refusal.0).await),
     };
@@ -221,7 +222,8 @@ where
     let subjects: Vec<Value> = std::iter::once(root).chain(below).collect();
     let tenant = binding["tenant_id"].as_str().unwrap_or_default();
     let identity = json!({"source": source, "tenant": tenant, "root_run_id": run["root_run_id"],
-        "run_id": run["run_id"], "subjects": subjects, "rule": rule.id, "depth": rule.delegation_depth, "scope": scope});
+        "run_id": run["run_id"], "subjects": subjects, "rule": rule.id, "depth": rule.delegation_depth, "scope": scope,
+        "user": user.map(|u| &u["user_id"])});
     let digest = sha256_canonical(&identity).map_err(|_| ApiError::bad("the request is not canonical JSON"))?;
     let id = format!("agr_{}", &digest[7..39]);
     let key = grant_key(&id);

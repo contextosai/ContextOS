@@ -40,7 +40,7 @@ fn agent(id: &str) -> Value {
 fn a_rule_grants_exactly_the_action_and_nothing_else() {
     let c = config();
     c.check().unwrap();
-    let (rule, scope) = decide(&c, "eu", &agent("agt_support_1"), &binding(120, "EUR"), 0).unwrap();
+    let (rule, scope) = decide(&c, "eu", &agent("agt_support_1"), None, &binding(120, "EUR"), 0).unwrap();
     assert_eq!(rule.id, "refunds");
     assert_eq!(scope["capability_ids"], json!(["adp_payments.refund"]));
     assert_eq!(scope["classification_labels"], json!(["INTERNAL", "CONFIDENTIAL"]));
@@ -52,7 +52,7 @@ fn a_rule_grants_exactly_the_action_and_nothing_else() {
     full["root_run_id"] = json!("run_1");
     assert!(contextos_kernel::authorization::valid_authority_scope(&full));
 
-    let refused = |p: &str, b: &Value, d| decide(&c, "eu", &agent(p), b, d).unwrap_err().0;
+    let refused = |p: &str, b: &Value, d| decide(&c, "eu", &agent(p), None, b, d).unwrap_err().0;
     assert!(refused("agt_billing", &binding(1, "EUR"), 0).contains("No authority rule names agt_billing"));
     assert!(refused("agt_support_1", &binding(60_000, "EUR"), 0).contains("ceiling is 50000"));
     assert!(refused("agt_support_1", &binding(1, "USD"), 0).contains("amounts in USD"));
@@ -63,7 +63,7 @@ fn a_rule_grants_exactly_the_action_and_nothing_else() {
     other = binding(1, "EUR");
     other["action_risk"]["data_scope"] = json!("RESTRICTED");
     assert!(refused("agt_support_1", &other, 0).contains("RESTRICTED"));
-    assert!(decide(&c, "us", &agent("agt_support_1"), &binding(1, "EUR"), 0).is_ok());
+    assert!(decide(&c, "us", &agent("agt_support_1"), None, &binding(1, "EUR"), 0).is_ok());
 }
 
 #[test]
@@ -133,4 +133,18 @@ fn the_services_must_agree_on_their_observers() {
     config(both, both).unwrap();
     assert!(config(tower, tower).unwrap_err().contains("constraints observer"));
     assert!(config(both, tower).unwrap_err().contains("exactly"));
+}
+
+#[test]
+fn a_rule_can_require_the_verified_user_and_their_roles() {
+    let mut c = config();
+    c.rules[0].users = vec!["usr_*".into()];
+    c.rules[0].user_roles = vec!["refund_approver".into()];
+    let user = |id: &str, roles: Value| json!({"user_id": id, "actors": ["agt_support_1"], "roles": roles});
+    let decide_for = |u: Option<&Value>| decide(&c, "eu", &agent("agt_support_1"), u, &binding(120, "EUR"), 0);
+    assert!(decide_for(Some(&user("usr_771", json!(["refund_approver"])))).is_ok());
+    let refused = |u: Option<&Value>| decide_for(u).unwrap_err().0;
+    assert!(refused(None).contains("without a verified user"));
+    assert!(refused(Some(&user("svc_batch", json!(["refund_approver"])))).contains("user svc_batch"));
+    assert!(refused(Some(&user("usr_771", json!(["viewer"])))).contains("refund_approver"));
 }

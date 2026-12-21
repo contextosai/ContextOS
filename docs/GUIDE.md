@@ -1517,6 +1517,14 @@ token_env = "TOWER_CONSTRAINTS_KEY"
   covers is refused with `403 not_granted` and the reason, journaled as
   `authority_refused`; the gateway blocks the call (`authority_unavailable`, with
   `status 403: not_granted`).
+- **Grants by person.** When a run acts for a user (a delegated OIDC credential the
+  gateway verified, see *Bind the run to what the principal asked*), the gateway sends
+  that user and, when the issuer states them, their roles with each request. A rule
+  with `users` (ids or prefixes) or `user_roles` then grants only to runs for such a
+  user, so "agents acting for someone in `refund_approver` may refund up to 500 EUR" is
+  one rule. A rule without either applies whoever the run acts for. Tower trusts the
+  gateway to have verified the user, as it trusts it for the actor; the grant names the
+  user, so the same action for another user gets its own grant.
 - **Revocation.** An operator revokes a grant in Tower
   (`POST /api/authority-grants/{id}/revoke`). Tower then reports it as revoked, and the
   kernel refuses each later action under it with `grant_revoked`.

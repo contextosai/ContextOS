@@ -91,6 +91,15 @@ fn run_summary(admission: &RunAdmission) -> Value {
     if !admission.task_authorizations.is_empty() {
         run["task_authorizations"] = json!(admission.task_authorizations);
     }
+    // The user a delegated credential named, as the gateway verified it, so an
+    // authority service can grant by the person (and their roles), not only the agent.
+    if let Some(chain) = &admission.delegation_chain {
+        let mut user = json!({"user_id": chain.user_id, "actors": chain.actors});
+        if let Some(roles) = &chain.user_roles {
+            user["roles"] = json!(roles);
+        }
+        run["user"] = user;
+    }
     if let Some(lineage) = &admission.lineage {
         run["root_run_id"] = json!(lineage.root_run_id);
         run["parent_run_id"] = json!(lineage.parent_run_id);
