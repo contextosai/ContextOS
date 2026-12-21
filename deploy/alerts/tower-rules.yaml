@@ -1,0 +1,17 @@
+# Prometheus alerting rules for Tower (towerd). Load them next to the contextosd rules.
+groups:
+  - name: tower
+    rules:
+      - alert: TowerKillSwitchUndelivered
+        expr: max(towerd_revocations_oldest_pending_seconds) > 300
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: A kill-switch change has not reached every runtime.
+          description: >-
+            The oldest revocation or restore still queued has waited
+            {{ $value | humanizeDuration }}. A runtime that has not confirmed it keeps
+            its previous state: check GET /api/revocations/pending for the runtime and
+            its last error.
+          runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#towerkillswitchundelivered

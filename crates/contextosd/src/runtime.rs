@@ -482,6 +482,28 @@ fn read_manifest(path: &std::path::Path) -> Result<CapabilityManifest, String> {
     Ok(manifest)
 }
 
+/// Refuses capabilities whose `timeout_ms` reaches `[server] request_timeout_ms` or
+/// `drain_timeout_ms`. A tool call outlives its request (the caller gets 504 and must
+/// look the outcome up) and, past the drain timeout, outlives a shutdown, leaving an
+/// effect in doubt to reconcile; keep every tool's timeout below both.
+pub fn timeout_refusal(
+    manifests: &[CapabilityManifest],
+    request_timeout_ms: u64,
+    drain_timeout_ms: u64,
+) -> Option<String> {
+    let over: Vec<String> = manifests
+        .iter()
+        .filter(|m| m.timeout_ms >= request_timeout_ms || m.timeout_ms >= drain_timeout_ms)
+        .map(|m| format!("{} ({} ms)", m.capability_id, m.timeout_ms))
+        .collect();
+    (!over.is_empty()).then(|| {
+        format!(
+            "capability timeout_ms must be below [server] request_timeout_ms ({request_timeout_ms}) and drain_timeout_ms ({drain_timeout_ms}), so a caller and a shutdown can wait a tool call out: {}",
+            over.join(", ")
+        )
+    })
+}
+
 /// Startup notes on capabilities. Effectful capabilities whose actions carry no amount,
 /// or name no resource: a task scope's `amount_ceiling` or `resource_ids`, and a task's
 /// `amount_total`, pass them whatever they move. Declare `amount` and

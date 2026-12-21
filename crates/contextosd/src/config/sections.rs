@@ -45,6 +45,23 @@ pub struct ServerConfig {
     /// terminating proxy (see `tls_server`). Unset: plain HTTP behind your proxy.
     #[serde(default)]
     pub tls: Option<crate::tls_server::TlsConfig>,
+    /// Plain HTTP: most connections open at once (at least 1); further clients wait
+    /// to be accepted. With `[server.tls]`, its own `max_connections` applies.
+    #[serde(default = "default_max_connections")]
+    pub max_connections: usize,
+    /// Plain HTTP: seconds a connection may sit with no request in progress, and an
+    /// HTTP/1.1 client may take to send a request's headers, before it is closed (at
+    /// least 1). With `[server.tls]`, its own `header_timeout_secs` applies.
+    #[serde(default = "default_header_timeout")]
+    pub header_timeout_secs: u64,
+}
+
+fn default_max_connections() -> usize {
+    10_000
+}
+
+fn default_header_timeout() -> u64 {
+    30
 }
 
 fn default_max_body() -> usize {

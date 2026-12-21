@@ -37,6 +37,10 @@ pub struct Pending {
     pub target: String,
     pub reason: String,
     pub queued_at: String,
+    /// `queued_at` in Unix seconds, for the oldest-change gauge (0 on items queued
+    /// before it was recorded).
+    #[serde(default)]
+    pub queued_unix: u64,
     pub attempts: u32,
     /// Unix seconds before which it is not retried.
     pub retry_after: u64,
@@ -53,6 +57,17 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
+}
+
+/// Seconds the oldest queued change has waited, 0 when none has a recorded time.
+pub fn oldest_age_seconds(pending: &[Pending]) -> u64 {
+    let now = unix_now();
+    pending
+        .iter()
+        .filter(|p| p.queued_unix > 0)
+        .map(|p| now.saturating_sub(p.queued_unix))
+        .max()
+        .unwrap_or(0)
 }
 
 /// Seconds to wait after `attempts` failures: 5 s doubling to 5 minutes.
@@ -158,6 +173,7 @@ pub async fn settle<S: DocumentStore>(
             target: target.to_owned(),
             reason: reason.to_owned(),
             queued_at: now.to_owned(),
+            queued_unix: unix_now(),
             attempts: u32::from(r["ok"] != true),
             retry_after: unix_now() + backoff(0),
             last_error: r["error"].as_str().unwrap_or_default().to_owned(),

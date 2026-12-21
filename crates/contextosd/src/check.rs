@@ -249,6 +249,13 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
         }
     }
     let manifests = dispatch.as_ref().map(|d| d.manifests.as_slice()).unwrap_or_default();
+    if let Some(refusal) = runtime::timeout_refusal(
+        manifests,
+        config.server.request_timeout_ms,
+        config.server.drain_timeout_ms,
+    ) {
+        return Err(refusal);
+    }
     report.extend(crate::workflow_readiness::report(&config, &packs, manifests)?);
     let unpinned = dispatch
         .as_ref()
@@ -265,12 +272,9 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
     }
 
     report.push(if let Some(kms) = &config.audit.kms {
-        let source = match (&kms.token_env, &kms.token_file) {
-            (Some(var), None) => crate::kms_token::Source::Env(var.clone()),
-            (None, Some(path)) => crate::kms_token::Source::File(path.clone()),
-            _ => return Err("[audit.kms] needs exactly one of token_env and token_file".into()),
-        };
-        source.read().map_err(|e| format!("{e} (the KMS token)"))?;
+        crate::kms::token_source(kms)?
+            .check()
+            .map_err(|e| format!("{e} (the KMS token)"))?;
         format!("audit signing via {} at {} (not contacted)", kms.kind, kms.url)
     } else {
         signer_from_env(&config.audit.signing_seed_env, &config.audit.key_id)?;

@@ -35,7 +35,8 @@ pub struct KmsConfig {
     pub url: String,
     /// The Transit key name (an `ed25519` key).
     pub key_name: String,
-    /// Environment variable holding the Vault token. Name it or `token_file`.
+    /// Environment variable holding the Vault token. Name it, `token_file` or
+    /// `[audit.kms.kubernetes]`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token_env: Option<String>,
     /// A file holding the Vault token, such as a Vault Agent sink: read again every 30
@@ -46,6 +47,9 @@ pub struct KmsConfig {
     /// agent renews it.
     #[serde(default)]
     pub renew_token: bool,
+    /// Log in with the pod's Kubernetes service account instead of a token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kubernetes: Option<crate::kms_token::KubernetesAuth>,
     /// The Transit key version that signs (pinned: a rotation inside Vault does not
     /// silently change what this `key_id` means).
     pub key_version: u64,
@@ -63,6 +67,7 @@ fn default_mount() -> String {
 
 struct VaultTransit {
     http: reqwest::Client,
+    base: String,
     sign_url: String,
     token: Arc<crate::kms_token::Token>,
     key_version: u64,
@@ -75,6 +80,7 @@ impl VaultTransit {
     async fn post(&self, body: &Value) -> Result<reqwest::Response, String> {
         let mut attempt = 0;
         let mut reloaded = false;
+        let kubernetes = self.token.kubernetes().cloned();
         loop {
             attempt += 1;
             let sent = self
@@ -88,6 +94,18 @@ impl VaultTransit {
                 Ok(r) if r.status().is_success() => {
                     crate::store_metrics::kms("signed");
                     return Ok(r);
+                }
+                Ok(r) if r.status() == reqwest::StatusCode::FORBIDDEN && !reloaded && kubernetes.is_some() => {
+                    // The lease may have ended early (revoked, or Vault restarted).
+                    reloaded = true;
+                    let Some(auth) = &kubernetes else { continue };
+                    match crate::kms_token::login(&self.http, &self.base, auth).await {
+                        Ok((token, _)) => self.token.set(token),
+                        Err(error) => {
+                            crate::store_metrics::kms("failed");
+                            return Err(format!("the KMS refused to sign ({}); {error}", r.status()));
+                        }
+                    }
                 }
                 Ok(r) if r.status() == reqwest::StatusCode::FORBIDDEN && !reloaded && self.token.from_file() => {
                     // The agent may have replaced an expired token.
@@ -150,6 +168,17 @@ impl RemoteSigner for VaultTransit {
     }
 }
 
+/// Where `[audit.kms]` takes its token from: exactly one of `token_env`, `token_file`
+/// and `[audit.kms.kubernetes]`.
+pub fn token_source(config: &KmsConfig) -> Result<crate::kms_token::Source, String> {
+    match (&config.token_env, &config.token_file, &config.kubernetes) {
+        (Some(name), None, None) => Ok(crate::kms_token::Source::Env(name.clone())),
+        (None, Some(path), None) => Ok(crate::kms_token::Source::File(path.clone())),
+        (None, None, Some(auth)) => Ok(crate::kms_token::Source::Kubernetes(auth.clone())),
+        _ => Err("[audit.kms] needs exactly one of token_env, token_file and [audit.kms.kubernetes]".into()),
+    }
+}
+
 /// Builds the audit signer for a Vault Transit key: checks the pinned version's public
 /// key against the configured one and returns a signer that signs remotely.
 pub async fn vault_transit_signer(config: &KmsConfig, key_id: &str, development: bool) -> Result<AuditSigner, String> {
@@ -168,12 +197,7 @@ pub async fn vault_transit_signer(config: &KmsConfig, key_id: &str, development:
         .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
         .and_then(|b| ed25519_dalek::VerifyingKey::from_bytes(&b).ok())
         .ok_or_else(|| "[audit.kms] public_key must be a base64url Ed25519 public key".to_owned())?;
-    let source = match (&config.token_env, &config.token_file) {
-        (Some(name), None) => crate::kms_token::Source::Env(name.clone()),
-        (None, Some(path)) => crate::kms_token::Source::File(path.clone()),
-        _ => return Err("[audit.kms] needs exactly one of token_env and token_file".into()),
-    };
-    let token = crate::kms_token::Token::load(source)?;
+    let source = token_source(config)?;
     let http = contextos_adapters::tls::builder()
         .https_only(!development)
         .timeout(Duration::from_secs(10))
@@ -181,6 +205,15 @@ pub async fn vault_transit_signer(config: &KmsConfig, key_id: &str, development:
         .build()
         .map_err(|e| e.to_string())?;
     let base = config.url.trim_end_matches('/');
+    let mut relogin = None;
+    let token = match source {
+        crate::kms_token::Source::Kubernetes(auth) => {
+            let (token, again) = crate::kms_token::login(&http, base, &auth).await?;
+            relogin = again;
+            crate::kms_token::Token::logged_in(auth, token)
+        }
+        source => crate::kms_token::Token::load(source)?,
+    };
     let key: Value = http
         .get(format!("{base}/v1/{}/keys/{}", config.mount, config.key_name))
         .header("X-Vault-Token", token.get())
@@ -208,7 +241,16 @@ pub async fn vault_transit_signer(config: &KmsConfig, key_id: &str, development:
     if token.from_file() {
         tokio::spawn(crate::kms_token::reload_file(Arc::downgrade(&token)));
     }
-    if config.renew_token {
+    if let (Some(auth), Some(first)) = (token.kubernetes(), relogin) {
+        tokio::spawn(crate::kms_token::relogin(
+            http.clone(),
+            base.to_owned(),
+            auth.clone(),
+            Arc::downgrade(&token),
+            first,
+        ));
+    }
+    if config.renew_token && token.kubernetes().is_none() {
         tokio::spawn(crate::kms_token::renew(
             http.clone(),
             base.to_owned(),
@@ -217,6 +259,7 @@ pub async fn vault_transit_signer(config: &KmsConfig, key_id: &str, development:
     }
     let remote = VaultTransit {
         http,
+        base: base.to_owned(),
         sign_url: format!("{base}/v1/{}/sign/{}", config.mount, config.key_name),
         token,
         key_version: config.key_version,

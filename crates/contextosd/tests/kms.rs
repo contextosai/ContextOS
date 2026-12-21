@@ -155,12 +155,36 @@ async fn rotating_vault(
     fail_next: Arc<AtomicUsize>,
 ) -> String {
     let public = STD.encode(key.verifying_key().as_bytes());
+    let logins = Arc::new(AtomicUsize::new(0));
+    let issued = accepted.clone();
     let app = Router::new()
         .route(
             "/v1/transit/keys/{name}",
             get(move || {
                 let public = public.clone();
                 async move { axum::Json(json!({"data": {"type": "ed25519", "keys": {"1": {"public_key": public}}}})) }
+            }),
+        )
+        // Kubernetes auth: the service account token "sa-jwt" with role "contextosd"
+        // gets a fresh client token, which becomes the accepted one.
+        .route(
+            "/v1/auth/kubernetes/login",
+            post(move |axum::Json(body): axum::Json<Value>| {
+                let (issued, logins) = (issued.clone(), logins.clone());
+                async move {
+                    if body != json!({"role": "contextosd", "jwt": "sa-jwt"}) {
+                        return (
+                            axum::http::StatusCode::FORBIDDEN,
+                            axum::Json(json!({"errors": ["denied"]})),
+                        );
+                    }
+                    let token = format!("k8s-{}", logins.fetch_add(1, Ordering::SeqCst));
+                    issued.lock().unwrap().clone_from(&token);
+                    (
+                        axum::http::StatusCode::OK,
+                        axum::Json(json!({"auth": {"client_token": token, "lease_duration": 3600, "renewable": true}})),
+                    )
+                }
             }),
         )
         .route(
@@ -254,5 +278,48 @@ async fn a_replaced_token_file_and_a_brief_outage_do_not_stop_the_audit() {
     config.token_env = Some("PATH".into());
     let refused = vault_transit_signer(&config, "audit-kms", true).await.err().unwrap();
     assert!(refused.contains("exactly one"), "{refused}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test]
+async fn kubernetes_auth_logs_in_and_logs_in_again_when_the_token_is_refused() {
+    let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    let accepted = Arc::new(std::sync::Mutex::new(String::new()));
+    let base = rotating_vault(key.clone(), accepted.clone(), Arc::new(AtomicUsize::new(0))).await;
+    let dir = std::env::temp_dir().join(format!("contextos-kms-k8s-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let jwt = dir.join("token");
+    std::fs::write(&jwt, "sa-jwt\n").unwrap();
+    let mut config = config(&base, &key);
+    config.token_env = None;
+    config.kubernetes = Some(contextosd::kms_token::KubernetesAuth {
+        role: "contextosd".into(),
+        mount: "kubernetes".into(),
+        jwt_file: jwt.to_string_lossy().into_owned(),
+    });
+    let signer = vault_transit_signer(&config, "audit-kms", true).await.unwrap();
+    assert_eq!(*accepted.lock().unwrap(), "k8s-0", "logged in at startup");
+    let log = Arc::new(MemoryLog::new());
+    let writer = AuditWriter::new(log.clone(), signer);
+    writer
+        .append("t", "note", json!({"i": 1}), "2026-10-21T10:00:00Z")
+        .await
+        .unwrap();
+
+    // Vault forgets the token (revoked, or restarted): the refused call logs in again.
+    *accepted.lock().unwrap() = "forgotten".into();
+    writer
+        .append("t", "note", json!({"i": 2}), "2026-10-21T10:00:00Z")
+        .await
+        .unwrap();
+    assert_eq!(*accepted.lock().unwrap(), "k8s-1");
+
+    // A service account Vault does not accept is refused at startup.
+    std::fs::write(&jwt, "another-jwt\n").unwrap();
+    let refused = vault_transit_signer(&config, "audit-kms", true).await.err().unwrap();
+    assert!(refused.contains("Kubernetes login"), "{refused}");
+    let mut keys = KeyRing::new();
+    keys.insert("audit-kms", key.verifying_key());
+    assert_eq!(verify_tenant_chain(log.as_ref(), "t", &keys).await.unwrap(), 2);
     std::fs::remove_dir_all(&dir).ok();
 }

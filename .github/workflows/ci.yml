@@ -418,3 +418,5 @@ jobs:
           tar xzf prometheus.tar.gz --strip-components=1 prometheus-3.5.0.linux-amd64/promtool
           ./promtool check rules deploy/helm/contextosd/files/contextos-rules.yaml
           ./promtool test rules deploy/alerts/contextos-rules.test.yaml
+          ./promtool check rules deploy/alerts/tower-rules.yaml
+          ./promtool test rules deploy/alerts/tower-rules.test.yaml

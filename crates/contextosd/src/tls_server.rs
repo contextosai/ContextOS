@@ -28,7 +28,11 @@
 //! - **Accept failures.** A failed accept (out of file descriptors, for one) pauses
 //!   from 5 milliseconds, doubling up to one second, instead of spinning.
 
+mod accept;
 mod idle;
+mod plain;
+
+pub use plain::{PlainLimits, limits as plain_limits, serve_plain};
 
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
@@ -185,12 +189,12 @@ fn watch(tls: TlsConfig, current: Arc<RwLock<Arc<rustls::ServerConfig>>>) -> Opt
 }
 
 /// HTTP/1.1 with a header-read timeout and HTTP/2 with keepalive, chosen by ALPN.
-fn connection_builder(tls: &TlsConfig) -> auto::Builder<TokioExecutor> {
+fn connection_builder(header_timeout_secs: u64) -> auto::Builder<TokioExecutor> {
     let mut builder = auto::Builder::new(TokioExecutor::new());
     builder
         .http1()
         .timer(TokioTimer::new())
-        .header_read_timeout(Duration::from_secs(tls.header_timeout_secs));
+        .header_read_timeout(Duration::from_secs(header_timeout_secs));
     builder
         .http2()
         .timer(TokioTimer::new())
@@ -209,39 +213,13 @@ pub async fn serve(
     shutdown: impl std::future::Future<Output = ()>,
 ) -> Result<(), String> {
     let current = Arc::new(RwLock::new(server_config(&tls)?));
-    let slots = Arc::new(tokio::sync::Semaphore::new(tls.max_connections));
-    let builder = connection_builder(&tls);
+    let builder = connection_builder(tls.header_timeout_secs);
     let idle_limit = Duration::from_secs(tls.header_timeout_secs);
+    let max_connections = tls.max_connections;
     let watcher_task = watch(tls, current.clone());
     let graceful = hyper_util::server::graceful::GracefulShutdown::new();
     tokio::pin!(shutdown);
-    let mut backoff = ACCEPT_BACKOFF_MIN;
-    loop {
-        // A slot first: at the cap, connections wait in the accept queue.
-        let slot = tokio::select! {
-            slot = slots.clone().acquire_owned() => slot.map_err(|e| e.to_string())?,
-            () = &mut shutdown => break,
-        };
-        let (stream, peer) = tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok(accepted) => {
-                    backoff = ACCEPT_BACKOFF_MIN;
-                    accepted
-                }
-                Err(error) => {
-                    // Out of file descriptors, every accept fails until a connection
-                    // closes: pause rather than spin.
-                    tracing::warn!(%error, pause = ?backoff, "accept failed");
-                    tokio::select! {
-                        () = tokio::time::sleep(backoff) => {}
-                        () = &mut shutdown => break,
-                    }
-                    backoff = (backoff * 2).min(ACCEPT_BACKOFF_MAX);
-                    continue;
-                }
-            },
-            () = &mut shutdown => break,
-        };
+    accept::run(&listener, max_connections, shutdown, |accepted| {
         // The slot only ever holds a whole configuration (see `watch`).
         let config = current
             .read()
@@ -253,6 +231,7 @@ pub async fn serve(
         let builder = builder.clone();
         let watcher = graceful.watcher();
         tokio::spawn(async move {
+            let accept::Accepted { stream, peer, slot } = accepted;
             let _slot = slot;
             let stream = match tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await {
                 Ok(Ok(stream)) => stream,
@@ -281,7 +260,8 @@ pub async fn serve(
                 () = activity.idle(idle_limit) => tracing::debug!(%peer, "closed an idle connection"),
             }
         });
-    }
+    })
+    .await?;
     if let Some(handle) = watcher_task {
         handle.abort();
     }

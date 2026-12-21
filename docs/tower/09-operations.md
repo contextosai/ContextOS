@@ -488,9 +488,10 @@ the number of agents and active guardrails, not with traffic.
 - `GET /metrics` (Prometheus text, no credentials: keep it off the public ingress)
   exports `towerd_http_requests_total{route,status}`,
   `towerd_http_request_duration_seconds{route}`, `towerd_requests_shed_total` and
-  `towerd_revocations_pending`, the kill-switch changes not yet delivered to a runtime.
-  Alert on a `towerd_revocations_pending` above zero for more than a few minutes (a
-  runtime is not getting a revocation), on 5xx rates, and on any shed requests.
+  `towerd_revocations_pending`, the kill-switch changes not yet delivered to a runtime,
+  with `towerd_revocations_oldest_pending_seconds`, how long the oldest has waited.
+  `deploy/alerts/tower-rules.yaml` pages (`TowerKillSwitchUndelivered`) when a change
+  has waited over five minutes; alert also on 5xx rates and on any shed requests.
 - Logs are JSON (`RUST_LOG` filters). Watch for `audit chain failed verification`
   (error), and `startup failed`.
 - The Runtimes page and `GET /api/sources/health` show each source's `state`, `lag`

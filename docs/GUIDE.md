@@ -3584,8 +3584,20 @@ Production refuses runs without `user.role` (see the threat model's residual ris
   Vault refuses the token. Without an agent, set `renew_token = true` with a renewable
   token: the server renews it (`auth/token/renew-self`) at half its remaining TTL,
   which needs the default policy's `auth/token/renew-self` and `lookup-self`. Up to
-  the token's maximum TTL only, so a periodic token suits this better. Signing calls
-  that cannot reach Vault or get a 5xx are tried three times before the append fails.
+  the token's maximum TTL only, so a periodic token suits this better. On Kubernetes
+  without an agent, log in with the pod's service account instead of any token:
+
+  ```toml
+  [audit.kms.kubernetes]
+  role = "contextosd"              # the Vault role bound to the service account
+  # mount = "kubernetes"           # the auth method's path
+  # jwt_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+  ```
+
+  The server logs in at startup (`auth/{mount}/login`), again at two thirds of each
+  lease, and again when Vault refuses the token; it reads the service account token on
+  every login, so a rotated projected token is picked up. Signing calls that cannot
+  reach Vault or get a 5xx are tried three times before the append fails.
 
   Each group commit signs all its entries in one Transit `batch_input` call, and every
   signature is checked against the key's public key before anything is written; a KMS
@@ -3699,7 +3711,15 @@ Production refuses runs without `user.role` (see the threat model's residual ris
   pings. At most `max_connections` are open at once; further clients wait in the
   accept queue rather than being refused. A failed accept (for example, out of file
   descriptors) backs off up to a second instead of spinning. Set the process's file
-  descriptor limit above `max_connections`.
+  descriptor limit above `max_connections`. Plain HTTP (behind a proxy) applies the
+  same connection cap, idle close and header timeout, from `[server] max_connections`
+  and `header_timeout_secs` (same defaults), so a proxy that passes slow clients
+  through cannot exhaust the server.
+
+  A capability's `timeout_ms` must be below `[server] request_timeout_ms` and
+  `drain_timeout_ms`: startup and `--check-config` refuse one that is not, since its
+  call could outlive the request that made it or a shutdown's drain, leaving an effect
+  in doubt.
 - **Image:** `Dockerfile` builds a distroless, non-root image. Releases publish it to
   GHCR for `linux/amd64` and `linux/arm64` (one tag, each architecture built
   natively), signed with cosign (keyless) and with build provenance; verify before

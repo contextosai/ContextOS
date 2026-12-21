@@ -136,12 +136,23 @@ A stdio MCP server the gateway starts and keeps running. The process gets only t
 | `key_name` | string | required | The Transit key name (an `ed25519` key). |
 | `key_version` | integer | required | The Transit key version that signs (pinned: a rotation inside Vault does not silently change what this `key_id` means). |
 | `kind` | string | required | `vault_transit`. |
+| `kubernetes` | table | unset | Log in with the pod's Kubernetes service account instead of a token. |
 | `mount` | string | `"transit"` | Transit mount path (default `transit`). |
 | `public_key` | string | required | The expected Ed25519 public key (base64url, unpadded) of that version. Startup fails if the KMS reports another, so a hijacked endpoint cannot substitute its own. |
 | `renew_token` | boolean | `false` | Renew the token at half its TTL (`auth/token/renew-self`). Leave off when an agent renews it. |
-| `token_env` | string | unset | Environment variable holding the Vault token. Name it or `token_file`. |
+| `token_env` | string | unset | Environment variable holding the Vault token. Name it, `token_file` or `[audit.kms.kubernetes]`. |
 | `token_file` | string | unset | A file holding the Vault token, such as a Vault Agent sink: read again every 30 seconds and whenever Vault refuses the token. |
 | `url` | string | required | Base URL, e.g. `https://vault.internal:8200` (HTTPS outside development). |
+
+#### `[audit.kms.kubernetes]`
+
+`[audit.kms.kubernetes]`: Vault's Kubernetes auth method.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `jwt_file` | string | `"/var/run/secrets/kubernetes.io/serviceaccount/token"` | The service account token file (default: the projected token Kubernetes mounts). |
+| `mount` | string | `"kubernetes"` | The auth method's mount path (default `kubernetes`). |
+| `role` | string | required | The Vault role bound to this service account. |
 
 ### `[[audit.retired_keys]]`
 
@@ -837,8 +848,10 @@ One registered result schema.
 |---|---|---|---|
 | `allowed_origins` | array of string | `[]` | Browser origins, besides `public_url`'s, that may call the MCP endpoint. |
 | `drain_timeout_ms` | integer | `25000` | On shutdown, how long to wait for tool calls already sent to finish and record their outcome. A tool call is never cancelled with its request; keep this below the orchestrator's termination grace period. |
+| `header_timeout_secs` | integer | `30` | Plain HTTP: seconds a connection may sit with no request in progress, and an HTTP/1.1 client may take to send a request's headers, before it is closed (at least 1). With `[server.tls]`, its own `header_timeout_secs` applies. |
 | `listen` | string | required | Socket address to listen on, such as `0.0.0.0:8080`. |
 | `max_body_bytes` | integer | `4194304` | Largest request body accepted, in bytes. |
+| `max_connections` | integer | `10000` | Plain HTTP: most connections open at once (at least 1); further clients wait to be accepted. With `[server.tls]`, its own `max_connections` applies. |
 | `mode` | `"production"` \| `"development"` | `"production"` | `production` refuses development-only conveniences and warns about weak settings. |
 | `public_url` | string | unset | The URL clients reach this server at, for OAuth protected resource metadata (see `protected_resource`). Unset: no metadata is published. |
 | `request_timeout_ms` | integer | `15000` | Time a request may take before the server answers 504. |
