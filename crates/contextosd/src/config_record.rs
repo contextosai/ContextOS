@@ -98,6 +98,18 @@ where
     }
 }
 
+/// The tenants the deployment serves: those its packs and API keys name.
+pub(crate) fn tenants<S, L>(state: &crate::app::AppState<S, L>) -> BTreeSet<String> {
+    let mut tenants: BTreeSet<String> = state.packs.snapshot().values().map(|p| p.tenant_id.clone()).collect();
+    let keys = state.running.effective["api_keys"].as_array();
+    tenants.extend(
+        keys.into_iter()
+            .flatten()
+            .filter_map(|k| k["tenant_id"].as_str().map(str::to_owned)),
+    );
+    tenants
+}
+
 /// Records the running configuration at startup for every tenant the deployment serves:
 /// those its packs and API keys name.
 pub async fn record_startup<S, L>(state: &crate::app::AppState<S, L>) -> Result<bool, String>
@@ -105,12 +117,7 @@ where
     S: DocumentStore + 'static,
     L: AppendLog + 'static,
 {
-    let mut tenants: BTreeSet<String> = state.packs.snapshot().values().map(|p| p.tenant_id.clone()).collect();
-    let keys = state.running.effective["api_keys"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    tenants.extend(keys.iter().filter_map(|k| k["tenant_id"].as_str().map(str::to_owned)));
+    let tenants = tenants(state);
     let now = crate::pack_registry::now(state);
     record(state.store.as_ref(), &state.audit, &state.running, &tenants, &now).await
 }

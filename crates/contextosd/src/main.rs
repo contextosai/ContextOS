@@ -51,6 +51,10 @@ where
         Ok(false) => {}
         Err(e) => fail(format!("could not record the configuration in the audit chain: {e}")),
     }
+    // Tenants' guard documents decide from the first call, never the file alone.
+    contextosd::guard_documents::reload::refresh(state)
+        .await
+        .unwrap_or_else(|e| fail(format!("could not read guard documents: {e}")));
 }
 
 #[tokio::main]
@@ -173,6 +177,13 @@ async fn main() {
         tracing::warn!("{note}");
     }
     let manifests = dispatch.as_ref().map(|d| d.manifests.as_slice()).unwrap_or_default();
+    if let Some(refusal) = contextosd::runtime::timeout_refusal(
+        manifests,
+        config.server.request_timeout_ms,
+        config.server.drain_timeout_ms,
+    ) {
+        fail(refusal);
+    }
     for note in contextosd::workflow_readiness::enforce(&config, &packs, manifests).unwrap_or_else(|e| fail(e)) {
         tracing::warn!("{note}");
     }
@@ -283,8 +294,10 @@ async fn main() {
             .unwrap_or_else(|e| fail(e));
     } else {
         tracing::info!(listen = %config.server.listen, "contextosd listening");
-        axum::serve(listener, app)
-            .with_graceful_shutdown(shutdown)
+        let limits =
+            contextosd::tls_server::plain_limits(config.server.max_connections, config.server.header_timeout_secs)
+                .unwrap_or_else(|e| fail(e));
+        contextosd::tls_server::serve_plain(listener, app, limits, shutdown)
             .await
             .unwrap_or_else(|e| fail(e));
     }

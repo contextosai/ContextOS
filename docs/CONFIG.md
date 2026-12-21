@@ -22,6 +22,7 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `evidence_issuers` | array of tables | `[]` | Services trusted to vouch for gated evidence (see `evidence_issuers`). |
 | `evidence_subjects` | array of tables | `[]` | What each gated requirement's evidence must be about (see `evidence_subjects`). |
 | `guarantees` | array of tables | `[]` | Trusted business-resource limits shared by unrelated agent runs. |
+| `guard_reload_secs` | integer | `5` | How often each replica reads tenants' guard documents for changes another replica made (see `guard_documents`); 0 applies them only at startup and on this replica's own changes. |
 | `guards` | table | see below | Runtime guards on agent behaviour. |
 | `identity` | table | unset | Agent trust domain and the gateway's own principal; defaults suit one deployment. |
 | `kill_switch` | table | see below | Who may use the runtime-wide kill switch. |
@@ -39,6 +40,7 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `result_schemas` | array of tables | `[]` | Schemas delegated runs' results must meet, by the `output_schema_ref` a delegation names: `[[result_schemas]] ref = "schema://…", path = "…json"`. |
 | `retention` | table | see below | Retention of runs' personal content (see `retention`); off by default. |
 | `retired_capabilities` | array of string | `[]` | Manifests of versions `capabilities` replaced, kept while operations claimed under them may still need reconciliation or attestation. Never dispatched. |
+| `roles` | array of tables | unset | Named sets of scopes that keys and OIDC claim values bind (see `roles`). |
 | `server` | table | required | The listener, request limits and mode. |
 | `store` | table | required | Where runs, ledgers and the audit chain are kept. |
 | `support` | table | required | What this deployment declares it implements (`RuntimeSupportDeclaration`). |
@@ -77,11 +79,15 @@ OAuth 2.0 client credentials for one adapter's provider.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `client_id` | string | required | OAuth client id. |
-| `client_secret_env` | string | required | Environment variable holding the client secret. |
+| `audience` | string | unset | `token_exchange`: the `audience` to ask for, when the server uses it. |
+| `client_id` | string | `""` | OAuth client id. A token exchange may leave it and `client_secret_env` out when the subject token alone authenticates the gateway. |
+| `client_secret_env` | string | unset | Environment variable holding the client secret. |
+| `grant` | `"client_credentials"` \| `"token_exchange"` | `"client_credentials"` | `client_credentials` (default), or `token_exchange` (RFC 8693): trade the workload token in `subject_token_file` for the provider's token. |
 | `refresh_before_seconds` | integer | `60` | Replace a cached token this long before it expires. |
 | `resource` | string | unset | RFC 8707 resource the token is for; defaults to the adapter's endpoint. |
 | `scope` | string | unset | Scope to request, if the server needs one. |
+| `subject_token_file` | string | unset | `token_exchange`: the file holding the gateway's subject token, such as a projected service account token, read on every exchange. |
+| `subject_token_type` | string | `"urn:ietf:params:oauth:token-type:jwt"` | `token_exchange`: the subject token's type. |
 | `token_url` | string | required | Token endpoint of the authorization server. |
 
 ### `[[adapters.routes]]`
@@ -113,11 +119,13 @@ A stdio MCP server the gateway starts and keeps running. The process gets only t
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `agent_ids` | array of string | unset | The agent ids this key is issued for (see `agent_binding`). |
+| `deployment_roles` | array of string | unset | Roles bound deployment-wide: their scopes, and the principal is a platform operator for every tenant (global kill switch, quarantine release). Must include a role with `control`. |
 | `expires_at` | string | unset | RFC 3339 time after which the key no longer authenticates. |
 | `key_id` | string | unset | How listings, revocations and audit records name the key (unique). |
 | `key_sha256` | string | required | `sha256:<hex>` of the raw key. |
 | `principal_id` | string | required | Principal the key authenticates. |
-| `scopes` | array of string | required | API scopes granted, such as `admit`, `dispatch` or `audit:read`. |
+| `roles` | array of string | unset | Roles bound in the key's tenant (see `roles`): built-in such as `agent_runtime`, `operator`, `auditor`, `config_admin`, `approver`, `evaluator`, or `[[roles]]`. Their scopes add to `scopes`. |
+| `scopes` | array of string | `[]` | API scopes granted, such as `admit`, `dispatch` or `audit:read`. |
 | `tenant_id` | string | required | Tenant the key acts in. |
 
 ## `[audit]`
@@ -136,12 +144,23 @@ A stdio MCP server the gateway starts and keeps running. The process gets only t
 | `key_name` | string | required | The Transit key name (an `ed25519` key). |
 | `key_version` | integer | required | The Transit key version that signs (pinned: a rotation inside Vault does not silently change what this `key_id` means). |
 | `kind` | string | required | `vault_transit`. |
+| `kubernetes` | table | unset | Log in with the pod's Kubernetes service account instead of a token. |
 | `mount` | string | `"transit"` | Transit mount path (default `transit`). |
 | `public_key` | string | required | The expected Ed25519 public key (base64url, unpadded) of that version. Startup fails if the KMS reports another, so a hijacked endpoint cannot substitute its own. |
 | `renew_token` | boolean | `false` | Renew the token at half its TTL (`auth/token/renew-self`). Leave off when an agent renews it. |
-| `token_env` | string | unset | Environment variable holding the Vault token. Name it or `token_file`. |
+| `token_env` | string | unset | Environment variable holding the Vault token. Name it, `token_file` or `[audit.kms.kubernetes]`. |
 | `token_file` | string | unset | A file holding the Vault token, such as a Vault Agent sink: read again every 30 seconds and whenever Vault refuses the token. |
 | `url` | string | required | Base URL, e.g. `https://vault.internal:8200` (HTTPS outside development). |
+
+#### `[audit.kms.kubernetes]`
+
+`[audit.kms.kubernetes]`: Vault's Kubernetes auth method.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `jwt_file` | string | `"/var/run/secrets/kubernetes.io/serviceaccount/token"` | The service account token file (default: the projected token Kubernetes mounts). |
+| `mount` | string | `"kubernetes"` | The auth method's mount path (default `kubernetes`). |
+| `role` | string | required | The Vault role bound to this service account. |
 
 ### `[[audit.retired_keys]]`
 
@@ -158,10 +177,12 @@ A stdio MCP server the gateway starts and keeps running. The process gets only t
 | `destination` | string | required | `directory` or `s3`. |
 | `directory` | string | unset | For `directory`: where segments are written (a mounted volume). |
 | `interval_ms` | integer | `30000` | How often the leader looks for entries to seal. |
-| `prefix` | string | `"contextos/audit/"` | Prefix of every object name; empty, or ending in `/`. |
+| `keep_days` | integer | `183` | Days an entry stays in the store at least, archived or not (183 at least outside development). |
+| `prefix` | string | unset | Prefix of every object name; empty, or ending in `/` (default `contextos/audit/`; Tower's journal: `contextos/tower-journal/`). |
 | `s3` | table | unset | For `s3`. |
 | `seal_after_minutes` | integer | `60` | Seal a shorter segment once its oldest entry is this old. |
 | `segment_entries` | integer | `10000` | Entries per segment at most. |
+| `trim_after_archive` | boolean | `false` | Remove entries from the store once their segment is archived, read back and matched, and they are older than `keep_days`. |
 
 ### `[audit_archive.s3]`
 
@@ -662,10 +683,13 @@ A stable MCP endpoint, `/v1/mcp/{id}`, whose sessions each admit a run.
 | `algorithms` | array of string | `["RS256","ES256"]` | Accepted signature algorithms (asymmetric only). |
 | `audience` | string | required | Required `aud` value. |
 | `delegation` | table | unset | Accept RFC 8693 delegated tokens: the caller is the actor, acting for a user. |
+| `deployment_role_map` | table of any | unset | Maps a `role_claim` value to roles bound deployment-wide (each must include a role with `control`). |
 | `issuer` | string | required | Exact `iss` value. |
 | `jwks_url` | string | unset | HTTPS URL of the issuer's JWKS (HTTP is allowed only in development mode). Unset: discovered from the issuer's OpenID Provider Metadata. |
 | `leeway_seconds` | integer | `60` | Clock skew tolerated on `exp` and `nbf`. |
 | `refresh_seconds` | integer | `300` | How often the JWKS is fetched again. |
+| `role_claim` | string | unset | Claim path whose values (groups or IdP roles) `role_map` and `deployment_role_map` read (see `oidc_roles`). |
+| `role_map` | table of any | unset | Maps a `role_claim` value to roles bound in the token's tenant. |
 | `scope_claim` | string | `"scope"` | Space-separated string or array of scopes. |
 | `tenant_claim` | string | `"tenant_id"` | Claim path naming the tenant: a string, an array or an object keyed by name (Keycloak's `organization`). It must name exactly one of `tenants`. |
 | `tenant_map` | table of any | see below | Maps `tenant_claim` values (for example Keycloak organization aliases) to tenant ids. Empty: the claim value itself is the tenant id. |
@@ -831,14 +855,25 @@ One registered result schema.
 | `run_content_days` | integer | unset | Erase a run's personal content this many days after admission; unset keeps it. |
 | `sweep_interval_ms` | integer | `60000` | How often the erasure sweep runs. |
 
+## `[[roles]]`
+
+`[[roles]]`: a named set of scopes.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `name` | string | required | The role's name, as keys and identity-provider mappings reference it. Must not be a built-in role's name. |
+| `scopes` | array of string | required | The scopes it grants. |
+
 ## `[server]`
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `allowed_origins` | array of string | `[]` | Browser origins, besides `public_url`'s, that may call the MCP endpoint. |
 | `drain_timeout_ms` | integer | `25000` | On shutdown, how long to wait for tool calls already sent to finish and record their outcome. A tool call is never cancelled with its request; keep this below the orchestrator's termination grace period. |
+| `header_timeout_secs` | integer | `30` | Plain HTTP: seconds a connection may sit with no request in progress, and an HTTP/1.1 client may take to send a request's headers, before it is closed (at least 1). With `[server.tls]`, its own `header_timeout_secs` applies. |
 | `listen` | string | required | Socket address to listen on, such as `0.0.0.0:8080`. |
 | `max_body_bytes` | integer | `4194304` | Largest request body accepted, in bytes. |
+| `max_connections` | integer | `10000` | Plain HTTP: most connections open at once (at least 1); further clients wait to be accepted. With `[server.tls]`, its own `max_connections` applies. |
 | `mode` | `"production"` \| `"development"` | `"production"` | `production` refuses development-only conveniences and warns about weak settings. |
 | `public_url` | string | unset | The URL clients reach this server at, for OAuth protected resource metadata (see `protected_resource`). Unset: no metadata is published. |
 | `request_timeout_ms` | integer | `15000` | Time a request may take before the server answers 504. |

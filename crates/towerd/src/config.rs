@@ -39,6 +39,15 @@ pub struct Config {
     /// Tower as the runtimes' approval service (see [`crate::approval_service`]).
     #[serde(default)]
     pub approval_service: Option<crate::approval_service::ApprovalServiceConfig>,
+    /// Tower as the runtimes' authority service (see [`crate::authority_service`]).
+    #[serde(default)]
+    pub authority_service: Option<crate::authority_service::AuthorityServiceConfig>,
+    /// Tower as the runtimes' constraints service (see [`crate::constraints_service`]).
+    #[serde(default)]
+    pub constraints_service: Option<crate::constraints_service::ConstraintsServiceConfig>,
+    /// Long-term archive of the journal in signed segments (see [`crate::journal_archive`]).
+    #[serde(default)]
+    pub journal_archive: Option<contextos_adapters::archive::ArchiveConfig>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -530,10 +539,16 @@ impl Config {
         if let Some(sso) = &self.sso {
             sso.validate(self.server.development).map_err(ConfigError::Invalid)?;
         }
+        if let Some(archive) = &self.journal_archive {
+            archive
+                .check("journal_archive", self.server.development)
+                .map_err(ConfigError::Invalid)?;
+        }
         if let Some(approvals) = &self.approval_service {
             approvals.check().map_err(ConfigError::Invalid)?;
             crate::approval_channels::check(approvals, self.server.development).map_err(ConfigError::Invalid)?;
         }
+        crate::authority_service::check_services(self).map_err(ConfigError::Invalid)?;
         if !matches!(self.intelligence.provider.as_str(), "anthropic" | "off") {
             return Err(ConfigError::Invalid(
                 "[intelligence] provider must be anthropic or off".into(),

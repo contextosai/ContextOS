@@ -6,7 +6,7 @@ pub mod api_keys;
 pub mod app;
 pub mod attest;
 pub mod audit_archive;
-pub mod audit_archive_store;
+pub use contextos_adapters::archive_store as audit_archive_store;
 pub mod audit_sink_formats;
 pub mod audit_sinks;
 pub mod auth;
@@ -31,6 +31,7 @@ pub mod ext_authz;
 pub mod feedback;
 pub mod findings;
 pub mod governance_sweep;
+pub mod guard_documents;
 pub mod guards;
 pub mod http;
 pub mod in_flight;
@@ -50,6 +51,7 @@ pub mod notifications;
 pub mod oidc;
 pub mod oidc_claims;
 pub mod oidc_delegation;
+pub mod oidc_roles;
 pub mod outcome_witness;
 pub mod pack_binding;
 pub mod pack_intents;
@@ -60,6 +62,7 @@ pub mod quarantine_api;
 pub mod reconcile;
 pub mod release_evaluations_api;
 pub mod retention;
+pub mod roles;
 pub mod rollout;
 pub mod runtime;
 pub mod store_metrics;
@@ -267,10 +270,15 @@ where
         outcome_witness::check(&gateway.outcome_contracts(), &config.evidence_issuers)?;
     }
     let development = config.server.mode == config::Mode::Development;
+    let roles = config.role_table().map_err(|e| e.to_string())?;
     let issuers = config
         .oidc
         .iter()
-        .map(|c| oidc::OidcIssuer::new(c.clone(), development).map(Arc::new))
+        .map(|c| {
+            oidc::OidcIssuer::new(c.clone(), development)
+                .and_then(|i| i.with_roles(roles.clone()))
+                .map(Arc::new)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let limits = Arc::new(limits::Limiter::new(config.limits.clone()));
     let metrics = Arc::new(metrics::Metrics::default());
@@ -293,14 +301,24 @@ where
         ));
         if let Some(archive) = &config.audit_archive {
             let destination = archive.destination(&|k| std::env::var(k).ok(), development)?;
+            // Entries leave the store only once every sink and webhook delivered them.
+            let mut deliveries: Vec<String> = config
+                .audit_sinks
+                .iter()
+                .map(|s| format!("audit_sink:{}", s.id))
+                .collect();
+            if gateway.is_some() {
+                deliveries.extend(config.notifications.iter().map(|w| format!("webhook:{}", w.id)));
+            }
             runtime.spawn(audit_archive::run(
-                audit_archive::Archiver::new(
+                audit_archive::archiver(
                     store.clone(),
                     audit.clone(),
                     metrics.clone(),
                     destination,
                     archive.clone(),
                     packs.iter().map(|(_, p)| p.tenant_id.clone()).collect(),
+                    deliveries,
                 ),
                 leader.clone(),
             ));
@@ -350,7 +368,7 @@ where
         store,
         audit,
         audit_keys: keys,
-        auth: auth::Authenticator::new(&config.api_keys).with_issuers(issuers),
+        auth: auth::Authenticator::new(&config.api_keys, &roles).with_issuers(issuers),
         metrics,
         packs: pack_registry::PackRegistry::new(packs, pack_registry::PackSources::of(config)),
         support: support_declaration(config),
@@ -391,12 +409,23 @@ where
         ),
         in_flight: Arc::default(),
         leader,
+        guard_documents: Arc::new(guard_documents::GuardRuntime::new(guard_documents::Baseline::of(
+            config,
+        ))),
     });
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         runtime.spawn(api_keys::run(Arc::downgrade(&state)));
     }
     for warning in api_keys::expiry_warnings(&config.api_keys) {
         tracing::warn!("{warning}");
+    }
+    if config.guard_reload_secs > 0
+        && let Ok(runtime) = tokio::runtime::Handle::try_current()
+    {
+        runtime.spawn(guard_documents::reload::run(
+            Arc::downgrade(&state),
+            std::time::Duration::from_secs(config.guard_reload_secs),
+        ));
     }
     if config.pack_reload_secs > 0
         && let Ok(runtime) = tokio::runtime::Handle::try_current()

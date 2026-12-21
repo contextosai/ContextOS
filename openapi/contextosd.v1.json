@@ -468,7 +468,7 @@
     "/v1/audit/entries": {
       "get": {
         "operationId": "audit_entries",
-        "summary": "Page the tenant's signed audit chain out",
+        "summary": "Page the tenant's signed audit chain out; `410 audit_trimmed` for entries archived and trimmed from the store, with the anchor in `detail`",
         "parameters": [
           {
             "name": "from",
@@ -510,6 +510,9 @@
             "$ref": "#/components/responses/Error"
           },
           "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "410": {
             "$ref": "#/components/responses/Error"
           },
           "422": {
@@ -4052,7 +4055,22 @@
                             "type": "array",
                             "items": {
                               "type": "string"
-                            }
+                            },
+                            "description": "Effective scopes: listed on the key and granted by its roles"
+                          },
+                          "roles": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Roles bound in the key's tenant"
+                          },
+                          "deployment_roles": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Roles bound deployment-wide"
                           },
                           "expires_at": {
                             "type": [
@@ -4265,6 +4283,902 @@
             "$ref": "#/components/responses/Error"
           },
           "429": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
+    "/v1/guards": {
+      "get": {
+        "operationId": "guard_documents_status",
+        "summary": "The tenant's guard documents",
+        "description": "The head (latest version number, the active and staged versions, the last 50 changes) and what this replica applies: its active and staged versions, or why it refuses the tenant's calls.",
+        "responses": {
+          "200": {
+            "description": "Head and this replica's view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          },
+          {
+            "bearer": [
+              "audit:read"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config|audit:read"
+      }
+    },
+    "/v1/guards/versions": {
+      "get": {
+        "operationId": "list_guard_versions",
+        "summary": "Guard document versions, newest first",
+        "description": "Each version with its `state`: `active`, `staged`, or its review status (`draft`, `proposed`, `approved`, `rejected`).",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from `next_cursor`"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of versions and `next_cursor`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          },
+          {
+            "bearer": [
+              "audit:read"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config|audit:read"
+      },
+      "post": {
+        "operationId": "draft_guard_version",
+        "summary": "Draft a guard document version",
+        "description": "Sets some of `identical_tool_calls`, `refuse_repeated_effects`, `secret_scan`, `environments`, `risk_tiers` and `change_windows` for the caller's tenant; unset fields keep the configuration file's values and `null` switches `environments` or `risk_tiers` off. The merged guards pass the startup checks and name only configured capabilities. Its parent is the version active now. Audited (`guards_drafted`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "guards"
+                ],
+                "properties": {
+                  "guards": {
+                    "type": "object"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The drafted version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
+    "/v1/guards/versions/{version}": {
+      "get": {
+        "operationId": "get_guard_version",
+        "summary": "One guard document version",
+        "description": "Its content, digest, parent, author, review trail and `state`.",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Guard document version number"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          },
+          {
+            "bearer": [
+              "audit:read"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config|audit:read"
+      }
+    },
+    "/v1/guards/versions/{version}/propose": {
+      "post": {
+        "operationId": "propose_guard_version",
+        "summary": "Propose a drafted version for approval",
+        "description": "Audited (`guards_proposed`).",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Guard document version number"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
+    "/v1/guards/versions/{version}/approve": {
+      "post": {
+        "operationId": "approve_guard_version",
+        "summary": "Approve a proposed version",
+        "description": "By a `config` principal who neither drafted nor proposed it (`403 two_person_rule` otherwise); re-checked against the running configuration. Audited (`guards_approved`).",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Guard document version number"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
+    "/v1/guards/versions/{version}/reject": {
+      "post": {
+        "operationId": "reject_guard_version",
+        "summary": "Reject a draft or proposed version",
+        "description": "Audited (`guards_rejected`).",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Guard document version number"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
+    "/v1/guards/versions/{version}/stage": {
+      "post": {
+        "operationId": "stage_guard_version",
+        "summary": "Stage an approved version",
+        "description": "Decides the runs of a sticky share (`percent`, by tenant and root run) and of named `agents`; or, with `shadow`, decides nothing and audits `guard_shadow_diff` on every call where it would differ from the active guards. Replaces any staged version. Audited (`guards_staged`).",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Guard document version number"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100
+                  },
+                  "agents": {
+                    "type": "array",
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "shadow": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The head",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
+    "/v1/guards/versions/{version}/activate": {
+      "post": {
+        "operationId": "activate_guard_version",
+        "summary": "Activate an approved version",
+        "description": "Every replica applies it within `guard_reload_secs` (this one at once). Audited (`guards_activated`) with the changes from the previous version, each classified `tightens`, `loosens` or `changes`.",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Guard document version number"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The head, the changes and the loosening paths",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
+    "/v1/guards/versions/{version}/simulate": {
+      "post": {
+        "operationId": "simulate_guard_version",
+        "summary": "Re-decide recorded calls under a version",
+        "description": "Reads the tenant's audit chain from `from` (at most 5000 entries) and re-decides each recorded call's risk-tier and change-window guards at the time it was made, under the active guards and under the version. Lists the calls that would change, the settings that differ, and the guards compared as settings only (`not_replayed`). Decides and records nothing.",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Guard document version number"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [],
+                "properties": {
+                  "from": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The calls that would change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "501": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          },
+          {
+            "bearer": [
+              "audit:read"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config|audit:read"
+      }
+    },
+    "/v1/guards/unstage": {
+      "post": {
+        "operationId": "unstage_guard_version",
+        "summary": "Withdraw the staged version",
+        "description": "Audited (`guards_unstaged`).",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "reason"
+                ],
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The head",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "config"
+            ]
+          }
+        ],
+        "x-contextos-scope": "config"
+      }
+    },
+    "/v1/guards/rollback": {
+      "post": {
+        "operationId": "rollback_guard_version",
+        "summary": "Roll back to an earlier approved version",
+        "description": "Or, with `to_version` 0, to the configuration file alone. Audited (`guards_rolled_back`) with the changes.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "to_version",
+                  "reason"
+                ],
+                "properties": {
+                  "to_version": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The head, the changes and the loosening paths",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
             "$ref": "#/components/responses/Error"
           }
         },
@@ -8747,11 +9661,17 @@
           "waiting",
           "segments",
           "last_sealed_at",
-          "writing"
+          "writing",
+          "trimmed_through"
         ],
         "properties": {
           "tenant_id": {
             "type": "string"
+          },
+          "trimmed_through": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The last sequence archived and trimmed from the store (0: none)"
           },
           "archived_through": {
             "type": "integer",
@@ -8809,7 +9729,8 @@
             "additionalProperties": false,
             "required": [
               "verified",
-              "entries"
+              "entries",
+              "trimmed_through"
             ],
             "properties": {
               "verified": {
@@ -8818,6 +9739,11 @@
               "entries": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "trimmed_through": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "The chain verifies from this archived entry, kept as the store's anchor (0: from genesis)"
               }
             }
           },
@@ -9785,7 +10711,19 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "Effective scopes: granted directly and through roles"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Roles bound to the credential, tenant-bound then deployment-wide"
+              },
+              "deployment_wide": {
+                "type": "boolean",
+                "description": "Bound to a deployment-wide role: the global kill switch and quarantine release accept the caller"
               }
             }
           },

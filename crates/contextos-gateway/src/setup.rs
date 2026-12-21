@@ -1,8 +1,8 @@
 //! Gateway configuration, capabilities and provider registration.
 use super::{
     Adapter, AppendLog, Arc, AuditWriter, CapabilityManifest, DocumentStore, Gateway, GatewayError, HashMap,
-    ManifestError, Ports, Value, change_windows, circuit_breakers, content_scan, environment_guard, guard_policy,
-    information_flow, json, result_screening, risk_tiers, step_up, upstream_drift,
+    ManifestError, Ports, Value, change_windows, circuit_breakers, content_scan, environment_guard, guard_documents,
+    guard_policy, information_flow, json, result_screening, risk_tiers, step_up, upstream_drift,
 };
 
 impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
@@ -17,22 +17,18 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             schemas: HashMap::new(),
             output_schemas: HashMap::new(),
             result_schemas: HashMap::new(),
-            loop_limit: None,
-            refuse_repeated_effects: false,
             model_call_floor: 0,
             completion_floor: None,
             require_result_schemas: false,
             shared_guarantees: Vec::new(),
+            guards: Arc::default(),
+            guard_documents: guard_documents::GuardDocuments::default(),
             drift: upstream_drift::DriftState::default(),
             quarantine_drifted: true,
             result_screening: None,
-            secret_scan: content_scan::SecretScan::default(),
             resource_identity: None,
             approval_step_up: None,
             information_flow: None,
-            environments: None,
-            risk_tiers: None,
-            change_windows: Vec::new(),
             subject_pointers: Vec::new(),
             subject_key: None,
             break_glass: None,
@@ -45,15 +41,15 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         }
     }
 
-    /// The runtime guards' policy reference runs admitted now pin (see
-    /// [`guard_policy`]); `None` while no runtime guard is on.
-    pub fn guard_policy_ref(&self) -> Option<Value> {
-        guard_policy::guard_policy_ref(&json!({
-            "information_flow": self.information_flow,
-            "action_monitor": self.action_monitor.as_ref().map(|(_, policy)| policy),
-            "risk_tiers": self.risk_tiers,
-            "change_windows": (!self.change_windows.is_empty()).then_some(&self.change_windows),
-        }))
+    /// The runtime guards' policy reference `admission`'s run pins (see
+    /// [`guard_policy`]): under the guards that decide its calls (see
+    /// [`guard_documents`]); `None` while no runtime guard is on.
+    pub fn guard_policy_ref(&self, admission: &crate::RunAdmission) -> Option<Value> {
+        let resolved = self.resolve_guards(admission);
+        let mut guards = guard_documents::policy_json(&resolved.guards);
+        guards["information_flow"] = json!(self.information_flow);
+        guards["action_monitor"] = json!(self.action_monitor.as_ref().map(|(_, policy)| policy));
+        guard_policy::guard_policy_ref(&guards)
     }
 
     /// Counts and refuses calls by `rules` (see [`circuit_breakers`]).
@@ -70,17 +66,17 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
     /// Refuses (or, observing, audits) calls aimed at another environment than the one
     /// `policy` names (see [`environment_guard`]).
     pub fn set_environments(&mut self, policy: Option<environment_guard::EnvironmentPolicy>) {
-        self.environments = policy;
+        Arc::make_mut(&mut self.guards).environments = policy;
     }
 
     /// Refuses, or asks approval for, calls inside `windows` (see [`change_windows`]).
     pub fn set_change_windows(&mut self, windows: Vec<change_windows::ChangeWindow>) {
-        self.change_windows = windows;
+        Arc::make_mut(&mut self.guards).change_windows = windows;
     }
 
     /// Applies what each capability's risk tier needs (see [`risk_tiers`]).
     pub fn set_risk_tiers(&mut self, policy: Option<risk_tiers::TierPolicy>) {
-        self.risk_tiers = policy;
+        Arc::make_mut(&mut self.guards).risk_tiers = policy;
     }
 
     /// Requires approvers' step-up for the approvals `policy` covers (see [`step_up`]).
@@ -96,13 +92,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
 
     /// Sets the built-in secret scanning of arguments and results (see [`content_scan`]).
     pub fn set_secret_scan(&mut self, scan: content_scan::SecretScan) {
-        self.secret_scan = scan;
+        Arc::make_mut(&mut self.guards).secret_scan = scan;
     }
 
     /// Enables the loop guard: after `limit` identical tool calls in a run, the next is
     /// refused with `loop_detected` (see [`loop_guard`]).
     pub fn set_loop_limit(&mut self, limit: Option<u64>) {
-        self.loop_limit = limit;
+        Arc::make_mut(&mut self.guards).loop_limit = limit;
     }
 
     /// Refuses a new operation (a new operation key) whose effect is identical to one
@@ -110,7 +106,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
     /// arguments, `effect_repeated`. Capabilities whose manifest is `repeatable` are
     /// exempt (see [`loop_guard`]).
     pub fn set_refuse_repeated_effects(&mut self, refuse: bool) {
-        self.refuse_repeated_effects = refuse;
+        Arc::make_mut(&mut self.guards).refuse_repeated_effects = refuse;
     }
 
     /// Sets the tokens every model-call reservation covers at least (see

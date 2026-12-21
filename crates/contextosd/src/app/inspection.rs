@@ -53,6 +53,30 @@ pub(super) async fn audit_entries<S, L: AppendLog>(
 ) -> ApiResult {
     let caller = authorize(&state, &headers, Some("audit:read"))?;
     let limit = query.limit.clamp(1, 1000);
+    let unavailable = |_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "store_unavailable",
+            "The store is unavailable.",
+        )
+    };
+    // Entries trimmed after archiving are read from the archive, never silently skipped.
+    if let Some(anchor) = state.audit.log().anchor(&caller.tenant_id).await.map_err(unavailable)?
+        && query.from <= anchor.row.sequence
+    {
+        let reference: Value = serde_json::from_str(&anchor.reference).unwrap_or(Value::Null);
+        return Err(ApiError::new(
+            StatusCode::GONE,
+            "audit_trimmed",
+            format!(
+                "Entries through {} are archived and trimmed from the store; read them from the archive, or page from {}.",
+                anchor.row.sequence,
+                anchor.row.sequence + 1
+            ),
+        )
+        .with_detail(json!({"trimmed_through": anchor.row.sequence, "anchor": anchor.row.body,
+            "archive": reference})));
+    }
     let rows = state
         .audit
         .log()
@@ -101,8 +125,8 @@ where
         .map(|(r, _)| r)
         .collect();
     let mut body = state.deployment.clone();
-    body["caller"] =
-        json!({"tenant_id": caller.tenant_id, "principal_id": caller.principal_id, "scopes": caller.scopes});
+    body["caller"] = json!({"tenant_id": caller.tenant_id, "principal_id": caller.principal_id, "scopes": caller.scopes,
+            "roles": caller.roles, "deployment_wide": caller.deployment_wide});
     body["packs"] = json!(packs);
     body["replicas"] = json!(state.limits.replicas());
     // Quarantined upstream tools, for consoles (Tower raises `tool_quarantined`).

@@ -216,8 +216,12 @@ async fn an_oauth_adapter_needs_its_secret_and_no_fixed_token() {
     let (mut config, _) = world_setup(&ALL_CONTROLS).await;
     config.adapters[0].oauth = Some(contextosd::config::OAuthClientConfig {
         token_url: "https://idp.internal.example/oauth/token".into(),
+        grant: contextosd::config::OAuthGrant::ClientCredentials,
         client_id: "contextos-gateway".into(),
-        client_secret_env: "CONTEXTOS_TEST_UNSET_OAUTH_SECRET".into(),
+        client_secret_env: Some("CONTEXTOS_TEST_UNSET_OAUTH_SECRET".into()),
+        subject_token_file: None,
+        subject_token_type: "urn:ietf:params:oauth:token-type:jwt".into(),
+        audience: None,
         scope: None,
         resource: None,
         refresh_before_seconds: 60,

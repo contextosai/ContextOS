@@ -234,6 +234,14 @@ and retention. Leadership goes to a live replica with a current heartbeat; check
 replicas are up (`contextos_replicas`), that the store is reachable (`GET /readyz`),
 and that their clocks agree.
 
+### TowerKillSwitchUndelivered
+
+Sev 1 candidate while an incident is contained. A revocation or restore Tower sent has
+not been confirmed by every runtime for over five minutes, so that runtime keeps its
+previous state. `GET /api/revocations/pending` names the runtime, the change and the
+last error. Tower retries with backoff until the runtime confirms; if it stays down,
+revoke on the runtime directly (`ctx` or its API with a `control` key).
+
 ### ContextOSUnreadableLedgers
 
 Sev 1 candidate. An exposure ledger does not parse, so its resource refuses every

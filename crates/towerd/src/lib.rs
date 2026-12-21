@@ -10,6 +10,9 @@ pub mod approval_service;
 pub mod approval_store;
 pub mod approvals;
 pub mod authority;
+pub mod authority_facts;
+pub mod authority_grants;
+pub mod authority_service;
 pub mod callers;
 pub mod chargeback;
 pub mod checkpoint;
@@ -18,6 +21,7 @@ pub mod collector;
 pub mod compliance;
 pub mod config;
 pub mod console;
+pub mod constraints_service;
 pub mod dashboard;
 pub mod endpoint_alerts;
 pub mod endpoint_alerts_format;
@@ -29,9 +33,12 @@ mod guardrail_fields;
 pub mod inbox;
 pub mod intel;
 pub mod inventory;
+pub mod journal_archive;
 pub mod operations;
 pub mod ops;
+pub mod paging;
 pub mod pins;
+pub mod read_model;
 pub mod records;
 pub mod registry;
 pub mod revocation_outbox;
@@ -217,6 +224,37 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Tower<S, L> {
                     if let Err(e) = tower.records.recover(collection).await {
                         tracing::warn!(collection, error = %e, "journal recovery deferred");
                     }
+                }
+                // Devices an older replica still enrolls into the registry, and device
+                // rows a stopped writer left with a pending entry.
+                tower.migrate_endpoint_devices().await;
+                if let Err(e) = ops::device_rows::recover(&tower).await {
+                    tracing::warn!(error = %e, "device journal recovery deferred");
+                }
+            }
+        });
+    }
+
+    /// Moves endpoint devices still kept in the registry document into their own rows
+    /// (see [`ops::device_rows`]); run at startup and on every recovery sweep.
+    pub async fn migrate_endpoint_devices(&self) {
+        match ops::device_rows::migrate(self).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(devices = n, "moved endpoint devices into their own rows"),
+            Err(error) => tracing::warn!(%error, "endpoint device migration deferred"),
+        }
+    }
+
+    /// Keeps the persisted agent rows ([`read_model`]) up to date with this replica's
+    /// fleet model.
+    pub fn spawn_read_model(self: &Arc<Self>) {
+        let tower = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+            loop {
+                tick.tick().await;
+                if let Err(e) = read_model::refresh(&tower).await {
+                    tracing::warn!(error = e.message(), "agent rows not refreshed");
                 }
             }
         });

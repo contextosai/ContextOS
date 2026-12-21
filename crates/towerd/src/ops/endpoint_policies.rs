@@ -27,7 +27,7 @@ use contextos_store::{AppendLog, DocumentStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::endpoints::{COLLECTION, assigned_for, registry, unix_now};
+use super::endpoints::{COLLECTION, assigned_for, registry, registry_items, unix_now};
 use crate::api::{ApiError, ApiResult, Shared, body, caller, ok};
 use crate::collector::wall_clock;
 use crate::records::{RecordError, object};
@@ -131,7 +131,7 @@ async fn save_draft<S: DocumentStore, L: AppendLog>(
 async fn drafts<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
     caller(&t, &headers, "viewer")?;
     let items = t.records.load(DRAFTS).await?;
-    let releases = registry(&t).await?["releases"].clone();
+    let releases = registry_items(&t).await?["releases"].clone();
     let mut out: Vec<Value> = items["drafts"]
         .as_object()
         .into_iter()
@@ -228,14 +228,15 @@ struct PublishBody {
     note: String,
 }
 
-fn check_devices(items: &Value, ids: &[String]) -> Result<(), ApiError> {
-    if ids.is_empty() {
-        return Err(ApiError::bad(
-            "devices: list at least one, or leave it out for the fleet",
-        ));
+/// Devices to assign a release to: at most [`MAX_TARGETS`], each enrolled and live.
+async fn check_devices<S: DocumentStore, L: AppendLog>(t: &crate::Tower<S, L>, ids: &[String]) -> Result<(), ApiError> {
+    if ids.is_empty() || ids.len() > MAX_TARGETS {
+        return Err(ApiError::bad(format!(
+            "devices: list 1–{MAX_TARGETS}, or leave it out for the fleet"
+        )));
     }
     for id in ids {
-        match items["devices"].get(id) {
+        match super::device_rows::get(t, id).await?.filter(Value::is_object) {
             None => return Err(ApiError::bad(format!("no device {id}"))),
             Some(d) if d["revoked"].is_object() => return Err(ApiError::bad(format!("{id} is revoked"))),
             Some(_) => {}
@@ -243,6 +244,9 @@ fn check_devices(items: &Value, ids: &[String]) -> Result<(), ApiError> {
     }
     Ok(())
 }
+
+/// Devices one publication may name.
+const MAX_TARGETS: usize = 1_000;
 
 async fn publish<S: DocumentStore, L: AppendLog>(
     State(t): State<Shared<S, L>>,
@@ -256,7 +260,7 @@ async fn publish<S: DocumentStore, L: AppendLog>(
     if b.note.trim().len() < 5 {
         return Err(ApiError::bad("a note (at least 5 characters) saying why is required"));
     }
-    let items = registry(&t).await?;
+    let items = registry_items(&t).await?;
     let stored = &items["releases"][&digest];
     if !stored.is_object() {
         return Err(ApiError::new(
@@ -268,7 +272,7 @@ async fn publish<S: DocumentStore, L: AppendLog>(
     let bundle: Bundle = serde_json::from_value(stored["bundle"].clone()).map_err(|e| ApiError::bad(e.to_string()))?;
     admit(&t, &bundle)?;
     if let Some(ids) = &b.devices {
-        check_devices(&items, ids)?;
+        check_devices(&t, ids).await?;
     }
     let now = wall_clock();
     let target = b.devices.clone().map_or_else(|| json!("fleet"), |d| json!(d));

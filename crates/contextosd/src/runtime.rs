@@ -203,7 +203,8 @@ where
     Ok(features)
 }
 
-/// The adapter's OAuth client-credentials broker, with the secret from the environment.
+/// The adapter's OAuth broker (client credentials or token exchange), with any secret
+/// from the environment.
 pub fn oauth_broker(
     adapter: &crate::config::AdapterConfig,
     oauth: &crate::config::OAuthClientConfig,
@@ -212,18 +213,62 @@ pub fn oauth_broker(
     if adapter.token_env.is_some() {
         return Err(format!("{}: set token_env or oauth, not both", adapter.id));
     }
-    let secret =
-        std::env::var(&oauth.client_secret_env).map_err(|_| format!("{} is not set", oauth.client_secret_env))?;
-    contextos_adapters::OAuthClientCredentials::new(
-        &oauth.token_url,
-        &oauth.client_id,
-        secret,
-        oauth.scope.clone(),
-        oauth.resource.clone().unwrap_or_else(|| adapter.endpoint.clone()),
-        std::time::Duration::from_secs(oauth.refresh_before_seconds),
-        policy,
-    )
-    .map_err(|e| format!("{}: oauth token_url: {e}", adapter.id))
+    let secret = oauth
+        .client_secret_env
+        .as_ref()
+        .map(|var| std::env::var(var).map_err(|_| format!("{var} is not set")))
+        .transpose()?;
+    let resource = oauth.resource.clone().unwrap_or_else(|| adapter.endpoint.clone());
+    let refresh_before = std::time::Duration::from_secs(oauth.refresh_before_seconds);
+    let broker = match oauth.grant {
+        crate::config::OAuthGrant::ClientCredentials => {
+            let (Some(secret), false) = (secret, oauth.client_id.is_empty()) else {
+                return Err(format!(
+                    "{}: oauth client_credentials needs client_id and client_secret_env",
+                    adapter.id
+                ));
+            };
+            contextos_adapters::OAuthClientCredentials::new(
+                &oauth.token_url,
+                &oauth.client_id,
+                secret,
+                oauth.scope.clone(),
+                resource,
+                refresh_before,
+                policy,
+            )
+        }
+        crate::config::OAuthGrant::TokenExchange => {
+            let Some(file) = oauth.subject_token_file.clone() else {
+                return Err(format!("{}: oauth token_exchange needs subject_token_file", adapter.id));
+            };
+            let client = match (oauth.client_id.is_empty(), secret) {
+                (true, None) => None,
+                (false, Some(secret)) => Some((oauth.client_id.clone(), secret)),
+                _ => {
+                    return Err(format!(
+                        "{}: oauth token_exchange takes client_id and client_secret_env together, or neither",
+                        adapter.id
+                    ));
+                }
+            };
+            let exchange = contextos_adapters::TokenExchange {
+                subject_token_file: file,
+                subject_token_type: oauth.subject_token_type.clone(),
+                audience: oauth.audience.clone(),
+            };
+            contextos_adapters::OAuthClientCredentials::token_exchange(
+                &oauth.token_url,
+                client,
+                exchange,
+                oauth.scope.clone(),
+                resource,
+                refresh_before,
+                policy,
+            )
+        }
+    };
+    broker.map_err(|e| format!("{}: oauth token_url: {e}", adapter.id))
 }
 
 fn env_credential(var: Option<&String>) -> Result<Option<contextos_adapters::Credential>, String> {
@@ -381,34 +426,9 @@ pub fn dispatch_setup_from_config(config: &crate::Config) -> Result<Option<Dispa
         }
         manifests.push(manifest);
     }
-    if let Some(environments) = &config.guards.environments {
-        for id in environments.targets.iter().flat_map(|t| &t.capabilities) {
-            if !manifests.iter().any(|m| &m.capability_id == id) {
-                return Err(format!(
-                    "[guards.environments] names {id}, which is not a configured capability"
-                ));
-            }
-        }
-    }
-    if let Some(tiers) = &config.guards.risk_tiers {
-        for id in tiers.capabilities.keys() {
-            if !manifests.iter().any(|m| &m.capability_id == id) {
-                return Err(format!(
-                    "[guards.risk_tiers] classifies {id}, which is not a configured capability"
-                ));
-            }
-        }
-    }
-    for window in &config.guards.change_windows {
-        for id in window.capabilities.iter().filter(|c| *c != "*") {
-            if !manifests.iter().any(|m| &m.capability_id == id) {
-                return Err(format!(
-                    "[[guards.change_windows]] {} names {id}, which is not a configured capability",
-                    window.name
-                ));
-            }
-        }
-    }
+    config
+        .guards
+        .check_capabilities(|id| manifests.iter().any(|m| m.capability_id == id))?;
     // Startup guards are for what is dispatched; a retired version only recovers.
     let retired = config
         .retired_capabilities
@@ -480,6 +500,28 @@ fn read_manifest(path: &std::path::Path) -> Result<CapabilityManifest, String> {
     let manifest: CapabilityManifest = serde_json::from_value(value).map_err(|e| format!("{}: {e}", path.display()))?;
     manifest.validate().map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(manifest)
+}
+
+/// Refuses capabilities whose `timeout_ms` reaches `[server] request_timeout_ms` or
+/// `drain_timeout_ms`. A tool call outlives its request (the caller gets 504 and must
+/// look the outcome up) and, past the drain timeout, outlives a shutdown, leaving an
+/// effect in doubt to reconcile; keep every tool's timeout below both.
+pub fn timeout_refusal(
+    manifests: &[CapabilityManifest],
+    request_timeout_ms: u64,
+    drain_timeout_ms: u64,
+) -> Option<String> {
+    let over: Vec<String> = manifests
+        .iter()
+        .filter(|m| m.timeout_ms >= request_timeout_ms || m.timeout_ms >= drain_timeout_ms)
+        .map(|m| format!("{} ({} ms)", m.capability_id, m.timeout_ms))
+        .collect();
+    (!over.is_empty()).then(|| {
+        format!(
+            "capability timeout_ms must be below [server] request_timeout_ms ({request_timeout_ms}) and drain_timeout_ms ({drain_timeout_ms}), so a caller and a shutdown can wait a tool call out: {}",
+            over.join(", ")
+        )
+    })
 }
 
 /// Startup notes on capabilities. Effectful capabilities whose actions carry no amount,

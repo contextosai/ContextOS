@@ -12,10 +12,13 @@ mod activity_query;
 mod approval_requests;
 mod approval_slack;
 pub mod approvals;
+mod authority_requests;
 pub mod break_glass;
+mod case_scope;
 pub mod cases;
 pub mod compliance;
 pub mod dashboard;
+pub mod device_rows;
 mod endpoint_enrollments;
 pub mod endpoint_events;
 mod endpoint_findings;
@@ -27,6 +30,7 @@ mod endpoint_resources;
 mod endpoint_rollouts;
 mod endpoint_suggestions;
 pub mod endpoints;
+mod endpoints_list;
 mod endpoints_view;
 pub mod inbox;
 mod incidents;
@@ -50,6 +54,7 @@ where
         .merge(access_review::routes())
         .merge(approval_requests::routes())
         .merge(approval_slack::routes())
+        .merge(authority_requests::routes())
         .merge(activity::routes())
         .merge(endpoint_events::routes())
         .merge(endpoint_findings::routes())

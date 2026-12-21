@@ -11,6 +11,9 @@
 //! | `POST /api/cases/{id}/status` | operator or risk | move it: open, investigating, contained, resolved, closed (with an owner) |
 //! | `POST /api/cases/{id}/report` | viewer | export the incident report (`{"format"?: "json" | "markdown"}`, default `"json"`) |
 //!
+//! A caller limited to some sources sees and changes only the cases whose every link is
+//! in its scope (see [`super::case_scope`]).
+//!
 //! Every change is in Tower's signed journal. Exporting a report is a `POST` because it
 //! journals its digest (`case_exported`), keeping `GET` free of side effects, so a report
 //! someone edits afterwards no longer matches what was exported. Links name evidence by
@@ -31,6 +34,8 @@ use serde_json::{Value, json};
 use crate::api::{ApiError, ApiResult, Shared, body, caller, caller_any, ok};
 use crate::collector::wall_clock;
 use crate::records::{RecordError, array, new_id, push_new};
+
+use super::case_scope::{CaseScope, check_links, sees};
 
 const COLLECTION: &str = "cases";
 pub const STATUSES: [&str; 5] = ["open", "investigating", "contained", "resolved", "closed"];
@@ -104,11 +109,13 @@ async fn list<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Query(q): Query<ListQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
+    let scope = CaseScope::of(&t, &c).await?;
     let cases: Vec<Value> = load(&t)
         .await?
         .into_iter()
         .rev()
+        .filter(|case| sees(scope.as_ref(), case))
         .filter(|c| q.status.as_deref().is_none_or(|s| c["status"] == s))
         .take(LISTED)
         .map(|mut c| {
@@ -151,6 +158,7 @@ async fn open<S: DocumentStore, L: AppendLog>(
         return Err(ApiError::bad("too many links"));
     }
     b.links.iter().try_for_each(valid_link)?;
+    check_links(CaseScope::of(&t, &c).await?.as_ref(), &b.links)?;
     let now = wall_clock();
     let record = json!({"id": new_id(), "title": b.title, "severity": b.severity, "summary": b.summary,
         "status": "open", "owner": c.principal_id, "opened_by": c.principal_id, "opened_at": now,
@@ -169,13 +177,22 @@ async fn one<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
-    let case = load(&t)
+    let c = caller(&t, &headers, "viewer")?;
+    ok(visible_case(&t, &c, &id).await?)
+}
+
+/// Case `id`, if the caller may see it; otherwise "not found".
+async fn visible_case<S: DocumentStore, L: AppendLog>(
+    t: &crate::Tower<S, L>,
+    c: &crate::api::Caller,
+    id: &str,
+) -> Result<Value, ApiError> {
+    let scope = CaseScope::of(t, c).await?;
+    load(t)
         .await?
         .into_iter()
-        .find(|c| c["id"] == id.as_str())
-        .ok_or_else(|| ApiError::not_found("case"))?;
-    ok(case)
+        .find(|case| case["id"] == id && sees(scope.as_ref(), case))
+        .ok_or_else(|| ApiError::not_found("case"))
 }
 
 /// Applies `edit` to case `id` and journals `kind` with `payload`.
@@ -233,6 +250,7 @@ async fn note<S: DocumentStore, L: AppendLog>(
     if b.text.trim().is_empty() || b.text.len() > 8192 {
         return Err(ApiError::bad("a note of 1 to 8192 characters"));
     }
+    visible_case(&t, &c, &id).await?;
     let now = wall_clock();
     let entry = json!({"at": now, "by": c.principal_id, "kind": "note", "text": b.text});
     change(&t, &id, "case_noted", json!({"entry": entry}), &now, |case| {
@@ -251,6 +269,8 @@ async fn link<S: DocumentStore, L: AppendLog>(
     let c = caller_any(&t, &headers, &["operator", "risk"])?;
     let l: Value = body(&bytes)?;
     valid_link(&l)?;
+    visible_case(&t, &c, &id).await?;
+    check_links(CaseScope::of(&t, &c).await?.as_ref(), std::slice::from_ref(&l))?;
     let now = wall_clock();
     let entry = json!({"at": now, "by": c.principal_id, "kind": "link", "text": format!("{} {}", l["kind"].as_str().unwrap_or(""), l["ref"].as_str().unwrap_or(""))});
     change(&t, &id, "case_linked", json!({"link": l}), &now, |case| {
@@ -287,6 +307,7 @@ async fn status<S: DocumentStore, L: AppendLog>(
     if b.owner.as_ref().is_some_and(|o| o.trim().is_empty() || o.len() > 256) {
         return Err(ApiError::bad("an owner is a principal id"));
     }
+    visible_case(&t, &c, &id).await?;
     let now = wall_clock();
     let entry =
         json!({"at": now, "by": c.principal_id, "kind": "status", "text": format!("{}: {}", b.status, b.reason)});
@@ -384,11 +405,7 @@ async fn report<S: DocumentStore, L: AppendLog>(
     } else {
         body(&bytes)?
     };
-    let case = load(&t)
-        .await?
-        .into_iter()
-        .find(|c| c["id"] == id.as_str())
-        .ok_or_else(|| ApiError::not_found("case"))?;
+    let case = visible_case(&t, &c, &id).await?;
     let format = match q.format.as_deref() {
         None | Some("json") => "json",
         Some("markdown") => "markdown",

@@ -45,6 +45,7 @@ mod exposure_import;
 mod findings;
 mod findings_api;
 pub mod guarantee_sources;
+pub mod guard_documents;
 pub mod guard_policy;
 pub mod hold_census;
 pub mod hold_owners;
@@ -286,12 +287,6 @@ pub struct Gateway<S, L> {
     output_schemas: HashMap<String, contextos_contract::schema::ArgumentSchema>,
     /// Schemas delegated runs' results must meet, by `output_schema_ref`.
     result_schemas: HashMap<String, contextos_contract::schema::ArgumentSchema>,
-    /// Identical tool calls (same capability and arguments, new operation) a run may
-    /// make before the loop guard refuses the next; `None` disables it.
-    loop_limit: Option<u64>,
-    /// Refuse a new operation whose effect is identical to one the run already applied
-    /// (see [`loop_guard`]); capabilities marked `repeatable` are exempt.
-    refuse_repeated_effects: bool,
     /// Tokens every model-call reservation covers at least.
     model_call_floor: u64,
     /// Scores every effectful decision needs from an independent evaluator before the
@@ -301,27 +296,23 @@ pub struct Gateway<S, L> {
     /// registered (production).
     require_result_schemas: bool,
     shared_guarantees: Vec<SharedGuarantee>,
+    /// The configuration's loop, repeated-effect, secret-scan, environment, risk-tier
+    /// and change-window guards (see [`guard_documents`]).
+    guards: Arc<guard_documents::GuardSet>,
+    /// Tenants' guard documents replacing `guards` (see [`guard_documents`]).
+    guard_documents: guard_documents::GuardDocuments,
     /// Capabilities refused because their upstream tool changed (see [`upstream_drift`]).
     drift: upstream_drift::DriftState,
     /// Keep drifted tools refused until re-pinned or released (see [`upstream_quarantine`]).
     quarantine_drifted: bool,
     /// Judges confirmed effects' output before the agent sees it (see [`result_screening`]).
     result_screening: Option<Arc<dyn result_screening::ResultScreeningProvider>>,
-    /// Built-in secret scanning of arguments and results (see [`content_scan`]).
-    secret_scan: content_scan::SecretScan,
     /// Maps resource identifiers to canonical ids (see [`resource_identity`]).
     resource_identity: Option<Arc<dyn resource_identity::ResourceIdentityProvider>>,
     /// Approvals that count only after the approver's step-up (see [`step_up`]).
     approval_step_up: Option<step_up::StepUpPolicy>,
     /// Information-flow labels and the rules on them (see [`information_flow`]).
     information_flow: Option<information_flow::FlowPolicy>,
-    /// The environment this gateway serves and how to tell a call's target (see
-    /// [`environment_guard`]).
-    environments: Option<environment_guard::EnvironmentPolicy>,
-    /// What each capability's risk tier needs (see [`risk_tiers`]).
-    risk_tiers: Option<risk_tiers::TierPolicy>,
-    /// Times some capabilities are refused or need approval (see [`change_windows`]).
-    change_windows: Vec<change_windows::ChangeWindow>,
     /// JSON pointers to data-subject identifiers in run requests (see [`privacy`]).
     subject_pointers: Vec<String>,
     /// Key for subject digests (HMAC-SHA256), and whether unkeyed digests still match.
@@ -376,10 +367,12 @@ struct Pipeline<'a> {
     check: bool,
     /// The stages reached, for the call's span and access event.
     stages: observe::Stages,
+    /// The guards deciding this call (see [`guard_documents`]).
+    guards: guard_documents::Resolved,
 }
 
 impl<'a> Pipeline<'a> {
-    fn new(admission: &'a RunAdmission, envelope: &'a Value) -> Self {
+    fn new(admission: &'a RunAdmission, envelope: &'a Value, guards: guard_documents::Resolved) -> Self {
         Pipeline {
             admission,
             envelope,
@@ -403,6 +396,7 @@ impl<'a> Pipeline<'a> {
             applied_operation: None,
             check: false,
             stages: observe::Stages::new(),
+            guards,
         }
     }
 
@@ -473,6 +467,14 @@ impl<'a> Pipeline<'a> {
             result,
             report: self.report,
         }
+    }
+
+    /// `body` with the guard document version deciding this call, when one does.
+    fn stamp(&self, mut body: Value) -> Value {
+        if let (Some(version), Some(fields)) = (&self.guards.version, body.as_object_mut()) {
+            fields.insert("guard_version".into(), version.clone());
+        }
+        body
     }
 
     fn stop(mut self, status: &str, reasons: Vec<String>, message: &str) -> DispatchOutcome {

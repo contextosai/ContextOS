@@ -61,9 +61,23 @@ impl RemoteFacts {
         match send(request, self.timeout, self.policy.max_response_bytes).await {
             Exchange::Response { status: 200, body, .. } => parse_strict(&body, self.policy.max_response_bytes)
                 .map_err(|_| PortError::new(port, "malformed response")),
-            Exchange::Response { status, .. } => Err(PortError::new(port, format!("status {status}"))),
+            Exchange::Response { status, body, .. } => Err(PortError::new(port, refused(status, &body))),
             Exchange::NotSent | Exchange::Lost => Err(PortError::new(port, "unreachable")),
         }
+    }
+}
+
+/// `status N`, with the service's error code when it gives a plain one
+/// (`{"error": {"code": "not_granted"}}`), so a refusal shows in the call's result. The
+/// service's free text never does.
+fn refused(status: u16, body: &[u8]) -> String {
+    let code = parse_strict(body, 4096)
+        .ok()
+        .and_then(|v| v["error"]["code"].as_str().map(str::to_owned))
+        .filter(|c| !c.is_empty() && c.len() <= 64 && c.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
+    match code {
+        Some(code) => format!("status {status}: {code}"),
+        None => format!("status {status}"),
     }
 }
 
@@ -76,6 +90,15 @@ fn run_summary(admission: &RunAdmission) -> Value {
     // An approval service routes `ask` approvals to who authorized the task.
     if !admission.task_authorizations.is_empty() {
         run["task_authorizations"] = json!(admission.task_authorizations);
+    }
+    // The user a delegated credential named, as the gateway verified it, so an
+    // authority service can grant by the person (and their roles), not only the agent.
+    if let Some(chain) = &admission.delegation_chain {
+        let mut user = json!({"user_id": chain.user_id, "actors": chain.actors});
+        if let Some(roles) = &chain.user_roles {
+            user["roles"] = json!(roles);
+        }
+        run["user"] = user;
     }
     if let Some(lineage) = &admission.lineage {
         run["root_run_id"] = json!(lineage.root_run_id);
@@ -322,5 +345,18 @@ impl IdempotencyProvider for RemoteIdempotency {
             )
             .await?;
         Ok(facts.get("proof").filter(|p| p.is_object()).cloned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refused;
+
+    #[test]
+    fn a_refusal_names_the_service_code_and_never_its_text() {
+        let body = br#"{"error": {"code": "not_granted", "message": "No rule names agt_x."}}"#;
+        assert_eq!(refused(403, body), "status 403: not_granted");
+        assert_eq!(refused(500, b"<html>oops</html>"), "status 500");
+        assert_eq!(refused(403, br#"{"error": {"code": "Not Granted!"}}"#), "status 403");
     }
 }

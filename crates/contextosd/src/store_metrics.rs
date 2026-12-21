@@ -275,6 +275,14 @@ impl<T: AppendLog> AppendLog for Measured<T> {
     async fn range(&self, tenant_id: &str, from: u64, limit: usize) -> Result<Vec<LogRow>, StoreError> {
         timed("audit_read", self.0.range(tenant_id, from, limit)).await
     }
+
+    async fn anchor(&self, tenant_id: &str) -> Result<Option<contextos_store::LogAnchor>, StoreError> {
+        timed("audit_read", self.0.anchor(tenant_id)).await
+    }
+
+    async fn trim(&self, tenant_id: &str, through: u64, record_hash: &str, reference: &str) -> Result<u64, StoreError> {
+        timed("audit_trim", self.0.trim(tenant_id, through, record_hash, reference)).await
+    }
 }
 
 #[cfg(test)]

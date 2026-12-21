@@ -179,7 +179,8 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         operation_id: &str,
         now: &str,
     ) -> Result<FlowGate, GatewayError> {
-        let Some(policy) = &self.risk_tiers else {
+        let guards = p.guards.guards.clone();
+        let Some(policy) = &guards.risk_tiers else {
             return Ok(FlowGate::Pass);
         };
         let check = policy.check(&manifest.capability_id, manifest.risk_tier);

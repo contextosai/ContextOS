@@ -7,6 +7,16 @@ minor versions may break APIs and every break is listed.
 
 ### Changed
 
+- `contextosd` refuses, at startup and in `--check-config`, a capability whose
+  `timeout_ms` is at or above `[server] request_timeout_ms` or `drain_timeout_ms`: its
+  call could outlive the request that made it, or a shutdown's drain, and leave an
+  effect in doubt.
+- Plain HTTP now applies the same connection limits as TLS: `[server]
+  max_connections` (default 10 000) and `header_timeout_secs` (default 30) bound open
+  connections, idle connections and slow headers.
+- Approval timeouts watch up to 72 000 requests per tenant, in eight pages by request
+  id, instead of 9 000 in one document; `contextos_index_fill_ratio` reports the
+  fullest page.
 - `contextosd` refuses `mode = "production"` with the in-memory store, and `towerd`
   refuses the in-memory store unless `[server] development = true`. Both used to
   start with a warning and lose the audit chain or the journal on restart.
@@ -15,6 +25,82 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Tower can now serve as a runtime's authority and constraints services
+  (`[authority_service]`, `[constraints_service]`). It issues grants as its own
+  principal from configured rules covering actors, purposes, capabilities, resources,
+  destinations, classifications, amount ceilings and delegation depth. Each grant is
+  scoped to the exact action and run, then stored, renewed and journaled. Anything a
+  rule does not cover is refused with `403 not_granted` and the reason. Operators list
+  and revoke grants with `GET /api/authority-grants` and `POST
+  /api/authority-grants/{id}/revoke`, and later actions under a revoked grant are
+  refused with `grant_revoked`. Required controls are attested from configuration, and
+  unknown or unenforced controls are denied, so the gateway never vouches for its own
+  authority or controls. `examples/tower/authority.sh` runs a real gateway with
+  authority, constraints and approvals all served by Tower.
+- Tower views limited to a caller's sources: a key or single sign-on group limited by
+  source or business unit now gets the dashboard, workload alerts, spend and
+  chargeback, compliance readiness and its report, access review and attestation,
+  inventory, waivers, break-glass, lifecycle requests, revocations, incident exports,
+  cases and *Ask Tower*, each computed from its own sources and agents alone.
+  Guardrails, the kill switch and restores, the journal, approval quality, users,
+  source administration and coding-agent devices stay organisation-wide and are
+  refused with the reason.
+- contextosd admin roles: keys and OIDC claim values bind built-in roles
+  (`agent_runtime`, `operator`, `auditor`, `config_admin`, `approver`, `evaluator`) or
+  roles defined in `[[roles]]`. A binding is either tenant-bound or deployment-wide;
+  deployment-wide operators reach the global kill switch and quarantine release.
+  Separation of duties is checked on effective scopes, and `/v1/deployment` and
+  `/v1/api-keys` show roles and effective scopes.
+- Tower keeps a persisted read model of its agents: one row per agent in the store,
+  written by each replica from the chains it has verified and shared between replicas,
+  so `GET /api/agents` no longer rebuilds the fleet's governance view on every
+  request. Each enrolled endpoint device is now its own journaled document. Devices
+  still held in the registry document by an earlier version are moved at startup and
+  on every recovery sweep (`endpoint_devices_migrated`). `GET /api/agents`, `GET
+  /api/inventory` and `GET /api/endpoints` return one page at a time, with `limit` and
+  an opaque `cursor` (`next_cursor`), in key order and within the caller's source
+  scope; the console reads every page. Enrolling a device now journals
+  `endpoint_enrollment_used` and then `endpoint_enrolled`, and a pilot's health sample
+  is journaled as `endpoint_pilot_reported`.
+- Versioned guard documents: a tenant's loop, repeated-effect, secret-scan,
+  environment, risk-tier and change-window guards now change without a redeploy,
+  through `/v1/guards` (`config` scope). Each version is drafted over the
+  configuration file's baseline and validated like the file. A second principal must
+  approve it (`two_person_rule`). It can then be staged to a share of runs and named
+  agents, or run in shadow (`guard_shadow_diff`), before it is activated or rolled
+  back; every step is audited and each change is classified as tightening or
+  loosening. Every replica applies changes within `guard_reload_secs` without a
+  restart, and audit entries record the deciding `guard_version`. An invalid active
+  version refuses the tenant's calls (`guard_document_invalid`). `POST
+  /v1/guards/versions/{v}/simulate` re-decides recorded calls from the audit chain.
+- Trimming archived audit entries (`[audit_archive] trim_after_archive`, `keep_days`,
+  at least 183 outside development). The leader removes a segment from the store only
+  once all of these hold: it reads back from the archive exactly as the store holds it
+  (under compliance-mode Object Lock on S3), it is older than `keep_days`, every audit
+  sink and webhook has delivered it, and the tenant has no active legal hold. The
+  store keeps the last trimmed entry as a forward-only anchor; PostgreSQL migration
+  0005 lets only a trim delete rows, at or below that anchor. `GET /v1/audit/verify`
+  verifies from the anchor and reports `trimmed_through`, `GET /v1/audit/entries`
+  answers `410 audit_trimmed` for a range that has been trimmed, each trim is audited
+  as `audit_trimmed`, and `ctx audit-verify-archive --entries` verifies the archive
+  and the store as one chain. Tower archives and trims its journal the same way
+  (`[journal_archive]`), and its collector reads on from a trimmed runtime's verified
+  anchor.
+- Tower authority rules can require the run's user (`users`) or one of the user's
+  roles (`user_roles`): the gateway now sends the user and roles it verified from a
+  delegated credential with each provider request.
+- `[adapters.oauth] grant = "token_exchange"` trades the gateway's own workload token
+  (a projected service account token or a JWT-SVID, read from `subject_token_file` on
+  every exchange) for the provider's token (RFC 8693), so no provider secret is
+  configured. `client_id` and `client_secret_env` became optional for it.
+- `[audit.kms.kubernetes]` logs in to Vault with the pod's service account, logs in
+  again before each lease ends and when Vault refuses the token.
+- Tower exports `towerd_revocations_oldest_pending_seconds`, and
+  `deploy/alerts/tower-rules.yaml` pages (`TowerKillSwitchUndelivered`) when a
+  kill-switch change has not reached a runtime for five minutes.
+- The Kubernetes end-to-end test kills a replica without notice and drops every
+  database connection, then checks the service answers, the audit chain verifies and
+  no effect is sent twice.
 - MCP resources and prompts are governed as capabilities (`mcp_primitive = "resource"`
   or `"prompt"` in the manifest). Upstream, the adapter reads a URI template filled
   from the arguments, or gets a prompt. A run's MCP endpoint serves

@@ -17,8 +17,9 @@ use contextos_store::{AppendLog, DocumentStore};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::device_rows::lend;
 use super::endpoint_policies::map;
-use super::endpoints::{COLLECTION, registry, unix_now};
+use super::endpoints::{COLLECTION, registry, registry_items, unix_now};
 use crate::api::{ApiError, ApiResult, Shared, body, caller, ok};
 use crate::collector::wall_clock;
 use crate::config::EndpointsConfig;
@@ -162,7 +163,9 @@ async fn request<S: DocumentStore, L: AppendLog>(
     t.records
         .change(COLLECTION, "endpoint_rollout_requested", journaled, &at, |items| {
             idle(items)?;
-            record.plan.check_scope(items, false)?;
+            lend(items, &snapshot["devices"], |items| {
+                record.plan.check_scope(items, false)
+            })?;
             // Keep a bounded working set. The signed journal retains the full history.
             let current = items["policy"]["rollout_id"].as_str().map(str::to_owned);
             let records = map(items, "rollouts");
@@ -186,7 +189,7 @@ async fn request<S: DocumentStore, L: AppendLog>(
 async fn list<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, headers: HeaderMap) -> ApiResult {
     caller(&t, &headers, "viewer")?;
     let items = registry(&t).await?;
-    let (bytes, values) = storage_collection_size(&items)
+    let (bytes, values) = storage_collection_size(&registry_items(&t).await?)
         .map_err(contextos_store::StoreError::from)
         .map_err(Error::from)?;
     let mut rows: Vec<Value> = items["rollouts"]
@@ -359,7 +362,9 @@ async fn act<S: DocumentStore, L: AppendLog>(
             if items["rollouts"][&id] != snapshot["rollouts"][&id] {
                 return Err(Error::Conflict("rollout changed concurrently"));
             }
-            transition::apply(items, &t.config.endpoints, &r, next, &by, &at, why)?;
+            lend(items, &snapshot["devices"], |items| {
+                transition::apply(items, &t.config.endpoints, &r, next, &by, &at, why)
+            })?;
             let mut updated = json!(r);
             updated["state"] = json!(next);
             items["rollouts"][&id] = updated.clone();

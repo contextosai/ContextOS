@@ -57,7 +57,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 )
             },
             async {
-                if self.loop_limit.is_some() || self.refuse_repeated_effects {
+                if p.guards.guards.loop_limit.is_some() || p.guards.guards.refuse_repeated_effects {
                     self.store.get(&loop_key).await
                 } else {
                     Ok(None)
@@ -130,7 +130,8 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             };
             return Ok(p.stop("blocked", vec![reason.into()], message));
         }
-        if let Some(policy) = &self.environments
+        let guards = p.guards.guards.clone();
+        if let Some(policy) = &guards.environments
             && let Some(mismatch) = policy.check(&manifest.capability_id, &envelope["args"])
         {
             let body = json!({"run_id": admission.run_id, "operation_id": operation_id,
@@ -170,7 +171,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         // with a structured reason for the planner (a retry of an operation is not new).
         let loops = loops?;
         let loop_state = loops.as_ref().map(|l| &l.body);
-        if let Some(limit) = self.loop_limit
+        if let Some(limit) = p.guards.guards.loop_limit
             && existing_ledger.is_none()
             && (loop_guard::count(loop_state, &call_signature) >= limit
                 || loop_guard::saturated(loop_state, &call_signature))
@@ -192,8 +193,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         }
         // Repeated effect: the same effect under another operation key (a host retrying
         // with a fresh key, or one effect sent through two routes) is not applied twice.
-        let guards_effect =
-            self.refuse_repeated_effects && manifest.action_risk.effect != ActionEffect::None && !manifest.repeatable;
+        let guards_effect = p.guards.guards.refuse_repeated_effects
+            && manifest.action_risk.effect != ActionEffect::None
+            && !manifest.repeatable;
         if guards_effect && existing_ledger.is_none() {
             let applied = loop_guard::applied_effect(loop_state, &call_signature);
             if applied.is_some() || loop_guard::effects_saturated(loop_state, &call_signature) {
@@ -395,6 +397,10 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             "constraint_observations": constraint_observations,
         }));
         let mut decision = serde_json::to_value(&authorization.decision).unwrap_or(Value::Null);
+        // The capability decided, so recorded traffic can be replayed under other guards.
+        if let Some(fields) = decision.as_object_mut() {
+            fields.insert("capability_id".into(), json!(manifest.capability_id));
+        }
         if let Some(chain) = delegation_chain::decision_record(admission)
             && let Some(fields) = decision.as_object_mut()
         {

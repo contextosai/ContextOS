@@ -69,7 +69,7 @@ impl Ops {
         }
     }
 
-    fn render(&self, pending: Option<usize>) -> String {
+    fn render(&self, pending: Option<(usize, u64)>) -> String {
         let mut out = String::new();
         out.push_str("# HELP towerd_http_requests_total Tower requests by route and status.\n");
         out.push_str("# TYPE towerd_http_requests_total counter\n");
@@ -112,10 +112,15 @@ impl Ops {
         out.push_str("# HELP towerd_requests_shed_total Requests refused because too many were in progress.\n");
         out.push_str("# TYPE towerd_requests_shed_total counter\n");
         let _ = writeln!(out, "towerd_requests_shed_total {}", self.shed.load(Ordering::Relaxed));
-        if let Some(pending) = pending {
+        if let Some((pending, oldest)) = pending {
             out.push_str("# HELP towerd_revocations_pending Kill-switch changes not yet delivered to a runtime.\n");
             out.push_str("# TYPE towerd_revocations_pending gauge\n");
             let _ = writeln!(out, "towerd_revocations_pending {pending}");
+            out.push_str(
+                "# HELP towerd_revocations_oldest_pending_seconds How long the oldest undelivered kill-switch change has waited.\n",
+            );
+            out.push_str("# TYPE towerd_revocations_oldest_pending_seconds gauge\n");
+            let _ = writeln!(out, "towerd_revocations_oldest_pending_seconds {oldest}");
         }
         out
     }
@@ -186,11 +191,10 @@ where
                     let pending = crate::revocation_outbox::pending(tower.records.store().as_ref())
                         .await
                         .ok()
-                        .map(|p| p.len());
-                    (
-                        [(header::CONTENT_TYPE, "text/plain; version=0.0.4")],
-                        ops.render(pending),
-                    )
+                        .map(|p| (p.len(), crate::revocation_outbox::oldest_age_seconds(&p)));
+                    let mut text = ops.render(pending);
+                    text.push_str(&crate::journal_archive::metrics(&tower).await);
+                    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], text)
                 }
             }),
         )
@@ -211,10 +215,11 @@ mod tests {
     fn requests_render_by_route_and_status() {
         let ops = Ops::new(4);
         ops.observe("/api/agents", 200, 0.02);
-        let text = ops.render(Some(3));
+        let text = ops.render(Some((3, 42)));
         assert!(text.contains("towerd_http_requests_total{route=\"/api/agents\",status=\"200\"} 1"));
         assert!(text.contains("towerd_http_request_duration_seconds_bucket{route=\"/api/agents\",le=\"0.025\"} 1"));
         assert!(text.contains("towerd_revocations_pending 3"));
+        assert!(text.contains("towerd_revocations_oldest_pending_seconds 42"));
     }
 
     #[tokio::test]

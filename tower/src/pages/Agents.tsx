@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../lib/api";
+import { apiAll } from "../lib/paging";
 import { ago, n } from "../lib/format";
 import type { AgentRow } from "../lib/types";
 import { Badge, Card, Empty, ErrorNote, FindingCounts, PageHead, ProfileBadge } from "../components/ui";
@@ -20,7 +20,7 @@ export function Agents() {
   const [params, setParams] = useSearchParams();
   const filter = params.get("filter") ?? "all";
   const [q, setQ] = useState("");
-  const { data, error } = useQuery({ queryKey: ["agents", ""], queryFn: () => api<{ agents: AgentRow[] }>("/api/agents"), refetchInterval: 15_000 });
+  const { data, error } = useQuery({ queryKey: ["agents", ""], queryFn: () => apiAll<{ agents: AgentRow[] }>("/api/agents", "agents"), refetchInterval: 15_000 });
   const rows = useMemo(() => {
     const test = FILTERS.find(([id]) => id === filter)?.[2] ?? (() => true);
     const needle = q.trim().toLowerCase();

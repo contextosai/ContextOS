@@ -226,6 +226,13 @@
             "null"
           ]
         },
+        "deployment_roles": {
+          "description": "Roles bound deployment-wide: their scopes, and the principal is a platform operator for every tenant (global kill switch, quarantine release). Must include a role with `control`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "expires_at": {
           "description": "RFC 3339 time after which the key no longer authenticates.",
           "type": [
@@ -248,7 +255,15 @@
           "description": "Principal the key authenticates.",
           "type": "string"
         },
+        "roles": {
+          "description": "Roles bound in the key's tenant (see `roles`): built-in such as `agent_runtime`, `operator`, `auditor`, `config_admin`, `approver`, `evaluator`, or `[[roles]]`. Their scopes add to `scopes`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "scopes": {
+          "default": [],
           "description": "API scopes granted, such as `admit`, `dispatch` or `audit:read`.",
           "items": {
             "type": "string"
@@ -263,21 +278,11 @@
       "required": [
         "key_sha256",
         "tenant_id",
-        "principal_id",
-        "scopes"
+        "principal_id"
       ],
       "type": "object"
     },
-    "ArgumentScanMode": {
-      "description": "How arguments are scanned for secrets.",
-      "enum": [
-        "off",
-        "observe",
-        "block"
-      ],
-      "type": "string"
-    },
-    "AuditArchiveConfig": {
+    "ArchiveConfig": {
       "additionalProperties": false,
       "properties": {
         "destination": {
@@ -299,10 +304,20 @@
           "minimum": 0,
           "type": "integer"
         },
+        "keep_days": {
+          "default": 183,
+          "description": "Days an entry stays in the store at least, archived or not (183 at least outside development).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
         "prefix": {
-          "default": "contextos/audit/",
-          "description": "Prefix of every object name; empty, or ending in `/`.",
-          "type": "string"
+          "default": null,
+          "description": "Prefix of every object name; empty, or ending in `/` (default `contextos/audit/`; Tower's journal: `contextos/tower-journal/`).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "s3": {
           "anyOf": [
@@ -329,12 +344,26 @@
           "format": "uint",
           "minimum": 0,
           "type": "integer"
+        },
+        "trim_after_archive": {
+          "default": false,
+          "description": "Remove entries from the store once their segment is archived, read back and matched, and they are older than `keep_days`.",
+          "type": "boolean"
         }
       },
       "required": [
         "destination"
       ],
       "type": "object"
+    },
+    "ArgumentScanMode": {
+      "description": "How arguments are scanned for secrets.",
+      "enum": [
+        "off",
+        "observe",
+        "block"
+      ],
+      "type": "string"
     },
     "AuditConfig": {
       "additionalProperties": false,
@@ -1592,6 +1621,17 @@
           "description": "`vault_transit`.",
           "type": "string"
         },
+        "kubernetes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KubernetesAuth"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Log in with the pod's Kubernetes service account instead of a token."
+        },
         "mount": {
           "default": "transit",
           "description": "Transit mount path (default `transit`).",
@@ -1607,7 +1647,7 @@
           "type": "boolean"
         },
         "token_env": {
-          "description": "Environment variable holding the Vault token. Name it or `token_file`.",
+          "description": "Environment variable holding the Vault token. Name it, `token_file` or `[audit.kms.kubernetes]`.",
           "type": [
             "string",
             "null"
@@ -1631,6 +1671,30 @@
         "key_name",
         "key_version",
         "public_key"
+      ],
+      "type": "object"
+    },
+    "KubernetesAuth": {
+      "additionalProperties": false,
+      "description": "`[audit.kms.kubernetes]`: Vault's Kubernetes auth method.",
+      "properties": {
+        "jwt_file": {
+          "default": "/var/run/secrets/kubernetes.io/serviceaccount/token",
+          "description": "The service account token file (default: the projected token Kubernetes mounts).",
+          "type": "string"
+        },
+        "mount": {
+          "default": "kubernetes",
+          "description": "The auth method's mount path (default `kubernetes`).",
+          "type": "string"
+        },
+        "role": {
+          "description": "The Vault role bound to this service account.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role"
       ],
       "type": "object"
     },
@@ -1889,13 +1953,30 @@
       "additionalProperties": false,
       "description": "OAuth 2.0 client credentials for one adapter's provider.",
       "properties": {
+        "audience": {
+          "description": "`token_exchange`: the `audience` to ask for, when the server uses it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "client_id": {
-          "description": "OAuth client id.",
+          "default": "",
+          "description": "OAuth client id. A token exchange may leave it and `client_secret_env` out when the subject token alone authenticates the gateway.",
           "type": "string"
         },
         "client_secret_env": {
+          "default": null,
           "description": "Environment variable holding the client secret.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grant": {
+          "$ref": "#/$defs/OAuthGrant",
+          "default": "client_credentials",
+          "description": "`client_credentials` (default), or `token_exchange` (RFC 8693): trade the workload token in `subject_token_file` for the provider's token."
         },
         "refresh_before_seconds": {
           "default": 60,
@@ -1920,17 +2001,35 @@
             "null"
           ]
         },
+        "subject_token_file": {
+          "description": "`token_exchange`: the file holding the gateway's subject token, such as a projected service account token, read on every exchange.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject_token_type": {
+          "default": "urn:ietf:params:oauth:token-type:jwt",
+          "description": "`token_exchange`: the subject token's type.",
+          "type": "string"
+        },
         "token_url": {
           "description": "Token endpoint of the authorization server.",
           "type": "string"
         }
       },
       "required": [
-        "token_url",
-        "client_id",
-        "client_secret_env"
+        "token_url"
       ],
       "type": "object"
+    },
+    "OAuthGrant": {
+      "description": "How `[adapters.oauth]` obtains tokens.",
+      "enum": [
+        "client_credentials",
+        "token_exchange"
+      ],
+      "type": "string"
     },
     "OidcConfig": {
       "additionalProperties": false,
@@ -1981,6 +2080,16 @@
           "default": null,
           "description": "Accept RFC 8693 delegated tokens: the caller is the actor, acting for a user."
         },
+        "deployment_role_map": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Maps a `role_claim` value to roles bound deployment-wide (each must include a role with `control`).",
+          "type": "object"
+        },
         "issuer": {
           "description": "Exact `iss` value.",
           "type": "string"
@@ -2006,6 +2115,23 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "role_claim": {
+          "description": "Claim path whose values (groups or IdP roles) `role_map` and `deployment_role_map` read (see `oidc_roles`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role_map": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Maps a `role_claim` value to roles bound in the token's tenant.",
+          "type": "object"
         },
         "scope_claim": {
           "default": "scope",
@@ -2485,6 +2611,28 @@
       ],
       "type": "string"
     },
+    "RoleConfig": {
+      "additionalProperties": false,
+      "description": "`[[roles]]`: a named set of scopes.",
+      "properties": {
+        "name": {
+          "description": "The role's name, as keys and identity-provider mappings reference it. Must not be a built-in role's name.",
+          "type": "string"
+        },
+        "scopes": {
+          "description": "The scopes it grants.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "scopes"
+      ],
+      "type": "object"
+    },
     "S3Config": {
       "additionalProperties": false,
       "properties": {
@@ -2589,6 +2737,13 @@
           "minimum": 0,
           "type": "integer"
         },
+        "header_timeout_secs": {
+          "default": 30,
+          "description": "Plain HTTP: seconds a connection may sit with no request in progress, and an HTTP/1.1 client may take to send a request's headers, before it is closed (at least 1). With `[server.tls]`, its own `header_timeout_secs` applies.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
         "listen": {
           "description": "Socket address to listen on, such as `0.0.0.0:8080`.",
           "type": "string"
@@ -2596,6 +2751,13 @@
         "max_body_bytes": {
           "default": 4194304,
           "description": "Largest request body accepted, in bytes.",
+          "format": "uint",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "max_connections": {
+          "default": 10000,
+          "description": "Plain HTTP: most connections open at once (at least 1); further clients wait to be accepted. With `[server.tls]`, its own `max_connections` applies.",
           "format": "uint",
           "minimum": 0,
           "type": "integer"
@@ -3428,7 +3590,7 @@
     "audit_archive": {
       "anyOf": [
         {
-          "$ref": "#/$defs/AuditArchiveConfig"
+          "$ref": "#/$defs/ArchiveConfig"
         },
         {
           "type": "null"
@@ -3485,6 +3647,13 @@
         "$ref": "#/$defs/SharedGuarantee"
       },
       "type": "array"
+    },
+    "guard_reload_secs": {
+      "default": 5,
+      "description": "How often each replica reads tenants' guard documents for changes another replica made (see `guard_documents`); 0 applies them only at startup and on this replica's own changes.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
     },
     "guards": {
       "$ref": "#/$defs/GuardsConfig",
@@ -3661,6 +3830,13 @@
       "description": "Manifests of versions `capabilities` replaced, kept while operations claimed under them may still need reconciliation or attestation. Never dispatched.",
       "items": {
         "type": "string"
+      },
+      "type": "array"
+    },
+    "roles": {
+      "description": "Named sets of scopes that keys and OIDC claim values bind (see `roles`).",
+      "items": {
+        "$ref": "#/$defs/RoleConfig"
       },
       "type": "array"
     },

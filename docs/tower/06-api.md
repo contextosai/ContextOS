@@ -115,20 +115,26 @@ them (`null` for devices enrolled before this was recorded).
 }
 ```
 
-### `GET /api/agents?query=&profile=&lifecycle=`
+### `GET /api/agents?query=&profile=&lifecycle=&limit=&cursor=`
 
+A page of agent rows in key order (`agents`) and `next_cursor`, `null` on the last
+page: `limit` defaults to 500 (at most 1000) and `cursor` is the previous page's
+`next_cursor`. The rows are a read model persisted in the store and shared by
+replicas; after filtering a page can hold fewer than `limit` rows while more remain.
 Agent rows: `key`, `agent_id`, `agent_urn`, `owner`, `team`, `business_unit`,
 `lifecycle` (`undeclared` when not declared), `purpose`, `reviewed`,
 `required_profile`, `capabilities`, `external`, `irreversible`, `models`, `sources`,
 `runs`, `last_seen`, `findings` (counts per severity).
 
-### `GET /api/inventory?kind=&shadow=&format=`
+### `GET /api/inventory?kind=&shadow=&format=&limit=&cursor=`
 
 Every agent, capability, adapter, model and owning team, as
 [§4.11](04-governance-model.md#411-inventory) derives them. `kind` filters by kind,
 `shadow=true` keeps rows seen in traffic and not declared, `format=csv` returns the
 rows as CSV (`text/csv`, sets joined with `;`, cells starting with `=`, `+`, `-` or `@`
-prefixed with `'`). JSON: `items`, `shadow` (count), `generated_at`.
+prefixed with `'`). JSON: a page of `items` in `kind:id` order, `shadow` (count over every
+page), `generated_at` and `next_cursor` (`limit` and `cursor` as for `GET /api/agents`;
+CSV holds every row).
 
 ### Incident cases
 
@@ -146,7 +152,8 @@ default `"json"`) journals `case_exported` with the report's digest. Up to 500 t
 
 The governance dashboard (viewer): `held_effects` (`total`, top `agents`), `denials`
 (`total`, top `by_reason`), `approvals_backlog` (`waiting`, top `by_capability`: requested
-minus redeemed, denied and timed out, an estimate from audit events), `waivers.active`,
+minus redeemed, denied and timed out, an estimate from audit events; `null` for a caller
+limited to some sources, since it is counted across every source), `waivers.active`,
 `policy_drift` (open drift, pack-version conflict and lifecycle-enforcement findings),
 `break_glass_unreviewed`, `evidence` (`sources`, `broken`, per-chain `behind`), and
 `ceilings`: per source and shared guarantee, read live with the source's `audit:read` key
@@ -294,6 +301,36 @@ opens a request (the same action always gets the same id) and answers
 `{"op": "lookup", "action_digest"}` answers `{"approval": null}` until a decision, then
 the decision material. Each runtime sees only its own requests.
 
+### `POST /authority-service/v1`
+
+The runtimes' authority service contract, authenticated with a runtime key from
+`[[authority_service.gateways]]`: `{"run", "binding"}` answers the authority facts for
+that one action (`authenticated`, `leaf_grant_ref`, `grants`, `observations`,
+`run_links`), or `403 not_granted` with the reason when no rule covers it. `422` for a
+binding that does not match the run. See `[authority_service]` in
+[operations](09-operations.md).
+
+### `POST /constraints-service/v1`
+
+The runtimes' constraints service contract, authenticated with a key from
+`[[constraints_service.gateways]]`: `{"run", "required_controls", "action_digest"}`
+answers `{"observations"}`, one attestation per required control, `allow` or `deny`.
+
+### `GET /api/authority-grants?cursor=&limit=&status=active|revoked&run_id=`
+
+Viewer, within their sources. `{"enabled", "grants": [...], "next_cursor"}`: each grant's
+`id`, `status`, `source`, `tenant`, `rule`, `run_id`, `root_run_id`, `subject`,
+`root_subject`, `delegated_levels`, `capability`, `purpose`, `scope`, `revision`,
+`issued_at`, `expires_at` and `revoked` (`by`, `reason`, `at`). Grants are in id order,
+up to `limit` (default 100, at most 500) per page; pass `next_cursor` back as `cursor`
+for the next page. A filtered page may hold fewer rows than `limit`.
+
+### `POST /api/authority-grants/{id}/revoke`
+
+Operator, within their sources: `{"reason"}` (up to 500 bytes). Revocation is final and
+journaled (`authority_grant_revoked`); `409` when already revoked, `404` outside the
+caller's sources.
+
 ### `POST /approval-channels/slack/{channel}`
 
 The Interactivity Request URL of the Slack app behind a `slack` channel with buttons.
@@ -375,7 +412,9 @@ when this replica last converged (`reconciled_at`, `reconcile_error`) and
 ### `GET /api/journal?from=&limit=`, `GET /api/journal/keys`
 
 Tower's signed journal (newest `limit` when `from` is omitted; at most 500 per page) and
-its public key. `/api/journal/keys` needs no authentication, like a JWKS endpoint.
+its public key. `/api/journal/keys` needs no authentication, like a JWKS endpoint. Pages
+carry `trimmed_through`: with `[journal_archive] trim_after_archive`, entries through it
+are in the archive only, and a `from` at or below it answers `410 journal_trimmed`.
 
 ## Change
 
@@ -586,6 +625,9 @@ t $TOWER/api/revocations
 #    "mismatches": 0, "pending_requests": 0, "two_person_restore": true,
 #    "sources": [{"id": "acme-support-eu", "live": "read"}]}
 ```
+
+A caller limited to some sources gets its sources only, and `pending_requests` is
+`null`: restore requests act on every runtime.
 
 Each source's live list (`GET /v1/revocations`, read with its control key, 5 s timeout)
 is reconciled with the revocations Tower verified in its audit chain:
@@ -866,7 +908,7 @@ tokens continue to work in both modes.
 
 | Route | Who | Purpose |
 |---|---|---|
-| `GET /api/endpoints` | viewer | devices with coverage, deployment `profile` and the `guarantees` it does not keep (`degraded`, `unverified`), the `health` checks that failed (`health.failed`), policy acknowledgement, last report and `issues`; fleet `totals` (including devices per profile); the assigned bundle; open enrollment tokens |
+| `GET /api/endpoints?limit=&cursor=` | viewer | a page of devices in id order (`limit` 500 by default, at most 1000; `cursor` from the previous page's `next_cursor`, `null` on the last) with coverage, deployment `profile` and the `guarantees` it does not keep (`degraded`, `unverified`), the `health` checks that failed (`health.failed`), policy acknowledgement, last report and `issues`; fleet `totals` (including devices per profile) on the first page, `null` on later ones; the assigned bundle; open enrollment tokens |
 | `GET /api/endpoints/{id}` | viewer | one device as `GET /api/endpoints` lists it, with each agent `integrations` status from its latest report; 404 for an unknown id |
 | `POST /api/endpoints/enrollments` | operator | `{"note", "hours"?: 24, "uses"?: 1, "release"?, "agents"?: ["claude-code"], "tower_url"?}` → `201 {"id", "token", "expires_at", "uses", "installer"}`; the token and the installer (a shell script that enrolls, runs `ctx endpoint install` for each agent of `claude-code`, `codex`, `cursor`, and reports) are shown once, and the token is stored as a hash. With `release`, each device the token enrolls gets that release ahead of the fleet's policy |
 | `GET /api/endpoints/enrollments` | viewer | every token, newest first: `note`, `state` (`open`, `used`, `expired`, `revoked`), `uses`, `uses_left`, `enrolled`, `revoked_devices`, `release`, `agents`, `expires_at`, `revoked` |

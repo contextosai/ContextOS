@@ -45,6 +45,23 @@ pub struct ServerConfig {
     /// terminating proxy (see `tls_server`). Unset: plain HTTP behind your proxy.
     #[serde(default)]
     pub tls: Option<crate::tls_server::TlsConfig>,
+    /// Plain HTTP: most connections open at once (at least 1); further clients wait
+    /// to be accepted. With `[server.tls]`, its own `max_connections` applies.
+    #[serde(default = "default_max_connections")]
+    pub max_connections: usize,
+    /// Plain HTTP: seconds a connection may sit with no request in progress, and an
+    /// HTTP/1.1 client may take to send a request's headers, before it is closed (at
+    /// least 1). With `[server.tls]`, its own `header_timeout_secs` applies.
+    #[serde(default = "default_header_timeout")]
+    pub header_timeout_secs: u64,
+}
+
+fn default_max_connections() -> usize {
+    10_000
+}
+
+fn default_header_timeout() -> u64 {
+    30
 }
 
 fn default_max_body() -> usize {
@@ -143,7 +160,18 @@ pub struct ApiKey {
     /// Principal the key authenticates.
     pub principal_id: String,
     /// API scopes granted, such as `admit`, `dispatch` or `audit:read`.
+    #[serde(default)]
     pub scopes: Vec<String>,
+    /// Roles bound in the key's tenant (see [`crate::roles`]): built-in such as
+    /// `agent_runtime`, `operator`, `auditor`, `config_admin`, `approver`, `evaluator`,
+    /// or `[[roles]]`. Their scopes add to `scopes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+    /// Roles bound deployment-wide: their scopes, and the principal is a platform
+    /// operator for every tenant (global kill switch, quarantine release). Must include
+    /// a role with `control`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deployment_roles: Vec<String>,
     /// The agent ids this key is issued for (see [`crate::agent_binding`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_ids: Option<Vec<String>>,
@@ -401,10 +429,27 @@ pub struct HttpRouteConfig {
 pub struct OAuthClientConfig {
     /// Token endpoint of the authorization server.
     pub token_url: String,
-    /// OAuth client id.
+    /// `client_credentials` (default), or `token_exchange` (RFC 8693): trade the
+    /// workload token in `subject_token_file` for the provider's token.
+    #[serde(default)]
+    pub grant: OAuthGrant,
+    /// OAuth client id. A token exchange may leave it and `client_secret_env` out
+    /// when the subject token alone authenticates the gateway.
+    #[serde(default)]
     pub client_id: String,
     /// Environment variable holding the client secret.
-    pub client_secret_env: String,
+    #[serde(default)]
+    pub client_secret_env: Option<String>,
+    /// `token_exchange`: the file holding the gateway's subject token, such as a
+    /// projected service account token, read on every exchange.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject_token_file: Option<String>,
+    /// `token_exchange`: the subject token's type.
+    #[serde(default = "default_subject_token_type")]
+    pub subject_token_type: String,
+    /// `token_exchange`: the `audience` to ask for, when the server uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience: Option<String>,
     /// Scope to request, if the server needs one.
     #[serde(default)]
     pub scope: Option<String>,
@@ -418,6 +463,19 @@ pub struct OAuthClientConfig {
 
 fn default_refresh_before() -> u64 {
     60
+}
+
+fn default_subject_token_type() -> String {
+    "urn:ietf:params:oauth:token-type:jwt".into()
+}
+
+/// How `[adapters.oauth]` obtains tokens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OAuthGrant {
+    #[default]
+    ClientCredentials,
+    TokenExchange,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]

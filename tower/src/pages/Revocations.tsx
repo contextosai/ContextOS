@@ -29,6 +29,8 @@ export function Revocations() {
     queryKey: ["restore-requests"],
     queryFn: () => api<{ requests: RestoreRequest[] }>("/api/revocations/restore-requests"),
     refetchInterval: 15_000,
+    // Restore requests act on every runtime: not shown to someone limited to some sources.
+    enabled: me !== undefined && !me.scope,
   });
   const data = view.data;
   const requests = reqs.data?.requests ?? [];

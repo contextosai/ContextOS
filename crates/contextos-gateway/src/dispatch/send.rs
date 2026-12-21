@@ -89,7 +89,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
                 &loop_key,
                 &call_signature,
                 &operation_id,
-                self.loop_limit.is_some(),
+                p.guards.guards.loop_limit.is_some(),
                 loops.as_ref(),
             )
             .await;

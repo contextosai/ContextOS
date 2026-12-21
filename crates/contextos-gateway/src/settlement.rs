@@ -191,6 +191,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         now: &str,
     ) -> Result<(), GatewayError> {
         if !p.check {
+            let body = p.stamp(body);
             let entry = self.audit.append(&p.admission.tenant_id, kind, body, now).await?;
             p.report.audit_sequences.push(entry.sequence);
         }

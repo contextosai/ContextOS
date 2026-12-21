@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::fleet::Fleet;
 use crate::governance::Finding;
+use crate::tenant_scope::Visible;
 
 /// Rows of each ranked list.
 pub const TOP: usize = 10;
@@ -36,18 +37,21 @@ pub fn approvals_backlog(fleet: &Fleet) -> Vec<Value> {
     rows
 }
 
-/// Everything but the live ceilings.
+/// Everything but the live ceilings, as `visible` lets its caller see it. `findings`
+/// and `waivers` are already limited to the caller's agents. The approvals backlog is
+/// counted per capability across every source, so a limited caller does not get it.
 #[must_use]
-pub fn dashboard(fleet: &Fleet, findings: &[Finding], waivers: &Value, now: &str) -> Value {
+pub fn dashboard(fleet: &Fleet, findings: &[Finding], waivers: &Value, now: &str, visible: &Visible) -> Value {
     let mut held: Vec<(String, u64)> = fleet
         .agents
         .values()
+        .filter(|a| visible.agent(a))
         .map(|a| (a.key.clone(), a.unresolved_effects()))
         .filter(|(_, n)| *n > 0)
         .collect();
     held.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     let mut denials: BTreeMap<String, u64> = BTreeMap::new();
-    for a in fleet.agents.values() {
+    for a in fleet.agents.values().filter(|a| visible.agent(a)) {
         for (reason, n) in &a.refusals {
             *denials.entry(reason.clone()).or_default() += n;
         }
@@ -70,9 +74,8 @@ pub fn dashboard(fleet: &Fleet, findings: &[Finding], waivers: &Value, now: &str
         .flatten()
         .filter(|w| w["status"] == "approved" && w["expires_at"].as_str().is_some_and(|e| e > now))
         .collect();
-    let chains: Vec<Value> = fleet
-        .sources
-        .values()
+    let sources = || fleet.sources.values().filter(|s| visible.source(&s.id));
+    let chains: Vec<Value> = sources()
         .map(|s| {
             json!({"source": s.id, "verified_to": s.verified_to, "head": s.head,
                 "behind": s.head.saturating_sub(s.verified_to), "broken": s.broken.is_some(), "last_sync": s.last_sync})
@@ -84,15 +87,20 @@ pub fn dashboard(fleet: &Fleet, findings: &[Finding], waivers: &Value, now: &str
         .filter_map(|r| r["waiting"].as_u64())
         .fold(0u64, u64::saturating_add);
     backlog.truncate(TOP);
+    let approvals_backlog = if visible.is_everything() {
+        json!({"waiting": backlog_waiting, "by_capability": backlog})
+    } else {
+        Value::Null
+    };
     json!({
         "generated_at": now,
-        "release_refusals": history(fleet, "release_evaluation_refusal", fleet.sources.values().flat_map(|s| &s.release_refusals)),
-        "workload_renewals": history(fleet, "workload_renewed", fleet.sources.values().flat_map(|s| &s.workload_renewals)),
+        "release_refusals": history(sources(), "release_evaluation_refusal", sources().flat_map(|s| &s.release_refusals)),
+        "workload_renewals": history(sources(), "workload_renewed", sources().flat_map(|s| &s.workload_renewals)),
         "held_effects": {"total": held.iter().map(|(_, n)| *n).fold(0u64, u64::saturating_add),
             "agents": held.iter().take(TOP).map(|(k, n)| json!({"agent": k, "held": n})).collect::<Vec<_>>()},
         "denials": {"total": denials.iter().map(|(_, n)| *n).fold(0u64, u64::saturating_add),
             "by_reason": denials.iter().take(TOP).map(|(r, n)| json!({"reason": r, "count": n})).collect::<Vec<_>>()},
-        "approvals_backlog": {"waiting": backlog_waiting, "by_capability": backlog},
+        "approvals_backlog": approvals_backlog,
         "waivers": {"active": active_waivers.len()},
         "policy_drift": drift,
         "break_glass_unreviewed": open.iter().filter(|f| f.rule == "break_glass_unreviewed").count(),
@@ -103,8 +111,12 @@ pub fn dashboard(fleet: &Fleet, findings: &[Finding], waivers: &Value, now: &str
     })
 }
 
-fn history<'a>(fleet: &Fleet, kind: &str, events: impl Iterator<Item = &'a Value>) -> Value {
-    let total: u64 = fleet.sources.values().filter_map(|s| s.event_counts.get(kind)).sum();
+fn history<'a>(
+    sources: impl Iterator<Item = &'a crate::fleet::SourceState>,
+    kind: &str,
+    events: impl Iterator<Item = &'a Value>,
+) -> Value {
+    let total: u64 = sources.filter_map(|s| s.event_counts.get(kind)).sum();
     let mut recent: Vec<_> = events.collect();
     recent.sort_by_key(|event| {
         std::cmp::Reverse((
@@ -161,7 +173,13 @@ mod tests {
                 "missing_suites":["safety"]
             })));
         }
-        let view = dashboard(&fleet, &[], &Value::Null, "2026-10-21T11:00:00Z");
+        let view = dashboard(
+            &fleet,
+            &[],
+            &Value::Null,
+            "2026-10-21T11:00:00Z",
+            &Visible::everything(),
+        );
         let rows = &view["release_refusals"];
         assert_eq!(rows["total"], 14);
         assert_eq!(rows["recent"].as_array().unwrap().len(), TOP);
@@ -181,7 +199,13 @@ mod tests {
             "authorization_sequence":1,"certificate_rotated":true,"client_cert_sha256":"private","signature":"private"});
         fleet.apply("eu", &entry(1, "workload_renewal_authorized", payload.clone()));
         fleet.apply("eu", &entry(2, "workload_renewed", payload));
-        let view = dashboard(&fleet, &[], &Value::Null, "2026-10-21T11:00:00Z");
+        let view = dashboard(
+            &fleet,
+            &[],
+            &Value::Null,
+            "2026-10-21T11:00:00Z",
+            &Visible::everything(),
+        );
         let history = &view["workload_renewals"];
         assert_eq!(history["total"], 1);
         assert_eq!(history["recent"][0]["revision"], 4);
@@ -239,7 +263,7 @@ mod tests {
             "approval_denied",
             json!({"capability_id": "pay.refund", "approvers": ["b"]}),
         ));
-        let d = dashboard(&fleet, &[], &json!([]), "2026-10-21T11:00:00Z");
+        let d = dashboard(&fleet, &[], &json!([]), "2026-10-21T11:00:00Z", &Visible::everything());
         assert_eq!(d["held_effects"]["total"], 1);
         assert_eq!(d["held_effects"]["agents"][0]["agent"], "acme/agt_a");
         assert_eq!(

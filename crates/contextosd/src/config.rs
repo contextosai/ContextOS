@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 mod sections;
+
+fn default_guard_reload_secs() -> u64 {
+    5
+}
 pub use crate::guards::{CompletionScores, DEFAULT_SCORE_FLOORS, GuardsConfig, ScoreFloors};
 pub use sections::*;
 
@@ -20,6 +24,9 @@ pub struct Config {
     pub audit: AuditConfig,
     /// What this deployment declares it implements (`RuntimeSupportDeclaration`).
     pub support: SupportConfig,
+    /// Named sets of scopes that keys and OIDC claim values bind (see [`crate::roles`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<crate::roles::RoleConfig>,
     /// API keys, configured as hashes only (`ctx hash-key`).
     #[serde(default)]
     pub api_keys: Vec<ApiKey>,
@@ -77,6 +84,11 @@ pub struct Config {
     /// default) reads them at startup and on `POST /v1/packs/reload` only.
     #[serde(default)]
     pub pack_reload_secs: u64,
+    /// How often each replica reads tenants' guard documents for changes another
+    /// replica made (see [`crate::guard_documents`]); 0 applies them only at startup
+    /// and on this replica's own changes.
+    #[serde(default = "default_guard_reload_secs")]
+    pub guard_reload_secs: u64,
     /// When set, every pack must carry a valid detached signature (`<file>.sig`) by
     /// one of these keys, or it is not loaded (see
     /// [`contextos_audit::pack_signature`]).
@@ -134,6 +146,20 @@ pub fn startup_refusal(config: &Config) -> Option<String> {
 }
 
 impl Config {
+    /// The role table: built-in roles and `[[roles]]`.
+    pub fn role_table(&self) -> Result<crate::roles::Roles, ConfigError> {
+        crate::roles::Roles::new(&self.roles).map_err(ConfigError::Invalid)
+    }
+
+    /// A key's effective scopes: its own and its roles'. Empty if a role is unknown,
+    /// which loading refuses.
+    pub fn key_scopes(&self, key: &ApiKey) -> Vec<String> {
+        crate::roles::Roles::new(&self.roles)
+            .and_then(|r| r.grant(&key.scopes, &key.roles, &key.deployment_roles))
+            .map(|g| g.scopes)
+            .unwrap_or_default()
+    }
+
     /// `[guards] required_release_refs`, with the mode's default when unset.
     pub fn required_release_refs(&self) -> Vec<String> {
         self.guards.required_release_refs.clone().unwrap_or_else(|| {
@@ -186,58 +212,19 @@ impl Config {
         crate::conformance_acceptance::check(&config).map_err(ConfigError::Invalid)?;
         crate::notifications::check(&config).map_err(ConfigError::Invalid)?;
         crate::audit_sinks::check(&config).map_err(ConfigError::Invalid)?;
-        contextos_gateway::circuit_breakers::validate(&config.guards.circuit_breakers).map_err(ConfigError::Invalid)?;
-        if let Some(review) = &config.guards.approval_review {
-            review.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(timeout) = &config.guards.approval_timeout {
-            timeout.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(monitor) = &config.guards.action_monitor {
-            monitor.validate().map_err(ConfigError::Invalid)?;
-            if config.providers.as_ref().is_none_or(|p| p.action_monitor.is_none()) {
-                return Err(ConfigError::Invalid(
-                    "[guards.action_monitor] needs [providers.action_monitor]".into(),
-                ));
-            }
-        }
-        if let Some(step_up) = &config.guards.approval_step_up {
-            step_up.validate().map_err(ConfigError::Invalid)?;
-        }
-        contextos_gateway::change_windows::validate(&config.guards.change_windows).map_err(ConfigError::Invalid)?;
-        contextos_gateway::usage_ceilings::validate(&config.guards.usage_ceilings).map_err(ConfigError::Invalid)?;
+        let action_monitor = config.providers.as_ref().is_some_and(|p| p.action_monitor.is_some());
+        let mutual_tls = config
+            .server
+            .tls
+            .as_ref()
+            .and_then(|tls| tls.client_ca_path.as_ref())
+            .is_some();
+        config
+            .guards
+            .validate(action_monitor, mutual_tls)
+            .map_err(ConfigError::Invalid)?;
         if let Some(signing) = &config.pack_signing {
             signing.keys().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(models) = &config.guards.models {
-            models.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(re) = &config.guards.release_evaluations {
-            re.validate().map_err(ConfigError::Invalid)?;
-            if re.workload.is_some()
-                && config
-                    .server
-                    .tls
-                    .as_ref()
-                    .and_then(|tls| tls.client_ca_path.as_ref())
-                    .is_none()
-            {
-                return Err(ConfigError::Invalid(
-                    "workload attestation requires [server.tls] client_ca_path (mutual TLS)".into(),
-                ));
-            }
-        }
-        if let Some(bg) = &config.guards.break_glass {
-            bg.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(flow) = &config.guards.information_flow {
-            flow.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(tiers) = &config.guards.risk_tiers {
-            tiers.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(environments) = &config.guards.environments {
-            environments.validate().map_err(ConfigError::Invalid)?;
         }
         if let Some(url) = &config.server.public_url {
             crate::protected_resource::check_public_url(url, config.server.mode == Mode::Development)
@@ -278,9 +265,12 @@ impl Config {
                     key.principal_id
                 )));
             }
-            if key.tenant_id.is_empty() || key.principal_id.is_empty() || key.scopes.is_empty() {
+            if key.tenant_id.is_empty()
+                || key.principal_id.is_empty()
+                || (key.scopes.is_empty() && key.roles.is_empty() && key.deployment_roles.is_empty())
+            {
                 return Err(ConfigError::Invalid(
-                    "api keys need a tenant, principal and scopes".into(),
+                    "api keys need a tenant, principal and scopes or roles".into(),
                 ));
             }
             // A misspelt scope would silently grant nothing; refuse it instead.
@@ -294,6 +284,15 @@ impl Config {
                     key.principal_id
                 )));
             }
+        }
+        let roles = self.role_table()?;
+        for key in &self.api_keys {
+            roles
+                .grant(&key.scopes, &key.roles, &key.deployment_roles)
+                .map_err(|e| ConfigError::Invalid(format!("api key for {}: {e}", key.principal_id)))?;
+        }
+        for issuer in &self.oidc {
+            crate::oidc_roles::check(issuer, &roles).map_err(ConfigError::Invalid)?;
         }
         let mut key_ids = std::collections::BTreeSet::new();
         for key in &self.api_keys {
@@ -343,68 +342,23 @@ impl Config {
                 )));
             }
         }
-        // Separation of duties holds per tenant principal, not per key: an evaluator's
-        // principal may not also run or admit agents through another key in the same tenant.
-        let runs = |tenant: &str, principal: &str| {
-            self.api_keys.iter().any(|k| {
-                k.tenant_id == tenant
-                    && k.principal_id == principal
-                    && k.scopes.iter().any(|s| s == "admit" || s == "dispatch")
-            })
-        };
-        if let Some(key) = self
-            .api_keys
-            .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "evaluate" || s == "meter") && runs(&k.tenant_id, &k.principal_id))
-        {
-            return Err(ConfigError::Invalid(format!(
-                "principal {} cannot both evaluate or meter and admit or dispatch",
-                key.principal_id
-            )));
+        // Separation of duties holds per tenant principal, not per key, and on effective
+        // scopes: an evaluator's principal may not also run or admit agents through another
+        // key or a role in the same tenant (see [`crate::roles::conflict`]).
+        let mut principals: std::collections::BTreeMap<(&str, &str), std::collections::BTreeSet<String>> =
+            std::collections::BTreeMap::new();
+        for key in &self.api_keys {
+            principals
+                .entry((&key.tenant_id, &key.principal_id))
+                .or_default()
+                .extend(self.key_scopes(key));
         }
-        // Whoever can lift guards in an incident does not also act under them.
-        if let Some(key) = self
-            .api_keys
-            .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "break_glass") && runs(&k.tenant_id, &k.principal_id))
-        {
-            return Err(ConfigError::Invalid(format!(
-                "principal {} cannot both open break-glass and admit or dispatch",
-                key.principal_id
-            )));
-        }
-        // Whoever widens a task on its principal's behalf does not also run it.
-        if let Some(key) = self
-            .api_keys
-            .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "authorize") && runs(&k.tenant_id, &k.principal_id))
-        {
-            return Err(ConfigError::Invalid(format!(
-                "principal {} cannot both authorize tasks and admit or dispatch",
-                key.principal_id
-            )));
-        }
-        // Whoever attests that a started effect did not apply does not also run it.
-        if let Some(key) = self
-            .api_keys
-            .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "attest") && runs(&k.tenant_id, &k.principal_id))
-        {
-            return Err(ConfigError::Invalid(format!(
-                "principal {} cannot both attest absence and admit or dispatch",
-                key.principal_id
-            )));
-        }
-        // Whoever proposes or approves configuration does not also run agents under it.
-        if let Some(key) = self
-            .api_keys
-            .iter()
-            .find(|k| k.scopes.iter().any(|s| s == "config") && runs(&k.tenant_id, &k.principal_id))
-        {
-            return Err(ConfigError::Invalid(format!(
-                "principal {} cannot both hold config and admit or dispatch",
-                key.principal_id
-            )));
+        for ((_, principal), scopes) in &principals {
+            if let Some(duty) = crate::roles::conflict(scopes.iter().map(String::as_str)) {
+                return Err(ConfigError::Invalid(format!(
+                    "principal {principal} cannot both {duty} and admit or dispatch"
+                )));
+            }
         }
         for (section, list) in [
             ("[kill_switch] global_principals", &self.kill_switch.global_principals),
@@ -438,9 +392,6 @@ impl Config {
         }
         self.limits.check().map_err(ConfigError::Invalid)?;
         self.retention.check().map_err(ConfigError::Invalid)?;
-        if let Some(archive) = &self.audit_archive {
-            archive.check().map_err(ConfigError::Invalid)?;
-        }
         if let Some(tls) = &self.server.tls
             && !tls.spiffe_agents.is_empty()
         {
@@ -453,6 +404,11 @@ impl Config {
         }
         contextos_gateway::privacy::validate_pointers(&self.privacy.subject_pointers).map_err(ConfigError::Invalid)?;
         let development = self.server.mode == Mode::Development;
+        if let Some(archive) = &self.audit_archive {
+            archive
+                .check("audit_archive", development)
+                .map_err(ConfigError::Invalid)?;
+        }
         for issuer in &self.oidc {
             issuer.check(development).map_err(ConfigError::Invalid)?;
         }

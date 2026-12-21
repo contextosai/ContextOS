@@ -13,9 +13,12 @@
 //!   effect.
 //!
 //! Time is the gateway's own, from when it first asked (see [`crate::approval_events`]).
-//! At most [`MAX_TRACKED`] requests per tenant are watched; past that a new request is
-//! not timed out, which is recorded as `index_full` in the tenant's audit chain and
-//! shows in `contextos_index_fill_ratio` before it happens.
+//! The watch list is split into [`PAGES`] documents by request id, each holding at
+//! most [`PAGE_CAPACITY`] requests, so a tenant can have [`MAX_TRACKED`] watched at
+//! once and concurrent requests rarely contend on one document. Past a page's
+//! capacity a new request is not timed out, which is recorded as `index_full` in the
+//! tenant's audit chain and shows in `contextos_index_fill_ratio` (the fullest page)
+//! before it happens.
 
 use contextos_contract::validation::{elapsed_millis, is_contract_timestamp};
 use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore};
@@ -28,10 +31,14 @@ use crate::{Gateway, GatewayError};
 
 pub const MIN_TIMEOUT_SECONDS: u64 = 60;
 pub const MAX_TIMEOUT_SECONDS: u64 = 7 * 86_400;
-/// Requests watched per tenant at most. 9 000 leaves the index document (one value per entry, plus its own fields) inside
-/// the store's 10 000-value limit, so a full index refuses an entry instead of failing
-/// the write.
-pub const MAX_TRACKED: usize = 9_000;
+/// Requests watched per page at most. 9 000 leaves a page (one value per entry, plus its
+/// own fields) inside the store's 10 000-value limit, so a full page refuses an entry
+/// instead of failing the write.
+pub const PAGE_CAPACITY: usize = 9_000;
+/// Pages of the watch list per tenant.
+pub const PAGES: usize = 8;
+/// Requests watched per tenant at most.
+pub const MAX_TRACKED: usize = PAGE_CAPACITY * PAGES;
 /// Compare-and-swap attempts on the watch list before giving up for this call.
 const ATTEMPTS: usize = 8;
 
@@ -76,8 +83,33 @@ impl TimeoutPolicy {
     }
 }
 
-fn watch_key(tenant_id: &str) -> DocKey {
-    DocKey::new(tenant_id, DocKind::ApprovalTimeouts, "open")
+/// A page of the watch list; page 0 keeps the name of the single list it replaced.
+fn page_key(tenant_id: &str, page: usize) -> DocKey {
+    if page == 0 {
+        DocKey::new(tenant_id, DocKind::ApprovalTimeouts, "open")
+    } else {
+        DocKey::new(tenant_id, DocKind::ApprovalTimeouts, format!("open.{page}"))
+    }
+}
+
+/// The page a request is watched on (FNV-1a of its id).
+fn page_of(request_id: &str) -> usize {
+    let hash = request_id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    usize::try_from(hash % PAGES as u64).unwrap_or(0)
+}
+
+/// The watch-list page that holds `request_id`.
+#[must_use]
+pub fn watch_page_key(tenant_id: &str, request_id: &str) -> DocKey {
+    page_key(tenant_id, page_of(request_id))
+}
+
+/// Every page of the tenant's watch list.
+#[must_use]
+pub fn watch_page_keys(tenant_id: &str) -> Vec<DocKey> {
+    (0..PAGES).map(|p| page_key(tenant_id, p)).collect()
 }
 
 fn watched(body: Option<&Value>) -> Vec<String> {
@@ -95,8 +127,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
     }
 
     /// Changes the watch list with `edit` (which returns `false` to leave it as is).
-    async fn edit_watch(&self, tenant_id: &str, edit: impl Fn(&mut Vec<String>) -> bool) -> Result<(), GatewayError> {
-        let key = watch_key(tenant_id);
+    async fn edit_watch(
+        &self,
+        tenant_id: &str,
+        page: usize,
+        edit: impl Fn(&mut Vec<String>) -> bool,
+    ) -> Result<(), GatewayError> {
+        let key = page_key(tenant_id, page);
         for _ in 0..ATTEMPTS {
             let current = self.store.get(&key).await?;
             let mut ids = watched(current.as_ref().map(|c| &c.body));
@@ -136,11 +173,11 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             return Ok(());
         }
         let full = std::sync::atomic::AtomicBool::new(false);
-        self.edit_watch(tenant_id, |ids| {
+        self.edit_watch(tenant_id, page_of(request_id), |ids| {
             if ids.iter().any(|id| id == request_id) {
                 return false;
             }
-            if ids.len() >= MAX_TRACKED {
+            if ids.len() >= PAGE_CAPACITY {
                 full.store(true, std::sync::atomic::Ordering::Relaxed);
                 return false;
             }
@@ -211,13 +248,38 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
     }
 
     /// Times out watched requests of `tenant` with no redemption past the timeout,
-    /// examining at most `limit` using a rotating cursor so older waiting requests
-    /// never starve newer ones. Returns how many timed out.
+    /// examining at most `limit` across the pages (in proportion to how many each
+    /// holds) using a rotating cursor per page, so older waiting requests never starve
+    /// newer ones. Returns how many timed out.
     pub async fn expire_approvals(&self, tenant: &str, limit: usize) -> Result<usize, GatewayError> {
         let Some(policy) = self.approval_timeout.clone() else {
             return Ok(0);
         };
-        let doc = self.store.get(&watch_key(tenant)).await?;
+        let mut sizes = Vec::with_capacity(PAGES);
+        for page in 0..PAGES {
+            let doc = self.store.get(&page_key(tenant, page)).await?;
+            sizes.push(watched(doc.as_ref().map(|c| &c.body)).len());
+        }
+        let total: usize = sizes.iter().sum();
+        let mut timed_out = 0;
+        for (page, size) in sizes.into_iter().enumerate() {
+            if size == 0 || total == 0 {
+                continue;
+            }
+            let budget = (limit * size).div_ceil(total).min(size);
+            timed_out += self.expire_page(tenant, page, budget, &policy).await?;
+        }
+        Ok(timed_out)
+    }
+
+    async fn expire_page(
+        &self,
+        tenant: &str,
+        page: usize,
+        limit: usize,
+        policy: &TimeoutPolicy,
+    ) -> Result<usize, GatewayError> {
+        let doc = self.store.get(&page_key(tenant, page)).await?;
         let ids = watched(doc.as_ref().map(|c| &c.body));
         if ids.is_empty() || limit == 0 {
             return Ok(0);
@@ -233,7 +295,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         let scan_count = limit.min(ids.len());
         for offset in 0..scan_count {
             let id = &ids[(cursor + offset) % ids.len()];
-            match self.examine_request(tenant, id, &policy, &now).await? {
+            match self.examine_request(tenant, id, policy, &now).await? {
                 Examined::Waiting => {}
                 Examined::Settled => done.push(id.clone()),
                 Examined::TimedOut => {
@@ -245,7 +307,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         let advance = ids.len() > limit;
         if !done.is_empty() || advance {
             let next_cursor = (cursor + scan_count) % ids.len();
-            let key = watch_key(tenant);
+            let key = page_key(tenant, page);
             for _ in 0..ATTEMPTS {
                 let current = self.store.get(&key).await?;
                 let mut cur_ids = watched(current.as_ref().map(|c| &c.body));
@@ -369,5 +431,24 @@ mod tests {
         policy.timeout_seconds = MAX_TIMEOUT_SECONDS + 1;
         assert!(policy.validate().is_err());
         assert_eq!(OnTimeout::default(), OnTimeout::Escalate);
+    }
+}
+
+#[cfg(test)]
+mod paging_tests {
+    use super::*;
+
+    #[test]
+    fn requests_spread_over_every_page_and_page_zero_keeps_its_name() {
+        let mut counts = [0usize; PAGES];
+        for i in 0..8_000 {
+            counts[page_of(&format!("apr_{i}"))] += 1;
+        }
+        assert!(counts.iter().all(|&c| c > 800), "{counts:?}");
+        assert_eq!(page_of("apr_1"), page_of("apr_1"), "stable");
+        assert_eq!(page_key("t", 0).id, "open");
+        assert_eq!(page_key("t", 3).id, "open.3");
+        assert_eq!(watch_page_keys("t").len(), PAGES);
+        const { assert!(MAX_TRACKED > PAGE_CAPACITY) };
     }
 }

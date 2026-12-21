@@ -22,7 +22,13 @@ pub struct Caller {
     pub peer_certificate_sha256: Option<String>,
     pub tenant_id: String,
     pub principal_id: String,
+    /// Effective scopes: granted directly and through roles.
     pub scopes: Vec<String>,
+    /// The roles bound to the credential (see [`crate::roles`]).
+    pub roles: Vec<String>,
+    /// Bound to a deployment-wide role: a platform operator for every tenant, accepted
+    /// by the runtime-wide controls.
+    pub deployment_wide: bool,
     /// The agent ids this credential is issued for, if it names any (see
     /// [`crate::agent_binding`]).
     pub agents: Option<Vec<String>>,
@@ -58,6 +64,12 @@ impl Caller {
     pub fn has(&self, scope: &str) -> bool {
         self.scopes.iter().any(|s| s == scope)
     }
+
+    /// Whether a runtime-wide control accepts the caller: listed in `principals`, or
+    /// bound to a deployment-wide role.
+    pub fn runtime_wide(&self, principals: &[crate::config::TenantPrincipal]) -> bool {
+        self.deployment_wide || principals.iter().any(|p| p.is(&self.tenant_id, &self.principal_id))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +77,7 @@ pub struct Authenticator {
     /// Each key's digest, caller and expiry (Unix seconds).
     keys: Vec<([u8; 32], Caller, Option<u64>)>,
     configured: Arc<Vec<ApiKey>>,
+    roles: crate::roles::Roles,
     revoked: Arc<crate::api_keys::Revoked>,
     issuers: Vec<Arc<OidcIssuer>>,
 }
@@ -78,12 +91,15 @@ fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
 }
 
 impl Authenticator {
-    pub fn new(keys: &[ApiKey]) -> Self {
+    /// Keys whose roles do not resolve against `roles` are left out (loading refuses
+    /// such a configuration first).
+    pub fn new(keys: &[ApiKey], roles: &crate::roles::Roles) -> Self {
         let configured = Arc::new(keys.to_vec());
         let keys = keys
             .iter()
             .filter_map(|k| {
                 let digest = crate::api_keys::digest(k)?;
+                let grant = roles.grant(&k.scopes, &k.roles, &k.deployment_roles).ok()?;
                 let expires = k.expires_at.as_deref().and_then(crate::api_keys::unix_seconds);
                 Some((
                     digest,
@@ -91,7 +107,9 @@ impl Authenticator {
                         peer_certificate_sha256: None,
                         tenant_id: k.tenant_id.clone(),
                         principal_id: k.principal_id.clone(),
-                        scopes: k.scopes.clone(),
+                        scopes: grant.scopes,
+                        roles: grant.roles,
+                        deployment_wide: grant.deployment,
                         agents: k.agent_ids.clone(),
                         agent_source: k.agent_ids.as_ref().map(|_| "api_key".to_owned()),
                         user: None,
@@ -103,6 +121,7 @@ impl Authenticator {
         Self {
             keys,
             configured,
+            roles: roles.clone(),
             revoked: Arc::default(),
             issuers: Vec::new(),
         }
@@ -111,6 +130,11 @@ impl Authenticator {
     /// The configured API keys.
     pub fn configured(&self) -> &[ApiKey] {
         &self.configured
+    }
+
+    /// The roles keys and issuers bind (see [`crate::roles`]).
+    pub fn roles(&self) -> &crate::roles::Roles {
+        &self.roles
     }
 
     /// The keys revoked at runtime (see [`crate::api_keys`]).

@@ -4,6 +4,9 @@
 //! request and report what is *known* about the effect. They never decide whether an
 //! effect is allowed; the gateway has already done so before an adapter runs.
 
+pub mod archive;
+pub mod archive_store;
+pub mod archive_trim;
 pub mod endpoints;
 pub mod http;
 pub mod http_routes;
@@ -19,6 +22,6 @@ pub mod transport;
 pub use endpoints::Endpoints;
 pub use http::HttpAdapter;
 pub use mcp::{McpAdapter, ResultProjection};
-pub use oauth::OAuthClientCredentials;
+pub use oauth::{OAuthClientCredentials, TokenExchange};
 pub use remote::{RemoteApprovals, RemoteAuthority, RemoteConstraints, RemoteFacts, RemoteIdempotency};
 pub use transport::{Credential, CredentialBroker, EndpointError, NoCredentials, TransportPolicy};

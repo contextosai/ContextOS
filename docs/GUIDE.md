@@ -331,6 +331,66 @@ expires_at = "2027-03-31T00:00:00Z"       # refused after this time
   (webhooks subscribed to `revocation` receive it). It cannot be undone: issue a new
   key. Remove a revoked key from the configuration at the next change.
 
+#### Admin roles
+
+Instead of listing scopes on every key, bind a key or an identity-provider group to a
+named role. Six roles are built in:
+
+| Role | Scopes |
+|---|---|
+| `agent_runtime` | `compile`, `admit`, `dispatch`, `reconcile`, `outcome:report` |
+| `operator` | `control`, `audit:read`, `reconcile` |
+| `auditor` | `audit:read` |
+| `config_admin` | `config`, `audit:read` |
+| `approver` | `authorize` |
+| `evaluator` | `evaluate` |
+
+`[[roles]]` adds others. A key may list `scopes`, `roles` or both; its effective scopes
+are the union, and keys that list scopes only work as before:
+
+```toml
+[[roles]]
+name = "refund_runtime"
+scopes = ["admit", "dispatch"]
+
+[[api_keys]]
+key_sha256 = "sha256:…"
+tenant_id = "tenant_acme_prod"
+principal_id = "svc_refunds"
+roles = ["refund_runtime", "auditor"]     # bound in tenant_acme_prod
+
+[[api_keys]]
+key_sha256 = "sha256:…"
+tenant_id = "tenant_platform"
+principal_id = "svc_platform_oncall"
+deployment_roles = ["operator"]           # bound deployment-wide
+
+[[oidc]]
+# …
+role_claim = "groups"                     # or realm_access.roles, a JSON Pointer, …
+role_map = { "agent-hosts" = ["agent_runtime"], "audit" = ["auditor"] }
+deployment_role_map = { "platform-oncall" = ["operator"] }
+```
+
+- **Tenant-bound or deployment-wide.** A role in `roles` (or `role_map`) grants its
+  scopes in the key's or token's tenant. A role in `deployment_roles` (or
+  `deployment_role_map`) grants the same scopes and makes the principal a platform
+  operator for every tenant this runtime serves: the global kill switch and releasing
+  a quarantine accept it as if it were listed in `[kill_switch] global_principals` and
+  `[guards] quarantine_releasers`. A deployment-wide binding must include a role with
+  `control`. Every request is still bound to the caller's own tenant.
+- **Separation of duties holds through roles.** The checks that keep a principal from
+  both running agents (`admit`, `dispatch`) and evaluating, metering, opening
+  break-glass, authorizing tasks, attesting absence or holding `config` apply to
+  effective scopes: startup refuses a role, a principal's keys, or a `role_map` entry
+  that combine them, and a token whose groups map to such a combination is refused.
+- **Unknown names are refused** at startup: a role a key or mapping names but nobody
+  defined, a `[[roles]]` entry with an unknown scope, or one named like a built-in role.
+- **What a caller holds.** `GET /v1/deployment` returns the caller's effective `scopes`,
+  its `roles` and `deployment_wide`; `GET /v1/api-keys` lists each key's effective
+  scopes with its `roles` and `deployment_roles`. A change to a key's roles is
+  classified like a change to its scopes by `POST /v1/config/validate`.
+
 #### Bind runs to the agent the credential is issued for
 
 A token proves the principal; the agent a run declares (`run_context.agent.agent_id`)
@@ -768,8 +828,64 @@ object_lock_days = 2555             # compliance-mode Object Lock: seven years
   `./examples/audit-archive/run.sh` runs a real gateway through it.
 
 The archive holds payloads unmasked, as the chain does: grant access to the bucket as
-you would to the audit chain itself. Entries stay in the runtime's store as well.
-Trimming the store once entries are archived is not part of this release.
+you would to the audit chain itself. Entries stay in the runtime's store as well,
+unless you trim them.
+
+### Trim archived entries from the store
+
+The store's audit log otherwise grows for ever. With `trim_after_archive`, entries
+leave the store once they are archived and old enough:
+
+```toml
+[audit_archive]
+# ...destination as above
+trim_after_archive = true
+keep_days = 183        # default; less is refused outside development
+```
+
+- **What is trimmed.** One archived segment at a time, oldest first, and only when
+  all of these hold: the leader read the segment and its manifest back from the
+  archive and they are, byte for byte, what the store holds for that range; on S3
+  with `object_lock_days`, both objects report compliance-mode Object Lock retention
+  that has not run out (grant the runtime `s3:GetObject`, `s3:GetObjectRetention` and
+  `s3:ListBucket` on the prefix); the segment's newest entry is older than
+  `keep_days`; every audit sink and webhook has delivered it; and the tenant has no
+  active legal hold (see [Legal holds](#legal-holds): while any hold is active, the
+  tenant's whole chain stays in the store). The head entry is never trimmed.
+- **Six months by default.** Article 19 and Article 26(6) of the EU AI Act
+  ([Regulation (EU) 2024/1689](https://eur-lex.europa.eu/eli/reg/2024/1689/oj)) require
+  logs to be kept for at least six months. A `keep_days` under 183 is refused unless
+  `[server] mode = "development"`. The archive keeps everything regardless, under its
+  own Object Lock retention.
+- **The anchor.** The store keeps the last trimmed entry as its anchor, with the
+  segment's object name and manifest digest. `GET /v1/audit/verify` checks the anchor's
+  hash and signature and verifies the rest of the chain from it, and reports
+  `trimmed_through`. On PostgreSQL the anchor only moves forward, and the audit log's
+  immutability trigger lets a trim delete rows at or below its tenant's anchor and
+  nothing else (migration `0005_audit_trim.sql`).
+- **Reading a trimmed range.** `GET /v1/audit/entries` answers `410 audit_trimmed`
+  for a `from` at or below the anchor, with `trimmed_through`, the anchor entry and its
+  segment in `error.detail`; page from `trimmed_through + 1`, and read older entries
+  from the archive. Tower, meeting a trimmed runtime for the first time, checks the
+  anchor's signature and reads on from it. Each trim is audited as `audit_trimmed`
+  (range, entries removed, segment, manifest digest).
+- **Verifying archive and store as one chain.** Export the store and check that it
+  continues the archive:
+
+  ```sh
+  curl -H "Authorization: Bearer $KEY" "$CONTEXTOS/v1/audit/entries?from=$((TRIMMED + 1))&limit=1000" \
+    | jq '.entries' > store.json        # page through `next` for longer chains
+  ctx audit-verify-archive --dir ./archive --keys keys.json --tenant acme --entries store.json
+  ```
+
+  Entries both hold must be identical, and the store's must link on from the archive's
+  last entry; a gap or a difference is refused. To build an evidence pack or an
+  incident export that reaches into a trimmed range, concatenate the archive's
+  `.jsonl` segments with the store export (`jq -s` over the lines) and pass that to
+  `ctx audit-verify`, `ctx evidence-pack` or `ctx incident-export`.
+- **Metrics.** `contextos_audit_archive_segments_total{outcome}` also counts
+  `trimmed` and `trim_failed` (a segment that did not read back as the store holds
+  it, or a store error; retried with backoff). Alert on `trim_failed`.
 
 ### Completing and cancelling runs
 
@@ -1490,6 +1606,66 @@ minimal, development-only implementation):
     reason codes, never the arguments.
   - The monitor sees arguments, so run it inside your trust boundary.
 
+#### Authority and controls from Tower
+
+The authority broker and the control plane vouch for what the gateway enforces, so
+they must not be the gateway: a gateway that issued its own grants or attested its own
+controls would be checking itself. Tower (`towerd`) can be both, as a separate process
+with its own principals, store and signed journal, in the same way it can be the
+approval service:
+
+```toml
+# On each runtime
+[providers.authority]
+url = "https://tower.example.com/authority-service/v1"
+token_env = "TOWER_AUTHORITY_KEY"
+[providers.constraints]
+url = "https://tower.example.com/constraints-service/v1"
+token_env = "TOWER_CONSTRAINTS_KEY"
+```
+
+- **Grants from rules.** `[authority_service]` in Tower lists which actors (the run's
+  authenticated principal, by id or prefix) may act for which purposes, capabilities,
+  resources, destinations and classifications, up to which amount per currency, and
+  how many levels of delegated runs deep. Tower issues each grant as its own `issuer`
+  principal, scoped to exactly the action asked about, keeps it in its store, journals
+  it (`authority_granted`), and vouches for it as its `observer`. Anything no rule
+  covers is refused with `403 not_granted` and the reason, journaled as
+  `authority_refused`; the gateway blocks the call (`authority_unavailable`, with
+  `status 403: not_granted`).
+- **Grants by person.** When a run acts for a user (a delegated OIDC credential the
+  gateway verified, see *Bind the run to what the principal asked*), the gateway sends
+  that user and, when the issuer states them, their roles with each request. A rule
+  with `users` (ids or prefixes) or `user_roles` then grants only to runs for such a
+  user, so "agents acting for someone in `refund_approver` may refund up to 500 EUR" is
+  one rule. A rule without either applies whoever the run acts for. Tower trusts the
+  gateway to have verified the user, as it trusts it for the actor; the grant names the
+  user, so the same action for another user gets its own grant.
+- **Revocation.** An operator revokes a grant in Tower
+  (`POST /api/authority-grants/{id}/revoke`). Tower then reports it as revoked, and the
+  kernel refuses each later action under it with `grant_revoked`.
+- **Delegated runs.** A child run's grant chain starts at the root run's actor (whose
+  rule must allow the depth) and narrows to each run's actor. The gateway attests the
+  run links, since it created them, so its own principal must be one of Tower's
+  `trusted_observers` for delegated runs to be authorized.
+- **Controls from configuration.** `[constraints_service]` lists the controls the
+  organization enforces (by id and version, optionally per runtime, tenant and policy
+  bundle, with a link to the evidence). Each required control is attested `allow` only
+  when it is listed as enforced where the run is; any other, unknown ones included, is
+  attested `deny`, the kernel refuses the call (`required_constraint_failed`) and Tower
+  journals `constraint_denied`.
+- **One set of observers.** The kernel takes approvals only when their observers are
+  exactly the authority service's, so `[approval_service]` and `[authority_service]`
+  list the same `trusted_observers`, which include the constraints observer. Tower
+  refuses to start when they differ.
+- **Existing services keep working.** The provider contract is unchanged: a deployment
+  can point any of the three providers at Tower and keep its own broker or control
+  plane for the others.
+
+See `[authority_service]` and `[constraints_service]` in
+[Tower operations](tower/09-operations.md). `./examples/tower/authority.sh` runs a real
+gateway with all three providers in Tower.
+
 #### When a dependency fails
 
 Every service ContextOS asks for a decision fails closed: when it cannot answer, the
@@ -1754,6 +1930,24 @@ scope = "payments.refund"          # optional
 - **Rules.** The token endpoint follows the same transport rules as provider
   endpoints: HTTPS, no redirects, bounded responses. Set one of `token_env`, `oauth`
   and `credential`.
+
+To keep no long-lived provider secret at all, exchange the gateway's own workload
+token for the provider's token (OAuth 2.0 Token Exchange,
+[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)), as cloud and enterprise
+identity providers offer for workload identity federation:
+
+```toml
+[adapters.oauth]
+grant = "token_exchange"
+token_url = "https://sts.internal/oauth2/token"
+subject_token_file = "/var/run/secrets/tokens/contextosd"   # a projected token, or a JWT-SVID
+# subject_token_type = "urn:ietf:params:oauth:token-type:jwt"
+# audience = "payments"            # when the server names providers this way
+# client_id / client_secret_env   # only if the server also wants client authentication
+```
+
+The subject token file is read on every exchange, so rotation needs nothing more;
+without one, the call is not sent. Tokens are cached and refreshed as above.
 
 Providers with API keys in their own header, Basic authentication, or secrets mounted
 as files take a `credential`. A capability can hold its own credential, so the key
@@ -2793,6 +2987,83 @@ with daylight saving, a window shifts by an hour for part of the year. Write one
 per offset with `from` and `until` covering each period, or choose hours that tolerate
 the shift; time-zone names are not supported yet.
 
+### Change guards without a restart
+
+The configuration file stays the baseline for every tenant. A guard document changes
+some guards for one tenant while the servers run, through a reviewed, versioned
+lifecycle: the loop guard (`identical_tool_calls`), `refuse_repeated_effects`,
+`secret_scan`, `environments`, `risk_tiers` and `change_windows`. Fields a document
+does not set keep the file's values; `null` switches `environments` or `risk_tiers`
+off. Changing a document needs the `config` scope; reading one needs `config` or
+`audit:read`.
+
+```sh
+# Draft (alice): checked like the file at startup, naming only configured capabilities.
+curl -X POST "$CONTEXTOS/v1/guards/versions" -H "Authorization: Bearer $ALICE" -d '{
+  "guards": {"change_windows": [{"name": "year-end freeze", "capabilities": ["adp_payments.issue_refund"],
+    "from": "2026-12-20T00:00:00Z", "until": "2027-01-04T00:00:00Z"}]},
+  "note": "freeze refunds over year end"}'
+# {"version": 4, "parent_version": 3, "digest": "sha256:…", "status": "draft", …}
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/propose" -H "Authorization: Bearer $ALICE"
+# Approve (bob): a config principal who neither drafted nor proposed it.
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/approve" -H "Authorization: Bearer $BOB"
+```
+
+Approving the version you drafted or proposed is refused (`two_person_rule`). Each
+version is immutable once drafted and records its number, parent (the version active
+when it was drafted), content digest, author and time. Then read what it would have
+changed, stage it, and activate it:
+
+```sh
+# Re-decide recorded calls: which would the version decide differently?
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/simulate" -H "Authorization: Bearer $AUDIT_TOKEN" -d '{"from": 1}'
+# {"calls": 812, "changed_count": 37, "changed": [{"run_id": …, "capability_id": …,
+#   "differences": [{"guard": "change_windows", "active": "pass", "candidate": "refuse"}]}],
+#  "settings": [{"path": "guards.change_windows", "effect": "tightens", …}], "not_replayed": [], "next_from": null}
+
+# Shadow: decides nothing; calls where it would differ are audited as guard_shadow_diff.
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/stage" -H "Authorization: Bearer $BOB" \
+  -d '{"shadow": true, "reason": "measure the freeze"}'
+# Then a cohort: a sticky share of runs (by tenant and root run) and named agents.
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/stage" -H "Authorization: Bearer $BOB" \
+  -d '{"percent": 10, "agents": ["agt_canary"], "reason": "canary"}'
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/activate" -H "Authorization: Bearer $BOB" -d '{"reason": "freeze on"}'
+# {"head": {"active": {"version": 4, …}, …}, "changes": [...], "loosening": []}
+```
+
+Simulation reads at most 5000 audit entries per call and re-decides the risk-tier and
+change-window guards of each recorded call at the time it was made, under the active
+guards and under the version. Arguments are not kept in the audit chain and run history
+is not replayed, so a change to the environment, secret-scan, loop or repeated-effect
+guards is reported as a setting (`not_replayed`); shadow staging measures those on live
+traffic.
+
+Every replica applies the active and staged versions without a restart: the one that
+made the change at once, the others within `guard_reload_secs` (default 5), and a
+starting server before it serves. Every audit entry a governed call writes under a
+document carries `guard_version` (`version`, `digest`, and `staged` for a cohort), and
+runs pin the guard policy reference of the guards that decide them. Every change is
+audited (`guards_drafted`, `guards_proposed`, `guards_approved`, `guards_rejected`,
+`guards_staged`, `guards_unstaged`, `guards_activated`, `guards_rolled_back`); activation
+and rollback record each changed setting as `tightens`, `loosens` or `changes`, as
+`config_loaded` does for the file. `GET /v1/guards` shows the head (active, staged, the
+last 50 changes) and what the answering replica applies.
+
+Roll back to an earlier approved version, or to the file alone with `0`:
+
+```sh
+curl -X POST "$CONTEXTOS/v1/guards/rollback" -H "Authorization: Bearer $BOB" \
+  -d '{"to_version": 0, "reason": "freeze lifted"}'
+```
+
+A replica that cannot load the active version (its content no longer passes the checks
+against the running file, for example after a capability was removed, or its stored
+content does not match its digest) refuses the tenant's admissions and calls
+(`guard_document_invalid`) instead of falling back to the file, until a valid version is
+activated or rolled back to. A staged version that cannot be loaded is not staged.
+Documents live in the configured store, so they survive a restart only with
+`kind = "postgres"`.
+
 ### Starter profiles
 
 [`deploy/profiles`](../deploy/profiles) holds two configurations to start from.
@@ -3244,6 +3515,8 @@ curl -X POST "$CONTEXTOS/v1/legal-holds/case-2026-114/release" -H "Authorization
 
 While a hold covers a run (named, indexed under a named subject, or every run of the
 tenant), `POST /v1/runs/{id}/erase` answers `409 legal_hold` and retention skips it.
+While any hold of a tenant is active, none of its audit entries is trimmed from the
+store ([Trim archived entries from the store](#trim-archived-entries-from-the-store)).
 Placing and releasing are audited (`legal_hold_placed`, `legal_hold_released`) with a
 reason of at least 10 characters; subjects are kept and audited as digests, and a
 released hold stays listed (`GET /v1/legal-holds`).
@@ -3584,8 +3857,20 @@ Production refuses runs without `user.role` (see the threat model's residual ris
   Vault refuses the token. Without an agent, set `renew_token = true` with a renewable
   token: the server renews it (`auth/token/renew-self`) at half its remaining TTL,
   which needs the default policy's `auth/token/renew-self` and `lookup-self`. Up to
-  the token's maximum TTL only, so a periodic token suits this better. Signing calls
-  that cannot reach Vault or get a 5xx are tried three times before the append fails.
+  the token's maximum TTL only, so a periodic token suits this better. On Kubernetes
+  without an agent, log in with the pod's service account instead of any token:
+
+  ```toml
+  [audit.kms.kubernetes]
+  role = "contextosd"              # the Vault role bound to the service account
+  # mount = "kubernetes"           # the auth method's path
+  # jwt_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+  ```
+
+  The server logs in at startup (`auth/{mount}/login`), again at two thirds of each
+  lease, and again when Vault refuses the token; it reads the service account token on
+  every login, so a rotated projected token is picked up. Signing calls that cannot
+  reach Vault or get a 5xx are tried three times before the append fails.
 
   Each group commit signs all its entries in one Transit `batch_input` call, and every
   signature is checked against the key's public key before anything is written; a KMS
@@ -3699,7 +3984,15 @@ Production refuses runs without `user.role` (see the threat model's residual ris
   pings. At most `max_connections` are open at once; further clients wait in the
   accept queue rather than being refused. A failed accept (for example, out of file
   descriptors) backs off up to a second instead of spinning. Set the process's file
-  descriptor limit above `max_connections`.
+  descriptor limit above `max_connections`. Plain HTTP (behind a proxy) applies the
+  same connection cap, idle close and header timeout, from `[server] max_connections`
+  and `header_timeout_secs` (same defaults), so a proxy that passes slow clients
+  through cannot exhaust the server.
+
+  A capability's `timeout_ms` must be below `[server] request_timeout_ms` and
+  `drain_timeout_ms`: startup and `--check-config` refuse one that is not, since its
+  call could outlive the request that made it or a shutdown's drain, leaving an effect
+  in doubt.
 - **Image:** `Dockerfile` builds a distroless, non-root image. Releases publish it to
   GHCR for `linux/amd64` and `linux/arm64` (one tag, each architecture built
   natively), signed with cosign (keyless) and with build provenance; verify before
@@ -3817,6 +4110,63 @@ business_unit = "Customer Operations"
 
 Roles: `viewer`, `owner` (their teams' agents), `risk`, `operator`, `admin`. Try it:
 `./examples/tower/run.sh --serve`, then open `http://127.0.0.1:8090/tower/`.
+
+### Page through Tower's agents, inventory and endpoints
+
+`GET /api/agents`, `GET /api/inventory` and `GET /api/endpoints` answer a page at a
+time, in key order: `?limit=` (default 500, at most 1000) and `?cursor=`, the opaque
+`next_cursor` of the previous page. `next_cursor` is `null` on the last page. A page
+starts strictly after the cursor's key, so rows added while a client pages never repeat
+or shift the rows it has yet to read; a cursor made for one list is refused by another.
+Without a cursor each route answers its first page, so a fleet that fits in one page
+reads as before. The console reads every page.
+
+```sh
+page=$(curl -s -H "authorization: Bearer $KEY" "$TOWER/api/agents?limit=200")
+curl -s -H "authorization: Bearer $KEY" \
+  "$TOWER/api/agents?limit=200&cursor=$(jq -r .next_cursor <<<"$page")"
+```
+
+Agent rows are a read model persisted in Tower's store, one document per agent. Each
+replica writes them from the audit chains it has verified when they are stale (a
+source's chain moved on, a declaration, review, guardrail, waiver or break-glass review
+changed, or the hour turned) and never from a fleet model behind the one the rows came
+from. Replicas share the rows, so a request does not rebuild the fleet's governance
+view. A caller limited to some sources still sees only agents that run solely on them;
+a filtered page can hold fewer rows than `limit` while `next_cursor` is set.
+
+Each enrolled endpoint device is its own document, journaled on its own, so reports
+from many devices do not contend on one document and the fleet size is not bound by a
+document's limits. Devices that an earlier version kept in the endpoint registry move
+to their own documents at startup and on every journal-recovery sweep, which also
+moves devices an older replica enrolls during a rolling upgrade (journaled as
+`endpoint_devices_migrated`). The first page of `GET /api/endpoints` also carries the
+fleet `totals`; later pages read only their own devices. Enrollment now journals
+`endpoint_enrollment_used` (the token spent) before `endpoint_enrolled` (the device),
+and a pilot's health observation is journaled as `endpoint_pilot_reported`.
+
+### Give a business unit Tower without the rest of the organisation
+
+A Tower key or single sign-on group with `sources` or `business_units` sees and acts on
+those sources only ([details](tower/09-operations.md#tenant-boundary)). Besides agents,
+findings, runs, evidence and escalations, such a caller gets these views limited to its
+sources and to the agents that run only on them:
+
+- the governance dashboard (its sources' chains, ceilings and history; the approvals
+  backlog, counted across every source, is left out), workload alerts and spend
+  (including the chargeback CSV);
+- compliance readiness and its report (`scope.limited_to` names the sources it
+  covers), the access review and its attestation (recorded with `limited_to`), and the
+  inventory;
+- waivers, break-glass grants and their reviews, lifecycle requests and decisions, the
+  revocations in force on its sources, and incident-bundle exports from its inbox;
+- incident cases whose every link is inside the scope (it opens cases and adds links
+  inside the scope only), and *Ask Tower* and the other intelligence jobs over the
+  same limited view.
+
+Guardrails, the fleet kill switch and restore requests, Tower's journal, approval
+quality, users, source administration and coding-agent devices stay the
+organisation's and answer `403` with the reason.
 
 ### Hold a consequential workflow to the full set of controls
 

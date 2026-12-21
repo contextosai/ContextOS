@@ -77,7 +77,11 @@ pub fn check(config: &Config) -> Result<(), String> {
             issuer.issuer
         ));
     }
-    if let Some(key) = config.api_keys.iter().find(|k| k.scopes.iter().any(|s| s == "admit")) {
+    if let Some(key) = config
+        .api_keys
+        .iter()
+        .find(|k| config.key_scopes(k).iter().any(|s| s == "admit"))
+    {
         return Err(format!(
             "user binding is required: the api key for {} can admit runs but names no user",
             key.principal_id
@@ -211,6 +215,8 @@ mod tests {
             tenant_id: "t".into(),
             principal_id: "sa-support".into(),
             scopes: vec!["admit".into()],
+            roles: Vec::new(),
+            deployment_wide: false,
             agents: None,
             agent_source: None,
             user: user.map(|(id, roles)| VerifiedUser {

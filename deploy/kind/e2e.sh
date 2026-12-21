@@ -8,6 +8,9 @@
 #   keys, and reaches its providers over HTTPS behind a private CA it trusts through
 #   CONTEXTOS_CA_BUNDLE: it admits a run, dispatches a refund, signs and verifies audit;
 # - the data survives a rolling restart, and `helm upgrade` re-runs the hook;
+# - chaos: a replica killed without notice and every database connection dropped at
+#   once (as a failover does) leave the service answering, the audit chain verifying,
+#   and no effect sent twice;
 # - with agentEgress, an agent pod reaches contextosd but not a provider, which still
 #   answers pods the policy does not select.
 #
@@ -186,6 +189,24 @@ again="$(api "$KEY" -H "contextos-executor-generation: $GENERATION" -X POST "$UR
 echo "replayed after restart: $again"
 case "$again" in completed*\[\]) echo "the refund was dispatched again" >&2; exit 1;; esac
 [ "$(verified)" -ge "$before" ]
+
+echo "== Chaos: a replica killed without notice, then every database connection dropped"
+victim="$(kubectl -n "$NS" get pods -l app.kubernetes.io/name=contextosd -o jsonpath='{.items[0].metadata.name}')"
+kubectl -n "$NS" delete pod "$victim" --grace-period=0 --force >/dev/null 2>&1
+forward
+api "$KEY" "$URL/v1/runs/run_demo_1" >/dev/null
+kubectl -n "$NS" rollout status deployment/contextosd --timeout=180s
+psql "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE usename = 'contextos_runtime'" >/dev/null
+# Pooled connections are checked and connection-class errors retried: the next
+# requests succeed without a restart.
+ok=""
+for _ in $(seq 20); do api "$KEY" "$URL/v1/runs/run_demo_1" >/dev/null 2>&1 && { ok=1; break; }; sleep 0.5; done
+[ -n "$ok" ] || { echo "no answer after the database dropped its connections" >&2; exit 1; }
+chaos="$(api "$KEY" -H "contextos-executor-generation: $GENERATION" -X POST "$URL/v1/runs/run_demo_1/tool-calls" \
+  --data @examples/support-refund/requests/tool_call.json | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["result"]["status"], r["report"]["reason_codes"])')"
+case "$chaos" in completed*\[\]) echo "the refund was dispatched again after chaos" >&2; exit 1;; esac
+[ "$(verified)" -ge "$before" ]
+echo "a killed replica and dropped connections: still serving, audit verifies, nothing sent twice"
 
 echo "== helm upgrade re-runs the migration hook"
 helm upgrade contextosd deploy/helm/contextosd -n "$NS" -f "$WORK/values.yaml" "${files[@]}" \

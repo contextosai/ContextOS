@@ -233,6 +233,105 @@ impl Default for GuardsConfig {
     }
 }
 
+impl GuardsConfig {
+    /// The checks `[guards]` passes at startup, and every guard document over it (see
+    /// [`crate::guard_documents`]). `action_monitor`: a monitor provider is configured;
+    /// `mutual_tls`: the server verifies client certificates.
+    ///
+    /// # Errors
+    /// A message naming what is wrong.
+    pub fn validate(&self, action_monitor: bool, mutual_tls: bool) -> Result<(), String> {
+        contextos_gateway::circuit_breakers::validate(&self.circuit_breakers)?;
+        if let Some(review) = &self.approval_review {
+            review.validate()?;
+        }
+        if let Some(timeout) = &self.approval_timeout {
+            timeout.validate()?;
+        }
+        if let Some(monitor) = &self.action_monitor {
+            monitor.validate()?;
+            if !action_monitor {
+                return Err("[guards.action_monitor] needs [providers.action_monitor]".into());
+            }
+        }
+        if let Some(step_up) = &self.approval_step_up {
+            step_up.validate()?;
+        }
+        contextos_gateway::change_windows::validate(&self.change_windows)?;
+        contextos_gateway::usage_ceilings::validate(&self.usage_ceilings)?;
+        if let Some(models) = &self.models {
+            models.validate()?;
+        }
+        if let Some(re) = &self.release_evaluations {
+            re.validate()?;
+            if re.workload.is_some() && !mutual_tls {
+                return Err("workload attestation requires [server.tls] client_ca_path (mutual TLS)".into());
+            }
+        }
+        if let Some(bg) = &self.break_glass {
+            bg.validate()?;
+        }
+        if let Some(flow) = &self.information_flow {
+            flow.validate()?;
+        }
+        if let Some(tiers) = &self.risk_tiers {
+            tiers.validate()?;
+        }
+        if let Some(environments) = &self.environments {
+            environments.validate()?;
+        }
+        Ok(())
+    }
+
+    /// Refuses guards naming a capability `known` does not: environment targets,
+    /// risk-tier classifications and change windows (other than `"*"`).
+    ///
+    /// # Errors
+    /// A message naming the unknown capability.
+    pub fn check_capabilities(&self, known: impl Fn(&str) -> bool) -> Result<(), String> {
+        if let Some(environments) = &self.environments
+            && let Some(id) = environments
+                .targets
+                .iter()
+                .flat_map(|t| &t.capabilities)
+                .find(|id| !known(id))
+        {
+            return Err(format!(
+                "[guards.environments] names {id}, which is not a configured capability"
+            ));
+        }
+        if let Some(tiers) = &self.risk_tiers
+            && let Some(id) = tiers.capabilities.keys().find(|id| !known(id))
+        {
+            return Err(format!(
+                "[guards.risk_tiers] classifies {id}, which is not a configured capability"
+            ));
+        }
+        for window in &self.change_windows {
+            if let Some(id) = window.capabilities.iter().find(|c| *c != "*" && !known(c)) {
+                return Err(format!(
+                    "[[guards.change_windows]] {} names {id}, which is not a configured capability",
+                    window.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The guards a guard document may replace, as the gateway applies them.
+    #[must_use]
+    pub fn guard_set(&self) -> contextos_gateway::guard_documents::GuardSet {
+        contextos_gateway::guard_documents::GuardSet {
+            loop_limit: Some(self.identical_tool_calls).filter(|n| *n > 0),
+            refuse_repeated_effects: self.refuse_repeated_effects,
+            secret_scan: self.secret_scan.scan(),
+            environments: self.environments.clone(),
+            risk_tiers: self.risk_tiers.clone(),
+            change_windows: self.change_windows.clone(),
+        }
+    }
+}
+
 fn quarantine_default() -> bool {
     true
 }

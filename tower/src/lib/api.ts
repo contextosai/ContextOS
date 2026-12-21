@@ -92,8 +92,28 @@ export interface Me {
   visible_sources?: string[] | null;
 }
 
-/** Pages a person limited to some sources can use (towerd refuses the rest). */
-export const SCOPED_PAGES = ["/", "/inbox", "/approval-requests", "/findings", "/agents"];
+/**
+ * Pages a person limited to some sources can use: each shows only their sources and
+ * agents. towerd refuses the rest (guardrails, approval quality, the journal, users and
+ * coding-agent devices cover the whole organisation).
+ */
+export const SCOPED_PAGES = [
+  "/",
+  "/inbox",
+  "/approval-requests",
+  "/findings",
+  "/cases",
+  "/activity",
+  "/waivers",
+  "/agents",
+  "/inventory",
+  "/fleet",
+  "/spend",
+  "/revocations",
+  "/access-review",
+  "/compliance",
+  "/ask",
+];
 
 export function useMe() {
   const t = useToken();

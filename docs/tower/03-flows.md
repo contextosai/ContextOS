@@ -363,4 +363,6 @@ ctx audit-verify --entries journal.json --keys keys.json
 ```
 
 Changing any recorded payload (for example a review's decision) makes verification fail
-with `payload digest mismatch` at that entry.
+with `payload digest mismatch` at that entry. Once archived entries are trimmed
+(`[journal_archive]`), verify the archive and the store's remaining entries together
+with `ctx audit-verify-archive --tenant tower --entries` (see the operations guide).

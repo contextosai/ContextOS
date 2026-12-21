@@ -19,6 +19,8 @@ async fn peer_work_is_shared_through_trusted_lineage_and_claimed_atomically_over
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await;
@@ -240,6 +242,8 @@ async fn shared_guarantees_coordinate_replicas_and_expose_only_tenant_scoped_rea
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await;

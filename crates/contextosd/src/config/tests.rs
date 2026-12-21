@@ -66,3 +66,34 @@ fn reserved_tenants_are_refused() {
     let error = Config::parse(&reserved).unwrap_err().to_string();
     assert!(error.contains("reserved"), "{error}");
 }
+
+#[test]
+fn roles_grant_scopes_and_keep_separation_of_duties() {
+    let key = |n: char, principal: &str, binding: &str| {
+        format!(
+            "\n[[api_keys]]\nkey_sha256 = \"sha256:{}\"\ntenant_id = \"tenant_acme_prod\"\nprincipal_id = \"{principal}\"\n{binding}\n",
+            n.to_string().repeat(64)
+        )
+    };
+    let parse = |extra: &str| Config::parse(&format!("{EXAMPLE}{extra}"));
+    let ok = parse(&format!(
+        "\n[[roles]]\nname = \"refunds\"\nscopes = [\"admit\", \"dispatch\"]\n{}{}",
+        key('3', "svc_refunds", "roles = [\"refunds\", \"auditor\"]"),
+        key('4', "svc_platform", "deployment_roles = [\"operator\"]")
+    ))
+    .unwrap();
+    let refunds = ok.api_keys.iter().find(|k| k.principal_id == "svc_refunds").unwrap();
+    assert_eq!(ok.key_scopes(refunds), ["admit", "dispatch", "audit:read"]);
+    let error = |extra: &str| parse(extra).unwrap_err().to_string();
+    // An evaluator role on a second key of a principal that runs agents.
+    let both = format!(
+        "{}{}",
+        key('5', "svc_judge", "roles = [\"agent_runtime\"]"),
+        key('6', "svc_judge", "roles = [\"evaluator\"]")
+    );
+    assert!(error(&both).contains("principal svc_judge cannot both evaluate"));
+    assert!(error(&key('7', "svc_x", "roles = [\"ghost\"]")).contains("unknown role"));
+    assert!(error(&key('8', "svc_x", "deployment_roles = [\"auditor\"]")).contains("control"));
+    assert!(error(&key('9', "svc_x", "")).contains("scopes or roles"));
+    assert!(error("\n[[roles]]\nname = \"x\"\nscopes = [\"config\", \"admit\"]\n").contains("cannot both hold config"));
+}

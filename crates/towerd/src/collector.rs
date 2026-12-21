@@ -18,7 +18,7 @@ use tokio::sync::RwLock;
 
 use crate::fleet::Fleet;
 use crate::pins::{Pin, Pins};
-use crate::source::Source;
+use crate::source::{Source, SourceError};
 
 const PAGE: usize = 1000;
 const REFRESH: Duration = Duration::from_secs(60);
@@ -93,6 +93,18 @@ pub async fn sync_pinned(
         let from = anchor.as_ref().map_or(1, |a| a.sequence + 1);
         let page = match source.entries(from, PAGE).await {
             Ok(p) => p,
+            // First contact with a runtime that trimmed its archived entries: start from
+            // its anchor once the anchor's own signature verifies. The trimmed entries
+            // are in the runtime's archive, verifiable with `ctx audit-verify-archive`.
+            Err(SourceError::Trimmed { anchor: kept }) if anchor.is_none() && pin.is_none() => {
+                let ring = keys.as_ref().expect("loaded above");
+                if let Err(e) = contextos_audit::verify_entry(&kept, ring, 0) {
+                    return broken(fleet, &id, kept.sequence, &format!("anchor: {e}")).await;
+                }
+                tracing::info!(source = %id, trimmed_through = kept.sequence, "runtime chain trimmed; reading from its anchor");
+                *anchor = Some(*kept);
+                continue;
+            }
             Err(e) => {
                 fleet.write().await.source(&id).last_error = Some(format!("entries: {e}"));
                 return true;

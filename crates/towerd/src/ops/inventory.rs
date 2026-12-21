@@ -4,7 +4,7 @@
 //!
 //! | Route | Role | Purpose |
 //! |---|---|---|
-//! | `GET /api/inventory?kind=&shadow=true&format=csv` | viewer | inventory rows, as JSON or CSV |
+//! | `GET /api/inventory?kind=&shadow=true&format=csv&limit=&cursor=` | viewer | inventory rows, as JSON a page at a time in `kind:id` order, or every row as CSV |
 
 use std::collections::BTreeMap;
 
@@ -17,8 +17,12 @@ use contextos_store::{AppendLog, DocumentStore};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::api::{ApiError, ApiResult, Shared, caller, ok, snapshot};
+use crate::api::{ApiError, ApiResult, Shared, caller, ok};
 use crate::inventory::{KINDS, csv, inventory};
+use crate::paging::{self, PageQuery};
+
+/// The cursor tag of `GET /api/inventory`.
+const LIST: &str = "inventory";
 
 pub fn routes<S, L>() -> Router<Shared<S, L>>
 where
@@ -39,6 +43,11 @@ struct InventoryQuery {
     /// `json` (the default) or `csv`.
     #[serde(default)]
     format: Option<String>,
+    /// JSON only: rows per page and the previous page's `next_cursor`.
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    cursor: Option<String>,
 }
 
 async fn list<S: DocumentStore, L: AppendLog>(
@@ -46,10 +55,15 @@ async fn list<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Query(q): Query<InventoryQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
     if q.kind.as_deref().is_some_and(|k| !KINDS.contains(&k)) {
         return Err(ApiError::bad(format!("kind must be one of {KINDS:?}")));
     }
+    let page = PageQuery {
+        limit: q.limit,
+        cursor: q.cursor.clone(),
+    };
+    let (limit, after) = (page.limit()?, page.after(LIST)?);
     let csv_out = match q.format.as_deref() {
         None | Some("json") => false,
         Some("csv") => true,
@@ -67,7 +81,8 @@ async fn list<S: DocumentStore, L: AppendLog>(
                 .map(|e| (l.source.id().to_owned(), e))
         })
         .collect();
-    let snap = snapshot(&t).await?;
+    // A limited caller's inventory is that of the agents it may see.
+    let (snap, _) = crate::tenant_scope::snapshot(&t, &c).await?;
     let items: Vec<_> = inventory(&snap.views, &environments)
         .into_iter()
         .filter(|i| q.kind.as_deref().is_none_or(|k| i.kind == k))
@@ -84,5 +99,7 @@ async fn list<S: DocumentStore, L: AppendLog>(
             .into_response());
     }
     let shadow = items.iter().filter(|i| !i.declared && i.last_seen.is_some()).count();
-    ok(json!({"items": items, "shadow": shadow, "generated_at": snap.now}))
+    let keyed = items.into_iter().map(|i| (format!("{}:{}", i.kind, i.id), i)).collect();
+    let (items, next) = paging::slice(keyed, LIST, after.as_deref(), limit);
+    ok(json!({"items": items, "shadow": shadow, "generated_at": snap.now, "next_cursor": next}))
 }

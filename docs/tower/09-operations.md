@@ -39,6 +39,41 @@ under tenant `tower`). A dedicated database is recommended.
 | `signing_seed_env` | Environment variable holding a 32-byte hex Ed25519 seed |
 | `key_id` | Key id published at `/api/journal/keys`; change it when you rotate |
 
+### `[journal_archive]` (long-term archive of the journal)
+
+The journal sealed into signed segments in a directory or an S3 bucket (with Object
+Lock), exactly as a runtime's `[audit_archive]` seals its audit chain (see "Archive the
+audit chain" in the GUIDE): the same keys, the same segment format, the same checks.
+
+```toml
+[journal_archive]
+destination = "s3"                   # or "directory", with directory = "/mnt/archive"
+prefix = "contextos/tower-journal/"  # default; objects are <prefix>tower/<first>-<last>.*
+trim_after_archive = true            # optional: trim archived entries from the store
+keep_days = 183                      # default; less is refused unless [server] development
+[journal_archive.s3]
+bucket = "acme-governance-archive"
+region = "eu-west-1"
+object_lock_days = 2555
+```
+
+Every replica runs the archiver: a segment's range is claimed by compare-and-swap
+before anything is written, and the store's anchor only moves forward, so replicas
+never seal or trim the same segment twice. With `trim_after_archive`, a segment leaves
+the store only once it reads back from the archive as the store holds it (under
+compliance-mode retention on S3 with `object_lock_days`) and its newest entry is older
+than `keep_days`; each trim is journaled as `audit_trimmed`. `GET /api/journal` then
+answers `410 journal_trimmed` for a `from` at or below `trimmed_through`. Verify a copy
+offline, archive and store as one chain:
+
+```sh
+aws s3 sync s3://acme-governance-archive/contextos/tower-journal/ ./archive/
+curl -s "$TOWER/api/journal/keys" > keys.json
+curl -s -H "authorization: Bearer $KEY" "$TOWER/api/journal?from=$((TRIMMED + 1))&limit=500" \
+  | jq .entries > store.json
+ctx audit-verify-archive --dir ./archive --keys keys.json --tenant tower --entries store.json
+```
+
 ### `[[sources]]` (one per runtime tenant)
 
 | Key | Default | Meaning |
@@ -95,12 +130,37 @@ A caller limited to some sources:
 - **Acts** only inside the scope: opening evidence, declaring and reviewing agents,
   assigning findings and resolving escalations. A target outside the scope answers
   `404`, as if it did not exist.
-- **Cannot use** organisation-wide views and controls: the dashboard, inventory,
-  spend, guardrails, waivers, cases, access review, compliance, revocations and the
-  fleet kill switch, coding-agent endpoints, the journal, source management and *Ask
-  Tower*. These answer `403`. A new route is refused to limited callers until it
-  filters by scope, so it cannot leak across tenants by default. The console shows a
-  limited person only the pages they can use.
+- **Sees the operational views of its scope.** The dashboard (`approvals_backlog` is
+  `null`: it is counted per capability across every source), workload alerts, spend
+  and the chargeback CSV, compliance readiness and its report (`scope.limited_to`),
+  the access review, the inventory, waivers, break-glass grants, lifecycle requests,
+  the revocations in force on its sources (`pending_requests` is `null`) and *Ask
+  Tower* and the other intelligence jobs are all computed from its sources and agents
+  alone. It requests and decides waivers and lifecycle changes, reviews break-glass
+  grants, exports incident bundles and attests the access review (recorded with
+  `limited_to`) inside the scope only.
+- **Cases.** A case names its evidence only by its links, so a limited caller sees a
+  case when it has at least one link and every link is inside the scope: a run, audit
+  entry or anomaly whose `source` it may see, an agent it may see, or a finding it may
+  see. It opens cases and adds links inside its scope only (a case it opens must link
+  something), so its cases stay visible to it.
+- **Cannot use** organisation-wide views and controls. These answer `403` with the
+  reason:
+
+  | Route | Why it stays the organisation's |
+  |---|---|
+  | `/api/guardrails…` | guardrails are the organisation's policy and apply to every source |
+  | `/api/fleet/revoke`, `/api/fleet/restore` | the kill switch acts on every runtime at once |
+  | `/api/revocations/restore-requests…`, `/api/revocations/pending` | restores and the kill-switch retry queue act on every runtime |
+  | `/api/journal` | Tower's journal records every tenant's decisions in one signed chain |
+  | `/api/approvals` | approval quality is counted per capability and approver across every source |
+  | `/api/users` | people, keys and sign-on groups are administered for the whole organisation |
+  | `POST /api/sources`, `/api/sources/health`, `/api/sources/probe`, `/api/sources/{id}/{action}` | source administration |
+  | `/api/endpoints…` | coding-agent devices are enrolled for the organisation, not for a source |
+
+  A new route is refused to limited callers until it filters by scope
+  (`tenant_scope::ROUTES`), so it cannot leak across tenants by default. The console
+  shows a limited person only the pages they can use.
 - `admin` covers the whole organisation and cannot be limited; such a configuration
   stops startup.
 - With single sign-on, roles are not granted per scope. A person whose groups grant
@@ -394,6 +454,119 @@ secret_env = "ITSM_HOOK_SECRET"               # at least 32 bytes
 - Channels need `public_url`. A route can only name configured channels. A channel added
   later is told only of requests opened after a route names it.
 
+### `[authority_service]` and `[constraints_service]` (Tower grants authority and attests controls)
+
+Tower can be the runtimes' authority service and constraints service. The gateway then
+never vouches for itself: Tower issues each grant as a principal of its own and
+attests each required control from configuration, from a separate process with its own
+store and signed journal.
+
+```toml
+[authority_service]
+trust_domain = "acme.example"          # of Tower's issuer and observer
+issuer = "svc_tower_authority"         # issues every grant: the runtimes' trusted issuer
+observer = "svc_tower_authority"       # vouches for each grant
+# audience = "contextosd"              # the audience every grant names
+# The observers the runtimes trust. [approval_service] must list exactly the same set.
+trusted_observers = [
+  { principal_id = "svc_tower_authority", principal_type = "workload", trust_domain = "acme.example" },
+  { principal_id = "svc_tower_controls", principal_type = "workload", trust_domain = "acme.example" },
+  { principal_id = "contextosd", principal_type = "workload", trust_domain = "acme.example" },  # delegated runs
+]
+
+[[authority_service.gateways]]         # one key per runtime
+source = "eu-support"
+key_sha256 = "sha256:…"                # of the key in the runtime's token_env
+
+[[authority_service.rules]]
+id = "support-refunds"
+principals = ["agt_support*"]          # the run's actor: exact ids, or a prefix ending in `*`
+# trust_domain = "acme.example"        # the actors' (default: the service's)
+# sources = ["eu-support"]  tenants = ["tenant_acme"]
+purposes = ["support.refund"]
+capabilities = ["adp_payments.*"]
+resources = ["order:*"]                # `*` alone: any; none listed: no resources
+destinations = []
+classifications = ["INTERNAL", "CONFIDENTIAL"]
+amount_ceilings = [{ minor_units = 50000, currency = "EUR" }]
+delegation_depth = 1                   # levels of delegated runs (0 to 8)
+# grant_seconds = 3600
+
+[constraints_service]
+trust_domain = "acme.example"
+observer = "svc_tower_controls"        # must be in [authority_service] trusted_observers
+
+[[constraints_service.gateways]]
+source = "eu-support"
+key_sha256 = "sha256:…"
+
+[[constraints_service.controls]]
+control_id = "network.mediated"
+control_version = "1"
+evidence = "https://wiki.acme.example/controls/egress-proxy"
+# enforced = false                     # listed, but attested as not enforced
+# sources = [...]  tenants = [...]  policies = ["refund_policy"]
+```
+
+On each runtime:
+
+```toml
+[providers.authority]
+url = "https://tower.example.com/authority-service/v1"
+token_env = "TOWER_AUTHORITY_KEY"
+[providers.constraints]
+url = "https://tower.example.com/constraints-service/v1"
+token_env = "TOWER_CONSTRAINTS_KEY"
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `authority_service.issuer`, `observer` | required | Tower's principals: the root of every grant chain, and the observer of each grant |
+| `authority_service.trusted_observers` | required | The runtimes' trusted observers: Tower's `observer`, the constraints `observer`, and the gateway's principal when delegated runs are authorized. Exactly `[approval_service] trusted_observers` when both are configured |
+| `authority_service.grant_seconds` | `3600` | How long a grant lasts; a grant in use gets a new revision before it lapses |
+| `authority_service.observation_seconds` | `300` | How long one answer vouches for a grant (and an attestation for a control) |
+| `authority_service.clock_skew_seconds` | `30` | How far before Tower's clock each window starts, for runtimes whose clocks lag |
+| `[[authority_service.gateways]]` | at least one | `source`, `key_sha256`, optionally that runtime's own `trusted_observers` |
+| `[[authority_service.rules]]` | at least one | `id`, `principals`, `trust_domain`, `sources`, `tenants`, `purposes`, `capabilities`, `resources`, `destinations`, `classifications`, `amount_ceilings`, `delegation_depth`, `grant_seconds` |
+| `constraints_service.observer` | required | Tower's principal that attests controls |
+| `[[constraints_service.gateways]]` | at least one | `source`, `key_sha256` |
+| `[[constraints_service.controls]]` | at least one | `control_id`, `control_version`, `enforced` (default `true`), `sources`, `tenants`, `policies`, `evidence` |
+
+- **What the runtime sends.** The run (tenant, run id, its authenticated actor, policy
+  refs and, for a delegated run, its lineage) and the exact action binding. The
+  gateway forwards no identity token, so rules name actors, the principals the runtime
+  authenticated.
+- **Granting.** The first rule that names the actor on that runtime and tenant and
+  covers the action grants it. The grant is scoped to exactly that action's purpose,
+  capability, resources and destinations, the rule's classifications and its ceiling in
+  the action's currency, for this run. The same kind of action in the same run reuses
+  the grant. Tower checks its answer with the kernel's own function first and answers
+  `500 facts_invalid` rather than send facts the runtime would refuse.
+- **Refusing.** Anything no rule covers is answered `403 not_granted` with the reason
+  (which rule, and what it does not cover). The runtime blocks the call
+  (`authority_unavailable`, `status 403: not_granted`). Person-directed mandates
+  (`user_delegated` actions) are not issued; the kernel refuses them.
+- **Delegated runs.** The chain starts at the root run's actor, which Tower learned the
+  first time it granted the root run anything; a child of a root run Tower never
+  granted is refused. The root actor's rule must allow at least as many levels as the
+  child is deep. Each level is narrowed to the next run's actor, with one level less
+  to delegate.
+- **Revoking.** `POST /api/authority-grants/{id}/revoke` (operator) is final: Tower
+  answers for the grant with `revocation_status: "revoked"` from then on, and the kernel
+  refuses each action under it (`grant_revoked`). To stop an agent or a whole run
+  everywhere, use the fleet kill switch.
+- **Controls.** A control is attested `allow` only when an entry with its id and version
+  is enforced on that runtime, for that tenant and, with `policies`, under one of the
+  run's policy bundles. Every other required control is attested `deny`, so the kernel
+  refuses (`required_constraint_failed`). Nothing is allowed by default.
+- **Journal.** `authority_granted` (each grant and each new revision),
+  `authority_grant_revoked`, `authority_refused` and `constraint_denied` are in
+  Tower's signed journal. Grants are stored one document each
+  (`GET /api/authority-grants` pages through them).
+- **Startup checks.** `towerd` refuses to start when the constraints observer is not
+  among the authority service's `trusted_observers`, or when `[approval_service]`
+  lists a different set.
+
 ### `[tower]`
 
 | Key | Meaning |
@@ -488,9 +661,14 @@ the number of agents and active guardrails, not with traffic.
 - `GET /metrics` (Prometheus text, no credentials: keep it off the public ingress)
   exports `towerd_http_requests_total{route,status}`,
   `towerd_http_request_duration_seconds{route}`, `towerd_requests_shed_total` and
-  `towerd_revocations_pending`, the kill-switch changes not yet delivered to a runtime.
-  Alert on a `towerd_revocations_pending` above zero for more than a few minutes (a
-  runtime is not getting a revocation), on 5xx rates, and on any shed requests.
+  `towerd_revocations_pending`, the kill-switch changes not yet delivered to a runtime,
+  with `towerd_revocations_oldest_pending_seconds`, how long the oldest has waited.
+  `deploy/alerts/tower-rules.yaml` pages (`TowerKillSwitchUndelivered`) when a change
+  has waited over five minutes; alert also on 5xx rates and on any shed requests. With
+  `[journal_archive]`, `towerd_journal_archive_waiting` counts journal entries not yet
+  archived and `towerd_journal_trimmed_through` is the last entry trimmed from the
+  store; alert when `waiting` keeps growing (log: `chain segment not archived` or
+  `archived entries not trimmed`).
 - Logs are JSON (`RUST_LOG` filters). Watch for `audit chain failed verification`
   (error), and `startup failed`.
 - The Runtimes page and `GET /api/sources/health` show each source's `state`, `lag`
@@ -502,7 +680,10 @@ the number of agents and active guardrails, not with traffic.
 
 - Back up the PostgreSQL database. The journal is append-only; verify exports with
   `ctx audit-verify` (use `--continues` to verify only new entries against the last
-  verified one).
+  verified one). For long-term retention, archive it with `[journal_archive]`.
+- A runtime that trims its archived audit entries answers `410 audit_trimmed` below
+  its anchor. Tower meeting such a runtime for the first time checks the anchor's
+  signature and reads on from it; the trimmed entries are in the runtime's archive.
 - The fleet model needs no backup: it is derived from the runtimes' chains.
 
 ## Troubleshooting

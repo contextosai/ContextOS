@@ -1,0 +1,24 @@
+# Unit tests for Tower's alerting rules: promtool test rules deploy/alerts/tower-rules.test.yaml
+rule_files:
+  - tower-rules.yaml
+evaluation_interval: 1m
+
+tests:
+  - name: an undelivered kill-switch change pages
+    interval: 1m
+    input_series:
+      - series: 'towerd_revocations_oldest_pending_seconds{pod="a"}'
+        values: '0x5 400x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TowerKillSwitchUndelivered
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: TowerKillSwitchUndelivered
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: A kill-switch change has not reached every runtime.
+              description: 'The oldest revocation or restore still queued has waited 6m 40s. A runtime that has not confirmed it keeps its previous state: check GET /api/revocations/pending for the runtime and its last error.'
+              runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#towerkillswitchundelivered

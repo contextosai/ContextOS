@@ -49,11 +49,8 @@ fn named_env(config: &Config) -> Vec<(&str, String)> {
         if let Some(var) = adapter.token_env.as_deref() {
             vars.push((var, format!("adapter {}'s provider token", adapter.id)));
         }
-        if let Some(oauth) = &adapter.oauth {
-            vars.push((
-                oauth.client_secret_env.as_str(),
-                format!("adapter {}'s OAuth client secret", adapter.id),
-            ));
+        if let Some(var) = adapter.oauth.as_ref().and_then(|o| o.client_secret_env.as_deref()) {
+            vars.push((var, format!("adapter {}'s OAuth client secret", adapter.id)));
         }
     }
     for hook in &config.notifications {
@@ -154,7 +151,7 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
             Some(s3) => format!(
                 "s3://{}/{}{}",
                 s3.bucket,
-                archive.prefix,
+                archive.prefix_or(crate::audit_archive::DEFAULT_PREFIX),
                 s3.object_lock_days
                     .map_or(String::new(), |d| format!(" (object lock {d} days)"))
             ),
@@ -164,7 +161,7 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
                     .directory
                     .as_deref()
                     .unwrap_or_else(|| std::path::Path::new(""))
-                    .join(&archive.prefix)
+                    .join(archive.prefix_or(crate::audit_archive::DEFAULT_PREFIX))
                     .display()
             ),
         };
@@ -249,6 +246,13 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
         }
     }
     let manifests = dispatch.as_ref().map(|d| d.manifests.as_slice()).unwrap_or_default();
+    if let Some(refusal) = runtime::timeout_refusal(
+        manifests,
+        config.server.request_timeout_ms,
+        config.server.drain_timeout_ms,
+    ) {
+        return Err(refusal);
+    }
     report.extend(crate::workflow_readiness::report(&config, &packs, manifests)?);
     let unpinned = dispatch
         .as_ref()
@@ -265,12 +269,9 @@ pub fn check_config(path: &Path) -> Result<Vec<String>, String> {
     }
 
     report.push(if let Some(kms) = &config.audit.kms {
-        let source = match (&kms.token_env, &kms.token_file) {
-            (Some(var), None) => crate::kms_token::Source::Env(var.clone()),
-            (None, Some(path)) => crate::kms_token::Source::File(path.clone()),
-            _ => return Err("[audit.kms] needs exactly one of token_env and token_file".into()),
-        };
-        source.read().map_err(|e| format!("{e} (the KMS token)"))?;
+        crate::kms::token_source(kms)?
+            .check()
+            .map_err(|e| format!("{e} (the KMS token)"))?;
         format!("audit signing via {} at {} (not contacted)", kms.kind, kms.url)
     } else {
         signer_from_env(&config.audit.signing_seed_env, &config.audit.key_id)?;

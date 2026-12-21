@@ -17,6 +17,7 @@
 //! | `POST /v1/packs/reload` | `control` | re-read the pack sources and add new pack versions (see [`crate::pack_registry`]) |
 //! | `GET /v1/config` | `config` | the configuration this replica runs: text, digest, effective values, posture |
 //! | `POST /v1/config/validate` | `config` | dry-run a proposed configuration: errors, effective values, classified changes |
+//! | `/v1/guards…` | `config` / `config` or `audit:read` | versioned guard documents: draft, two-person approval, staging, activation, rollback, simulation ([`crate::guard_documents`]) |
 //! | `POST /v1/runs/{run_id}/checkpoint` | `dispatch` | save the orchestrator's checkpoint (current executor; optimistic on revision) |
 //! | `GET /v1/runs/{run_id}/checkpoint` | `dispatch` | the latest checkpoint, for the executor that takes over |
 //! | `GET/POST /v1/runs/{run_id}/work` | `dispatch` | discover/publish advisory peer tasks |
@@ -110,6 +111,7 @@ use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore};
 use serde_json::{Value, json};
 
 use crate::auth::{Authenticator, Caller};
+use crate::guard_documents::api as guard_api;
 use crate::metrics::Metrics;
 
 /// A loaded, validated Context Pack.
@@ -186,6 +188,9 @@ pub struct AppState<S, L> {
     pub in_flight: Arc<crate::in_flight::InFlight>,
     /// Whether this replica runs the leader-only tasks.
     pub leader: Arc<std::sync::atomic::AtomicBool>,
+    /// Tenants' guard documents: what they are checked against, what this replica
+    /// applied (see [`crate::guard_documents`]).
+    pub guard_documents: Arc<crate::guard_documents::GuardRuntime>,
 }
 
 impl<S, L> std::fmt::Debug for AppState<S, L> {
@@ -270,6 +275,32 @@ where
         .route("/v1/api-keys", get(crate::api_keys::list::<S, L>))
         .route("/v1/api-keys/revoke", post(crate::api_keys::revoke::<S, L>))
         .route("/v1/config/validate", post(validate_config::<S, L>))
+        .route("/v1/guards", get(guard_api::status::<S, L>))
+        .route(
+            "/v1/guards/versions",
+            get(guard_api::list::<S, L>).post(guard_api::draft::<S, L>),
+        )
+        .route("/v1/guards/versions/{version}", get(guard_api::get::<S, L>))
+        .route(
+            "/v1/guards/versions/{version}/propose",
+            post(guard_api::propose::<S, L>),
+        )
+        .route(
+            "/v1/guards/versions/{version}/approve",
+            post(guard_api::approve::<S, L>),
+        )
+        .route("/v1/guards/versions/{version}/reject", post(guard_api::reject::<S, L>))
+        .route("/v1/guards/versions/{version}/stage", post(guard_api::stage::<S, L>))
+        .route(
+            "/v1/guards/versions/{version}/activate",
+            post(guard_api::activate::<S, L>),
+        )
+        .route(
+            "/v1/guards/versions/{version}/simulate",
+            post(guard_api::simulate::<S, L>),
+        )
+        .route("/v1/guards/unstage", post(guard_api::unstage::<S, L>))
+        .route("/v1/guards/rollback", post(guard_api::rollback::<S, L>))
         .route("/v1/revocations", get(list_revocations::<S, L>).post(revoke::<S, L>))
         .route("/v1/revocations/restore", post(restore::<S, L>))
         .route("/v1/conformance/assess", post(assess_conformance::<S, L>))

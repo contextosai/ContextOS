@@ -19,9 +19,11 @@ use contextos_store::{AppendLog, DocumentStore};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::api::{ApiError, ApiResult, Shared, body, caller, ok, snapshot};
+use crate::Tower;
+use crate::api::{ApiError, ApiResult, Caller, Shared, Snapshot, body, caller, ok};
 use crate::collector::wall_clock;
 use crate::compliance::{FRAMEWORKS, evaluate, markdown};
+use crate::tenant_scope::{self, Visible};
 
 pub fn routes<S, L>() -> Router<Shared<S, L>>
 where
@@ -75,9 +77,9 @@ async fn view<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Query(q): Query<ComplianceQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
     let selected = select_frameworks(q.framework.as_deref())?;
-    let snap = snapshot(&t).await?;
+    let (snap, visible) = scoped(&t, &c, q.source.as_deref()).await?;
     let fleet = t.fleet.read().await;
     ok(evaluate(
         &fleet,
@@ -85,7 +87,20 @@ async fn view<S: DocumentStore, L: AppendLog>(
         &selected,
         q.source.as_deref(),
         &snap.now,
+        &visible,
     ))
+}
+
+/// The caller's snapshot; a named source outside its scope is not found.
+async fn scoped<S: DocumentStore, L: AppendLog>(
+    t: &Tower<S, L>,
+    c: &Caller,
+    source: Option<&str>,
+) -> Result<(Snapshot, Visible), ApiError> {
+    if let Some(source) = source {
+        tenant_scope::require_source(t, c, source)?;
+    }
+    tenant_scope::snapshot(t, c).await
 }
 
 async fn report<S: DocumentStore, L: AppendLog>(
@@ -100,10 +115,17 @@ async fn report<S: DocumentStore, L: AppendLog>(
         body(&bytes)?
     };
     let selected = select_frameworks(q.framework.as_deref())?;
-    let snap = snapshot(&t).await?;
+    let (snap, visible) = scoped(&t, &c, q.source.as_deref()).await?;
     let report = {
         let fleet = t.fleet.read().await;
-        evaluate(&fleet, &snap.findings, &selected, q.source.as_deref(), &snap.now)
+        evaluate(
+            &fleet,
+            &snap.findings,
+            &selected,
+            q.source.as_deref(),
+            &snap.now,
+            &visible,
+        )
     };
     let digest = report["digest"].as_str().unwrap_or_default().to_owned();
     let format = q.format.as_deref().unwrap_or("markdown");
@@ -117,6 +139,7 @@ async fn report<S: DocumentStore, L: AppendLog>(
             json!({
                 "frameworks": selected,
                 "source": q.source,
+                "limited_to": visible.sources(),
                 "format": format,
                 "report_digest": digest,
                 "by": c.principal_id,

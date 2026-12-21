@@ -191,6 +191,11 @@ impl<S: DocumentStore, L: AppendLog> Records<S, L> {
         &self.journal
     }
 
+    /// The journal's writer, shared with its archiver.
+    pub fn journal_writer(&self) -> Arc<AuditWriter<L>> {
+        self.journal.clone()
+    }
+
     /// A status document (`state/{id}`) and its revision. Status documents hold
     /// telemetry, such as an endpoint's latest report: they change by compare-and-swap
     /// but are not journaled, so record state changes derived from them in a collection.
