@@ -38,7 +38,7 @@ async fn monitored(policy: MonitorPolicy) -> (Harness, Arc<Monitor>) {
     let mut h = harness("allow", Behavior::Confirm).await;
     let monitor = Arc::new(Monitor(Mutex::new(Some(json!({"suspicion": 0.0})))));
     h.gateway.set_action_monitor(Some((monitor.clone(), policy)));
-    h.admission.guard_policy_ref = h.gateway.guard_policy_ref();
+    h.admission.guard_policy_ref = h.gateway.guard_policy_ref(&h.admission);
     (h, monitor)
 }
 

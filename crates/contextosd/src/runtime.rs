@@ -381,34 +381,9 @@ pub fn dispatch_setup_from_config(config: &crate::Config) -> Result<Option<Dispa
         }
         manifests.push(manifest);
     }
-    if let Some(environments) = &config.guards.environments {
-        for id in environments.targets.iter().flat_map(|t| &t.capabilities) {
-            if !manifests.iter().any(|m| &m.capability_id == id) {
-                return Err(format!(
-                    "[guards.environments] names {id}, which is not a configured capability"
-                ));
-            }
-        }
-    }
-    if let Some(tiers) = &config.guards.risk_tiers {
-        for id in tiers.capabilities.keys() {
-            if !manifests.iter().any(|m| &m.capability_id == id) {
-                return Err(format!(
-                    "[guards.risk_tiers] classifies {id}, which is not a configured capability"
-                ));
-            }
-        }
-    }
-    for window in &config.guards.change_windows {
-        for id in window.capabilities.iter().filter(|c| *c != "*") {
-            if !manifests.iter().any(|m| &m.capability_id == id) {
-                return Err(format!(
-                    "[[guards.change_windows]] {} names {id}, which is not a configured capability",
-                    window.name
-                ));
-            }
-        }
-    }
+    config
+        .guards
+        .check_capabilities(|id| manifests.iter().any(|m| m.capability_id == id))?;
     // Startup guards are for what is dispatched; a retired version only recovers.
     let retired = config
         .retired_capabilities

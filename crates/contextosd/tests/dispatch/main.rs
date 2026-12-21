@@ -28,6 +28,7 @@ mod exposure_import;
 mod ext_authz;
 mod findings;
 mod global_kill_switch;
+mod guard_documents;
 mod harness;
 mod hold_owners;
 mod idp_shapes;

@@ -22,6 +22,7 @@ Unknown keys are refused. Tables written `[[name]]` repeat.
 | `evidence_issuers` | array of tables | `[]` | Services trusted to vouch for gated evidence (see `evidence_issuers`). |
 | `evidence_subjects` | array of tables | `[]` | What each gated requirement's evidence must be about (see `evidence_subjects`). |
 | `guarantees` | array of tables | `[]` | Trusted business-resource limits shared by unrelated agent runs. |
+| `guard_reload_secs` | integer | `5` | How often each replica reads tenants' guard documents for changes another replica made (see `guard_documents`); 0 applies them only at startup and on this replica's own changes. |
 | `guards` | table | see below | Runtime guards on agent behaviour. |
 | `identity` | table | unset | Agent trust domain and the gateway's own principal; defaults suit one deployment. |
 | `kill_switch` | table | see below | Who may use the runtime-wide kill switch. |

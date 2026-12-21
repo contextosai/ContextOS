@@ -264,10 +264,11 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         operation_id: &str,
         now: &str,
     ) -> Result<FlowGate, GatewayError> {
-        if self.change_windows.is_empty() {
+        let guards = p.guards.guards.clone();
+        if guards.change_windows.is_empty() {
             return Ok(FlowGate::Pass);
         }
-        let hit = applying(&self.change_windows, &manifest.capability_id, now);
+        let hit = applying(&guards.change_windows, &manifest.capability_id, now);
         let Some(strongest) = hit.first() else {
             return Ok(FlowGate::Pass);
         };

@@ -21,7 +21,7 @@
 use contextos_store::{AppendLog, DocumentStore};
 use serde_json::{Value, json};
 
-use crate::{CapabilityManifest, Gateway, GatewayError, RunAdmission};
+use crate::{CapabilityManifest, Gateway, GatewayError, Pipeline};
 
 /// How arguments are scanned.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -269,13 +269,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
     /// the call is refused. A dry run (`check`) audits nothing.
     pub(crate) async fn scan_arguments(
         &self,
-        admission: &RunAdmission,
+        p: &Pipeline<'_>,
         manifest: &CapabilityManifest,
         tool_call_id: &str,
         arguments: &Value,
-        check: bool,
     ) -> Result<(Option<u64>, bool), GatewayError> {
-        let mode = self.secret_scan.arguments;
+        let (admission, check) = (p.admission, p.check);
+        let mode = p.guards.guards.secret_scan.arguments;
         if mode == ArgumentScan::Off {
             return Ok((None, false));
         }
@@ -293,9 +293,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             .append(
                 &admission.tenant_id,
                 "secrets_in_arguments",
-                json!({"run_id": admission.run_id, "tool_call_id": tool_call_id,
+                p.stamp(json!({"run_id": admission.run_id, "tool_call_id": tool_call_id,
                     "capability_id": manifest.capability_id, "pointers": pointers, "kinds": kinds(&hits),
-                    "action": if block { "blocked" } else { "observed" }}),
+                    "action": if block { "blocked" } else { "observed" }})),
                 &self.now(),
             )
             .await?;
@@ -306,12 +306,13 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
     /// audit sequence when anything was redacted.
     pub(crate) async fn redact_result_secrets(
         &self,
-        admission: &RunAdmission,
+        p: &Pipeline<'_>,
         manifest: &CapabilityManifest,
         operation_id: &str,
         output: &mut serde_json::Map<String, Value>,
     ) -> Result<Option<u64>, GatewayError> {
-        if !self.secret_scan.results {
+        let admission = p.admission;
+        if !p.guards.guards.secret_scan.results {
             return Ok(None);
         }
         let mut value = Value::Object(std::mem::take(output));
@@ -329,9 +330,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             .append(
                 &admission.tenant_id,
                 "result_screened",
-                json!({"run_id": admission.run_id, "operation_id": operation_id,
+                p.stamp(json!({"run_id": admission.run_id, "operation_id": operation_id,
                     "capability_id": manifest.capability_id, "verdict": "redact",
-                    "pointers": pointers, "reason_codes": kinds(&hits)}),
+                    "pointers": pointers, "reason_codes": kinds(&hits)})),
                 &self.now(),
             )
             .await?;

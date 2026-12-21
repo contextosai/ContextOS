@@ -222,8 +222,17 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         compensates: Option<&Value>,
         check: bool,
     ) -> Result<DispatchOutcome, GatewayError> {
-        let mut p = Pipeline::new(admission, envelope);
+        let mut p = Pipeline::new(admission, envelope, self.resolve_guards(admission));
         p.check = check;
+        // A tenant whose guard document could not be loaded runs under no guards anyone
+        // approved: refuse rather than fall back (see [`guard_documents`]).
+        if p.guards.invalid.is_some() {
+            return Ok(p.stop(
+                "blocked",
+                vec!["guard_document_invalid".into()],
+                "The tenant's guard configuration could not be loaded.",
+            ));
+        }
         let compensates_id = compensates.map(|op| op["intent"]["operation_id"].clone());
         p.compensates = compensates_id.as_ref().and_then(Value::as_str).map(str::to_owned);
 
@@ -319,10 +328,10 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             ));
         }
         let tool_call = envelope["tool_call_id"].as_str().unwrap_or_default();
-        let (scanned, refused) = self
-            .scan_arguments(admission, manifest, tool_call, &envelope["args"], p.check)
-            .await?;
+        let (scanned, refused) = self.scan_arguments(&p, manifest, tool_call, &envelope["args"]).await?;
         p.report.audit_sequences.extend(scanned);
+        self.shadow_guards(&mut p, manifest, &envelope["args"], &self.now())
+            .await?;
         if refused {
             return Ok(p.stop(
                 "blocked",

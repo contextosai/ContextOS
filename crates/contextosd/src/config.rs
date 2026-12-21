@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 mod sections;
+
+fn default_guard_reload_secs() -> u64 {
+    5
+}
 pub use crate::guards::{CompletionScores, DEFAULT_SCORE_FLOORS, GuardsConfig, ScoreFloors};
 pub use sections::*;
 
@@ -77,6 +81,11 @@ pub struct Config {
     /// default) reads them at startup and on `POST /v1/packs/reload` only.
     #[serde(default)]
     pub pack_reload_secs: u64,
+    /// How often each replica reads tenants' guard documents for changes another
+    /// replica made (see [`crate::guard_documents`]); 0 applies them only at startup
+    /// and on this replica's own changes.
+    #[serde(default = "default_guard_reload_secs")]
+    pub guard_reload_secs: u64,
     /// When set, every pack must carry a valid detached signature (`<file>.sig`) by
     /// one of these keys, or it is not loaded (see
     /// [`contextos_audit::pack_signature`]).
@@ -186,58 +195,19 @@ impl Config {
         crate::conformance_acceptance::check(&config).map_err(ConfigError::Invalid)?;
         crate::notifications::check(&config).map_err(ConfigError::Invalid)?;
         crate::audit_sinks::check(&config).map_err(ConfigError::Invalid)?;
-        contextos_gateway::circuit_breakers::validate(&config.guards.circuit_breakers).map_err(ConfigError::Invalid)?;
-        if let Some(review) = &config.guards.approval_review {
-            review.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(timeout) = &config.guards.approval_timeout {
-            timeout.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(monitor) = &config.guards.action_monitor {
-            monitor.validate().map_err(ConfigError::Invalid)?;
-            if config.providers.as_ref().is_none_or(|p| p.action_monitor.is_none()) {
-                return Err(ConfigError::Invalid(
-                    "[guards.action_monitor] needs [providers.action_monitor]".into(),
-                ));
-            }
-        }
-        if let Some(step_up) = &config.guards.approval_step_up {
-            step_up.validate().map_err(ConfigError::Invalid)?;
-        }
-        contextos_gateway::change_windows::validate(&config.guards.change_windows).map_err(ConfigError::Invalid)?;
-        contextos_gateway::usage_ceilings::validate(&config.guards.usage_ceilings).map_err(ConfigError::Invalid)?;
+        let action_monitor = config.providers.as_ref().is_some_and(|p| p.action_monitor.is_some());
+        let mutual_tls = config
+            .server
+            .tls
+            .as_ref()
+            .and_then(|tls| tls.client_ca_path.as_ref())
+            .is_some();
+        config
+            .guards
+            .validate(action_monitor, mutual_tls)
+            .map_err(ConfigError::Invalid)?;
         if let Some(signing) = &config.pack_signing {
             signing.keys().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(models) = &config.guards.models {
-            models.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(re) = &config.guards.release_evaluations {
-            re.validate().map_err(ConfigError::Invalid)?;
-            if re.workload.is_some()
-                && config
-                    .server
-                    .tls
-                    .as_ref()
-                    .and_then(|tls| tls.client_ca_path.as_ref())
-                    .is_none()
-            {
-                return Err(ConfigError::Invalid(
-                    "workload attestation requires [server.tls] client_ca_path (mutual TLS)".into(),
-                ));
-            }
-        }
-        if let Some(bg) = &config.guards.break_glass {
-            bg.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(flow) = &config.guards.information_flow {
-            flow.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(tiers) = &config.guards.risk_tiers {
-            tiers.validate().map_err(ConfigError::Invalid)?;
-        }
-        if let Some(environments) = &config.guards.environments {
-            environments.validate().map_err(ConfigError::Invalid)?;
         }
         if let Some(url) = &config.server.public_url {
             crate::protected_resource::check_public_url(url, config.server.mode == Mode::Development)
