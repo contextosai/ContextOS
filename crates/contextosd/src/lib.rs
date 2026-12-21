@@ -39,6 +39,7 @@ pub mod kms_token;
 pub mod limits;
 pub mod mcp;
 pub mod mcp_profiles;
+pub mod mcp_reads;
 pub mod mcp_stdio;
 pub mod mcp_transport;
 pub mod membership;

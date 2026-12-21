@@ -247,7 +247,7 @@ pub(crate) fn rpc_response(content_type: &str, body: &[u8], id: &str, max: usize
 }
 
 impl McpAdapter {
-    fn meta(&self, call: &AdapterCall) -> Value {
+    pub(crate) fn meta(&self, call: &AdapterCall) -> Value {
         let mut meta = json!({
             "io.contextos/operationId": call.operation_id,
             "io.contextos/actionDigest": call.action_digest,
@@ -270,7 +270,7 @@ impl McpAdapter {
 
     /// Sends one JSON-RPC request (id = `call.attempt_id`) and returns the matching
     /// response, or the outcome to record when there is none.
-    async fn exchange(
+    pub(crate) async fn exchange(
         &self,
         manifest: &CapabilityManifest,
         call: &AdapterCall,
@@ -492,6 +492,9 @@ impl Adapter for McpAdapter {
     }
 
     async fn invoke(&self, manifest: &CapabilityManifest, call: &AdapterCall) -> AdapterResponse {
+        if !manifest.mcp_primitive.is_tool() {
+            return crate::mcp_reads::invoke(self, manifest, call).await;
+        }
         let mut body = json!({
             "jsonrpc": "2.0", "id": call.attempt_id, "method": "tools/call",
             "params": {"name": manifest.protocol_tool, "arguments": call.arguments, "_meta": self.meta(call)},

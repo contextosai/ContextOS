@@ -1622,6 +1622,45 @@ pass_env = ["FILES_API_TOKEN"]         # copied from the gateway's environment
     `notifications/cancelled`.
   - A response line over `max_response_bytes` stops the process.
 
+An MCP server's resources and prompts are governed as capabilities too. Set
+`mcp_primitive` in the manifest; `protocol_tool` then names the resource or prompt:
+
+```json
+{
+  "capability_id": "adp_tickets.read_ticket",
+  "mcp_primitive": "resource",
+  "protocol_tool": "tickets://queue/{queue}/ticket/{ticket_id}",
+  "action_risk": {"effect": "none", "...": "..."},
+  "input_schema": {"type": "object", "required": ["queue", "ticket_id"],
+    "properties": {"queue": {"type": "string"}, "ticket_id": {"type": "string", "pattern": "^T[0-9]+$"}}}
+}
+```
+
+- **A resource.** `protocol_tool` is a URI template. Each `{name}` is filled from the
+  call's argument of that name, percent-encoded so that it cannot add a path segment,
+  query or fragment. The server receives the URI as it is; some SDKs hand the variable
+  to its handler still encoded. The adapter sends `resources/read`, and the output is
+  `{"contents": [...]}`. The reviewed input schema must require every argument the
+  template uses.
+- **A prompt.** `protocol_tool` is the prompt's name. The adapter sends `prompts/get`
+  with the arguments, and the output is `{"description", "messages"}`.
+- **Reads only.** Resources and prompts must have effect `none`, and take no upstream
+  pins, compensation or completion check. An error from the server means nothing
+  was read: `not_applied`.
+
+A run's MCP endpoint serves what the run surfaced. Tools stay under `tools/*`; each
+read goes through the same governance as a tool call (argument schema, authorization,
+budget, audit):
+
+- `resources/templates/list` lists resource capabilities whose URI has placeholders,
+  and `resources/list` those without. `resources/read` finds the one template the URI
+  matches, takes the arguments from it and answers with the contents. A URI no
+  surfaced resource matches is `-32002`.
+- `prompts/list` lists prompt capabilities, with the arguments from their input
+  schema. `prompts/get` names one by its listed name or capability id.
+- A read the gateway refuses is the JSON-RPC error `-32010`, whose `data` carries the
+  status, reason codes and obligations, as a refused tool call's result does.
+
 Under `idempotent_retry`, the provider key (`Idempotency-Key`, MCP
 `io.contextos/idempotencyKey`) is `ctxos:v1:<sha256>` over tenant, run and operation id,
 so runs reusing an `idempotency_key` never alias at a provider shared across runs or

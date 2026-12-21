@@ -35,6 +35,7 @@ mod information_flow;
 mod intent_keys;
 mod load;
 mod mcp_profiles;
+mod mcp_reads;
 mod mcp_transport;
 mod memory;
 mod notifications;
