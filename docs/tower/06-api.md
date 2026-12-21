@@ -300,6 +300,36 @@ opens a request (the same action always gets the same id) and answers
 `{"op": "lookup", "action_digest"}` answers `{"approval": null}` until a decision, then
 the decision material. Each runtime sees only its own requests.
 
+### `POST /authority-service/v1`
+
+The runtimes' authority service contract, authenticated with a runtime key from
+`[[authority_service.gateways]]`: `{"run", "binding"}` answers the authority facts for
+that one action (`authenticated`, `leaf_grant_ref`, `grants`, `observations`,
+`run_links`), or `403 not_granted` with the reason when no rule covers it. `422` for a
+binding that does not match the run. See `[authority_service]` in
+[operations](09-operations.md).
+
+### `POST /constraints-service/v1`
+
+The runtimes' constraints service contract, authenticated with a key from
+`[[constraints_service.gateways]]`: `{"run", "required_controls", "action_digest"}`
+answers `{"observations"}`, one attestation per required control, `allow` or `deny`.
+
+### `GET /api/authority-grants?cursor=&limit=&status=active|revoked&run_id=`
+
+Viewer, within their sources. `{"enabled", "grants": [...], "next_cursor"}`: each grant's
+`id`, `status`, `source`, `tenant`, `rule`, `run_id`, `root_run_id`, `subject`,
+`root_subject`, `delegated_levels`, `capability`, `purpose`, `scope`, `revision`,
+`issued_at`, `expires_at` and `revoked` (`by`, `reason`, `at`). Grants are in id order,
+up to `limit` (default 100, at most 500) per page; pass `next_cursor` back as `cursor`
+for the next page. A filtered page may hold fewer rows than `limit`.
+
+### `POST /api/authority-grants/{id}/revoke`
+
+Operator, within their sources: `{"reason"}` (up to 500 bytes). Revocation is final and
+journaled (`authority_grant_revoked`); `409` when already revoked, `404` outside the
+caller's sources.
+
 ### `POST /approval-channels/slack/{channel}`
 
 The Interactivity Request URL of the Slack app behind a `slack` channel with buttons.

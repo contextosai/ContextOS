@@ -1490,6 +1490,58 @@ minimal, development-only implementation):
     reason codes, never the arguments.
   - The monitor sees arguments, so run it inside your trust boundary.
 
+#### Authority and controls from Tower
+
+The authority broker and the control plane vouch for what the gateway enforces, so
+they must not be the gateway: a gateway that issued its own grants or attested its own
+controls would be checking itself. Tower (`towerd`) can be both, as a separate process
+with its own principals, store and signed journal, in the same way it can be the
+approval service:
+
+```toml
+# On each runtime
+[providers.authority]
+url = "https://tower.example.com/authority-service/v1"
+token_env = "TOWER_AUTHORITY_KEY"
+[providers.constraints]
+url = "https://tower.example.com/constraints-service/v1"
+token_env = "TOWER_CONSTRAINTS_KEY"
+```
+
+- **Grants from rules.** `[authority_service]` in Tower lists which actors (the run's
+  authenticated principal, by id or prefix) may act for which purposes, capabilities,
+  resources, destinations and classifications, up to which amount per currency, and
+  how many levels of delegated runs deep. Tower issues each grant as its own `issuer`
+  principal, scoped to exactly the action asked about, keeps it in its store, journals
+  it (`authority_granted`), and vouches for it as its `observer`. Anything no rule
+  covers is refused with `403 not_granted` and the reason, journaled as
+  `authority_refused`; the gateway blocks the call (`authority_unavailable`, with
+  `status 403: not_granted`).
+- **Revocation.** An operator revokes a grant in Tower
+  (`POST /api/authority-grants/{id}/revoke`). Tower then reports it as revoked, and the
+  kernel refuses each later action under it with `grant_revoked`.
+- **Delegated runs.** A child run's grant chain starts at the root run's actor (whose
+  rule must allow the depth) and narrows to each run's actor. The gateway attests the
+  run links, since it created them, so its own principal must be one of Tower's
+  `trusted_observers` for delegated runs to be authorized.
+- **Controls from configuration.** `[constraints_service]` lists the controls the
+  organization enforces (by id and version, optionally per runtime, tenant and policy
+  bundle, with a link to the evidence). Each required control is attested `allow` only
+  when it is listed as enforced where the run is; any other, unknown ones included, is
+  attested `deny`, the kernel refuses the call (`required_constraint_failed`) and Tower
+  journals `constraint_denied`.
+- **One set of observers.** The kernel takes approvals only when their observers are
+  exactly the authority service's, so `[approval_service]` and `[authority_service]`
+  list the same `trusted_observers`, which include the constraints observer. Tower
+  refuses to start when they differ.
+- **Existing services keep working.** The provider contract is unchanged: a deployment
+  can point any of the three providers at Tower and keep its own broker or control
+  plane for the others.
+
+See `[authority_service]` and `[constraints_service]` in
+[Tower operations](tower/09-operations.md). `./examples/tower/authority.sh` runs a real
+gateway with all three providers in Tower.
+
 #### When a dependency fails
 
 Every service ContextOS asks for a decision fails closed: when it cannot answer, the

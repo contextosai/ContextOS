@@ -3653,6 +3653,7 @@ dependencies = [
  "contextos-audit",
  "contextos-contract",
  "contextos-endpoint",
+ "contextos-gateway",
  "contextos-kernel",
  "contextos-policy",
  "contextos-store",
