@@ -67,6 +67,7 @@ class CheckScriptTests(unittest.TestCase):
                     (example / "run.sh").write_text("#!/usr/bin/env bash\necho 'audit archive works end to end'\n")
                 if name == "tower":
                     (example / "approvals.sh").write_text("#!/usr/bin/env bash\necho 'tower approvals work end to end'\n")
+                    (example / "authority.sh").write_text("#!/usr/bin/env bash\necho 'tower authority works end to end'\n")
             # The drill runs only when a database is configured; never inherit one.
             env = {k: v for k, v in os.environ.items()
                    if k not in ("CONTEXTOS_DRILL_DATABASE_URL", "CONTEXTOS_KEYCLOAK_E2E")}

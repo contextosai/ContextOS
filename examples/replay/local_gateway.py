@@ -35,19 +35,24 @@ def free_port() -> int:
 def local_gateway(tools, extra: str = "", capabilities: Optional[Dict[str, Path]] = None,
                   pack: Optional[Path] = None, services: Optional[Dict[str, str]] = None,
                   approvals: Optional[str] = None, approvals_token_env: Optional[str] = None,
-                  config_path: Path = EXAMPLE / "contextosd.toml") -> Iterator[Tuple[str, str]]:
+                  config_path: Path = EXAMPLE / "contextosd.toml",
+                  providers: Optional[Dict[str, Tuple[str, str]]] = None) -> Iterator[Tuple[str, str]]:
     """Runs contextosd with `extra` appended to the configuration, the manifests in
     `capabilities` (support-refund file name to replacement) and `pack` swapped in;
     yields its base URL and API key. `services`, when given, receives the URL of each
     development fact service (authority, constraints, approvals). `approvals`, when given,
     is the URL of an approval service to use instead of the development one, called with
-    the key in the environment variable `approvals_token_env` when given.
+    the key in the environment variable `approvals_token_env` when given. `providers` does
+    the same for any of the three: name to (URL, key environment variable).
     Other examples can supply a config using the same development port placeholders."""
     dev = development_services()
+    providers = dict(providers or {})
+    if approvals is not None:
+        providers["approvals"] = (approvals, approvals_token_env)
     ports = {name: free_port() for name in ("authority", "constraints", "approvals", "server")}
     for name, handler in (("authority", dev.authority), ("constraints", dev.constraints),
                           ("approvals", dev.approvals)):
-        if name == "approvals" and approvals is not None:
+        if name in providers:
             continue
         dev.serve(ports[name], handler)
         if services is not None:
@@ -56,9 +61,9 @@ def local_gateway(tools, extra: str = "", capabilities: Optional[Dict[str, Path]
     config = config.replace("127.0.0.1:8080", f"127.0.0.1:{ports['server']}")
     for name, default in (("authority", 7701), ("constraints", 7702), ("approvals", 7703)):
         config = config.replace(f"127.0.0.1:{default}", f"127.0.0.1:{ports[name]}")
-    if approvals is not None:
-        replacement = approvals + (f'"\ntoken_env = "{approvals_token_env}' if approvals_token_env else "")
-        config = config.replace(f"http://127.0.0.1:{ports['approvals']}", replacement)
+    for name, (url, token_env) in providers.items():
+        replacement = url + (f'"\ntoken_env = "{token_env}' if token_env else "")
+        config = config.replace(f"http://127.0.0.1:{ports[name]}", replacement)
     # Route every adapter to the example's local tools.
     config = config.replace("http://127.0.0.1:7704/mcp", tools.url)
     for name, path in (capabilities or {}).items():

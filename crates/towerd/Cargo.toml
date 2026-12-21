@@ -42,6 +42,7 @@ ring.workspace = true
 lettre.workspace = true
 
 [dev-dependencies]
+contextos-gateway.workspace = true
 contextosd = { path = "../contextosd", default-features = false }
 
 [lints]

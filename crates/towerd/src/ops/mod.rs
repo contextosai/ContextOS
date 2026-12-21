@@ -12,6 +12,7 @@ mod activity_query;
 mod approval_requests;
 mod approval_slack;
 pub mod approvals;
+mod authority_requests;
 pub mod break_glass;
 pub mod cases;
 pub mod compliance;
@@ -50,6 +51,7 @@ where
         .merge(access_review::routes())
         .merge(approval_requests::routes())
         .merge(approval_slack::routes())
+        .merge(authority_requests::routes())
         .merge(activity::routes())
         .merge(endpoint_events::routes())
         .merge(endpoint_findings::routes())
