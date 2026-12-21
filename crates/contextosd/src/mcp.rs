@@ -15,6 +15,8 @@
 //! - `tools/call` returns the tool's output on success. Anything else is a tool error
 //!   (`isError: true`) whose `structuredContent` carries the status, reason codes and
 //!   obligations, so the model sees that it may not proceed.
+//! - Resource and prompt capabilities are served under `resources/*` and `prompts/*`
+//!   instead, each read governed like a tool call (see [`crate::mcp_reads`]).
 //! - A downstream `input_required` is passed through with `requestState` set to the
 //!   operation id; the host's retry with `inputResponses` continues the same operation.
 //! - Operation identity: `_meta["io.contextos/idempotencyKey"]` if given. Otherwise
@@ -47,7 +49,7 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
 
-fn rpc_result(id: &Value, result: Value) -> Response {
+pub(crate) fn rpc_result(id: &Value, result: Value) -> Response {
     axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
 }
 
@@ -56,7 +58,7 @@ pub(crate) fn rpc_error(id: &Value, code: i64, message: &str) -> Response {
 }
 
 /// The executor generation from the header or the request's `_meta`.
-fn generation(headers: &HeaderMap, request: &Value) -> Option<u64> {
+pub(crate) fn generation(headers: &HeaderMap, request: &Value) -> Option<u64> {
     headers
         .get(crate::app::EXECUTOR_GENERATION_HEADER)
         .and_then(|v| v.to_str().ok())
@@ -187,7 +189,7 @@ fn with_notices(call: &mut Value, notices: Value) {
     call["_meta"]["io.contextos/notices"] = notices;
 }
 
-fn call_outcome(outcome: &DispatchOutcome) -> Value {
+pub(crate) fn call_outcome(outcome: &DispatchOutcome) -> Value {
     let result = &outcome.result;
     let report = &outcome.report;
     let status = result["status"].as_str().unwrap_or_default();
@@ -278,7 +280,8 @@ where
                 .unwrap_or(PROTOCOL_VERSION);
             let mut response = rpc_result(
                 id,
-                json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": false}},
+                json!({"protocolVersion": version, "capabilities": {"tools": {"listChanged": false},
+                    "resources": {"listChanged": false}, "prompts": {"listChanged": false}},
                     "serverInfo": {"name": "contextosd", "version": env!("CARGO_PKG_VERSION")},
                     "instructions": "Tools are governed by ContextOS. A tool error with reason codes means the action was not performed; do not retry it unchanged."}),
             );
@@ -292,7 +295,12 @@ where
         "tools/list" => {
             let tools: Vec<Value> = tool_names(&admission.surfaced_capabilities)
                 .iter()
-                .filter_map(|(name, capability)| gateway.manifest(capability).map(|m| tool(name, m)))
+                .filter_map(|(name, capability)| {
+                    gateway
+                        .manifest(capability)
+                        .filter(|m| m.mcp_primitive.is_tool())
+                        .map(|m| tool(name, m))
+                })
                 .collect();
             rpc_result(id, json!({"tools": tools}))
         }
@@ -305,76 +313,158 @@ where
             let capability = names.get(name).map_or(name, String::as_str);
             let Some(manifest) = gateway
                 .manifest(capability)
-                .filter(|_| admission.surfaced_capabilities.contains(capability))
+                .filter(|m| admission.surfaced_capabilities.contains(capability) && m.mcp_primitive.is_tool())
             else {
                 return rpc_error(id, INVALID_PARAMS, "unknown tool");
-            };
-            let Some(executor_generation) = generation(headers, request) else {
-                return rpc_error(id, INVALID_PARAMS, "the executor generation is required");
             };
             let arguments = if params["arguments"].is_null() {
                 json!({})
             } else {
                 params["arguments"].clone()
             };
-            let meta = &params["_meta"];
-            // A continuation names its operation in requestState; it must be the same one.
-            let continuing = params["inputResponses"].is_object();
-            let key = match params["requestState"].as_str() {
-                Some(state) if continuing => state.to_owned(),
-                _ => match operation_key(manifest, &arguments, meta, id) {
-                    Some(k) => k,
-                    None => return rpc_error(id, INVALID_PARAMS, "arguments exceed canonicalization limits"),
-                },
+            let call = Call {
+                gateway,
+                metrics,
+                admission,
+                principal_id,
+                headers,
+                request,
             };
-            let tool_call_id = meta["io.contextos/toolCallId"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .map_or_else(|| format!("mcp_{}", uuid::Uuid::now_v7().simple()), str::to_owned);
-            let envelope = json!({
-                "envelope_version": "contextos.tool_call.v1",
-                "tool_call_id": tool_call_id,
-                "run_id": admission.run_id, "trace_id": admission.trace_id, "capability_id": manifest.capability_id, "args": arguments,
-                "principal_chain": [{"kind": "agent", "id": admission.actor["principal_id"]}],
-                "approval_mode_requested": manifest.approval_mode, "approval_mode_effective": manifest.approval_mode,
-                "approval_mode_highest": manifest.approval_mode,
-                "evidence_refs": meta["io.contextos/evidenceRefs"].as_array().cloned().unwrap_or_default(),
-                "idempotency_key": key,
-            });
-            let dispatched = async {
-                if continuing {
-                    let continuation = Continuation {
-                        operation_id: key.clone(),
-                        input_responses: params["inputResponses"].clone(),
-                        responder_id: principal_id.to_owned(),
-                        executor_generation: Some(executor_generation),
-                    };
-                    gateway.continue_with_input(admission, &envelope, &continuation).await
-                } else {
-                    gateway.dispatch_as(admission, &envelope, executor_generation).await
-                }
-            };
-            let started = std::time::Instant::now();
-            let (outcome, notices) = tokio::join!(
-                dispatched,
-                gateway.notices_for_result(admission, principal_id, executor_generation)
-            );
-            match outcome {
-                Ok(outcome) => {
-                    let metric_status = crate::metrics::dispatch_metric_status(&outcome.report);
-                    metrics.dispatch_outcome(&manifest.capability_id, metric_status, &outcome.report.reason_codes);
-                    metrics.tool_execution(&manifest.capability_id, metric_status, started.elapsed().as_secs_f64());
-                    metrics.approval(&manifest.capability_id, outcome.report.approval.as_ref());
-                    let mut call = call_result(&outcome, &tool_call_id, &key);
-                    if let Some(notices) = notices {
-                        with_notices(&mut call, notices);
+            match govern(&call, manifest, arguments).await {
+                Ok(governed) => {
+                    let mut result = call_result(&governed.outcome, &governed.tool_call_id, &governed.key);
+                    if let Some(notices) = governed.notices {
+                        with_notices(&mut result, notices);
                     }
-                    rpc_result(id, call)
+                    rpc_result(id, result)
                 }
-                Err(_) => rpc_error(id, INTERNAL_ERROR, "governed dispatch is temporarily unavailable"),
+                Err(response) => response,
             }
         }
+        "resources/list" | "resources/templates/list" | "resources/read" | "prompts/list" | "prompts/get" => {
+            let call = Call {
+                gateway,
+                metrics,
+                admission,
+                principal_id,
+                headers,
+                request,
+            };
+            crate::mcp_reads::handle(&call, method).await
+        }
         _ => rpc_error(id, METHOD_NOT_FOUND, "method not found"),
+    }
+}
+
+/// One message's context, for governed calls.
+pub(crate) struct Call<'a, S, L> {
+    pub gateway: &'a Gateway<S, L>,
+    pub metrics: &'a crate::metrics::Metrics,
+    pub admission: &'a RunAdmission,
+    pub principal_id: &'a str,
+    pub headers: &'a HeaderMap,
+    pub request: &'a Value,
+}
+
+/// A governed call's outcome, with the ids it ran under.
+pub(crate) struct Governed {
+    pub outcome: DispatchOutcome,
+    pub tool_call_id: String,
+    pub key: String,
+    pub notices: Option<Value>,
+}
+
+/// Runs one call of `manifest` through the governed pipeline, as `tools/call` does:
+/// operation identity, envelope, dispatch (or continuation) and metrics. `Err` is the
+/// JSON-RPC response to send instead.
+pub(crate) async fn govern<S, L>(
+    call: &Call<'_, S, L>,
+    manifest: &CapabilityManifest,
+    arguments: Value,
+) -> Result<Governed, Response>
+where
+    S: DocumentStore + 'static,
+    L: AppendLog + 'static,
+{
+    let Call {
+        gateway,
+        metrics,
+        admission,
+        principal_id,
+        headers,
+        request,
+    } = *call;
+    let id = &request["id"];
+    let params = &request["params"];
+    let Some(executor_generation) = generation(headers, request) else {
+        return Err(rpc_error(id, INVALID_PARAMS, "the executor generation is required"));
+    };
+    let meta = &params["_meta"];
+    // A continuation names its operation in requestState; it must be the same one.
+    let continuing = params["inputResponses"].is_object();
+    let key = match params["requestState"].as_str() {
+        Some(state) if continuing => state.to_owned(),
+        _ => match operation_key(manifest, &arguments, meta, id) {
+            Some(k) => k,
+            None => {
+                return Err(rpc_error(
+                    id,
+                    INVALID_PARAMS,
+                    "arguments exceed canonicalization limits",
+                ));
+            }
+        },
+    };
+    let tool_call_id = meta["io.contextos/toolCallId"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map_or_else(|| format!("mcp_{}", uuid::Uuid::now_v7().simple()), str::to_owned);
+    let envelope = json!({
+        "envelope_version": "contextos.tool_call.v1",
+        "tool_call_id": tool_call_id,
+        "run_id": admission.run_id, "trace_id": admission.trace_id, "capability_id": manifest.capability_id, "args": arguments,
+        "principal_chain": [{"kind": "agent", "id": admission.actor["principal_id"]}],
+        "approval_mode_requested": manifest.approval_mode, "approval_mode_effective": manifest.approval_mode,
+        "approval_mode_highest": manifest.approval_mode,
+        "evidence_refs": meta["io.contextos/evidenceRefs"].as_array().cloned().unwrap_or_default(),
+        "idempotency_key": key,
+    });
+    let dispatched = async {
+        if continuing {
+            let continuation = Continuation {
+                operation_id: key.clone(),
+                input_responses: params["inputResponses"].clone(),
+                responder_id: principal_id.to_owned(),
+                executor_generation: Some(executor_generation),
+            };
+            gateway.continue_with_input(admission, &envelope, &continuation).await
+        } else {
+            gateway.dispatch_as(admission, &envelope, executor_generation).await
+        }
+    };
+    let started = std::time::Instant::now();
+    let (outcome, notices) = tokio::join!(
+        dispatched,
+        gateway.notices_for_result(admission, principal_id, executor_generation)
+    );
+    match outcome {
+        Ok(outcome) => {
+            let metric_status = crate::metrics::dispatch_metric_status(&outcome.report);
+            metrics.dispatch_outcome(&manifest.capability_id, metric_status, &outcome.report.reason_codes);
+            metrics.tool_execution(&manifest.capability_id, metric_status, started.elapsed().as_secs_f64());
+            metrics.approval(&manifest.capability_id, outcome.report.approval.as_ref());
+            Ok(Governed {
+                outcome,
+                tool_call_id,
+                key,
+                notices,
+            })
+        }
+        Err(_) => Err(rpc_error(
+            id,
+            INTERNAL_ERROR,
+            "governed dispatch is temporarily unavailable",
+        )),
     }
 }
 

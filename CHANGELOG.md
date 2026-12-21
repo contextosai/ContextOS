@@ -15,6 +15,12 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- MCP resources and prompts are governed as capabilities (`mcp_primitive = "resource"`
+  or `"prompt"` in the manifest). Upstream, the adapter reads a URI template filled
+  from the arguments, or gets a prompt. A run's MCP endpoint serves
+  `resources/list`, `resources/templates/list`, `resources/read`, `prompts/list` and
+  `prompts/get`, each read governed and audited like a tool call. Checked against a
+  server built on the official TypeScript SDK.
 - Stable MCP endpoints for agent hosts (`[[mcp_profiles]]`, `/v1/mcp/{profile}`). Each
   MCP session admits a run from an operator-written template and is governed as that
   run; `DELETE` completes it. Hosts are configured once instead of once per run.

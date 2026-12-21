@@ -249,6 +249,31 @@ pub struct CapabilityManifest {
     /// delegated credential, for this capability's effects (see [`crate::privilege`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_user_roles: Vec<String>,
+    /// What `protocol_tool` names on an MCP adapter (see [`crate::mcp_uri`]).
+    #[serde(default, skip_serializing_if = "McpPrimitive::is_tool")]
+    pub mcp_primitive: McpPrimitive,
+}
+
+/// The MCP primitive a capability calls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpPrimitive {
+    /// `tools/call` of the tool `protocol_tool`.
+    #[default]
+    Tool,
+    /// `resources/read` of the URI `protocol_tool`, a template with `{argument}`
+    /// placeholders. A read: its effect must be `none`.
+    Resource,
+    /// `prompts/get` of the prompt `protocol_tool`; its arguments are the prompt's. A
+    /// read: its effect must be `none`.
+    Prompt,
+}
+
+impl McpPrimitive {
+    #[must_use]
+    pub fn is_tool(&self) -> bool {
+        *self == Self::Tool
+    }
 }
 
 /// What happens when an outcome's witness has not reported by its deadline.
@@ -335,6 +360,8 @@ pub enum ManifestError {
     UserRoles(String),
     #[error("capability {0} intent key is invalid: {1}")]
     Intent(String, &'static str),
+    #[error("capability {0} mcp_primitive is invalid: {1}")]
+    McpPrimitive(String, String),
 }
 
 impl CompletionCheck {
@@ -430,6 +457,7 @@ impl CapabilityManifest {
         if self.timeout_ms == 0 || self.timeout_ms > 600_000 {
             return Err(ManifestError::Timeout(id.clone()));
         }
+        crate::mcp_uri::check_primitive(self).map_err(|reason| ManifestError::McpPrimitive(id.clone(), reason))?;
         if let Some(schema) = &self.input_schema {
             contextos_contract::schema::ArgumentSchema::compile(schema)
                 .map_err(|e| ManifestError::InputSchema(id.clone(), e))?;

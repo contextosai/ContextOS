@@ -55,6 +55,7 @@ mod lifecycle;
 mod loop_guard;
 pub mod manifest;
 pub mod manifest_review;
+pub mod mcp_uri;
 mod memory;
 pub mod model_allowlist;
 mod observe;
@@ -125,7 +126,7 @@ pub use findings::{
 pub use input::{Continuation, MAX_INPUT_RESPONSE_BYTES};
 pub use lifecycle::{LifecycleOutcome, MAX_UNRESOLVED_EFFECTS};
 pub use manifest::{
-    CapabilityManifest, Compensation, CompletionCheck, ManifestError, RecoveryStrategy, is_path_segment,
+    CapabilityManifest, Compensation, CompletionCheck, ManifestError, McpPrimitive, RecoveryStrategy, is_path_segment,
 };
 pub use manifest_review::{REVIEW_MARKER, destructive_verb, unreviewed};
 pub use memory::MemoryPolicyProvider;

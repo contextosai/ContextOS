@@ -154,6 +154,28 @@ pub(crate) fn world_packs() -> HashMap<String, contextosd::app::LoadedPack> {
     );
     let (pack_ref, loaded) = load_pack(&reversible.to_string()).unwrap();
     packs.insert(pack_ref, loaded);
+    // A version that also surfaces an MCP resource (the order) and a prompt (a reply).
+    let mut reads = vectors["cases"][0]["pack"].clone();
+    reads["pack_meta"]["pack_version"] = json!("5.5.0");
+    let tooling = &mut reads["tooling_layer"];
+    for adapter in tooling["adapter_registry"].as_array_mut().unwrap() {
+        if adapter["adapter_id"] == "adp_payments" {
+            for capability in ["read_order", "refund_reply"] {
+                adapter["capabilities"].as_array_mut().unwrap().push(json!(capability));
+                adapter["capability_risks"][capability] = json!({"effect": "none", "authority": "service",
+                    "reversibility": "read_only", "interaction": "api", "data_scope": "CONFIDENTIAL"});
+            }
+        }
+    }
+    for capability in ["read_order", "refund_reply"] {
+        tooling["permissions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"permission_id": format!("p_{capability}"),
+            "adapter_id": "adp_payments", "capability": capability, "allow": true}));
+    }
+    let (pack_ref, loaded) = load_pack(&reads.to_string()).unwrap();
+    packs.insert(pack_ref, loaded);
     packs
 }
 
@@ -194,6 +216,20 @@ pub(crate) async fn world_setup(controls: &[&str]) -> (Config, Arc<AtomicUsize>)
     let mcp = serve(Router::new().fallback(post(move |axum::Json(r): axum::Json<Value>| {
         let counter = counter.clone();
         async move {
+            // MCP resources and prompts (pack 5.5.0): not counted as provider calls.
+            if r["method"] == "resources/read" {
+                if r["params"]["uri"] == "orders://ord_missing" {
+                    return axum::Json(json!({"jsonrpc": "2.0", "id": r["id"],
+                        "error": {"code": -32002, "message": "Resource not found"}}));
+                }
+                return axum::Json(json!({"jsonrpc": "2.0", "id": r["id"], "result": {"contents": [
+                    {"uri": r["params"]["uri"], "mimeType": "application/json", "text": "{\"status\": \"delivered\"}"}]}}));
+            }
+            if r["method"] == "prompts/get" {
+                return axum::Json(json!({"jsonrpc": "2.0", "id": r["id"], "result": {"description": "Refund reply",
+                    "messages": [{"role": "user", "content": {"type": "text",
+                        "text": format!("Write to {} about their refund.", r["params"]["arguments"]["customer_id"].as_str().unwrap_or_default())}}]}}));
+            }
             if r["method"] == "tasks/get" {
                 // The long-running refund has finished.
                 return axum::Json(json!({"jsonrpc": "2.0", "id": r["id"], "result": {"task": {

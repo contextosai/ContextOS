@@ -9,6 +9,7 @@ pub mod http;
 pub mod http_routes;
 pub mod mcp;
 pub mod mcp_process;
+pub mod mcp_reads;
 pub mod mcp_session;
 pub mod oauth;
 pub mod remote;

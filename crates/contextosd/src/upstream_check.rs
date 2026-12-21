@@ -64,7 +64,12 @@ pub async fn pin_report(config: &crate::Config) -> Result<Vec<String>, String> {
     let setup = crate::runtime::dispatch_setup_from_config(config)?.ok_or("no dispatch gateway is configured")?;
     let mut lines = Vec::new();
     for (adapter_id, adapter) in &setup.adapters {
-        let manifests: Vec<_> = setup.manifests.iter().filter(|m| &m.adapter_id == adapter_id).collect();
+        // Pins describe tools; resources and prompts have none.
+        let manifests: Vec<_> = setup
+            .manifests
+            .iter()
+            .filter(|m| &m.adapter_id == adapter_id && m.mcp_primitive.is_tool())
+            .collect();
         if manifests.is_empty() {
             continue;
         }
