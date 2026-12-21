@@ -116,6 +116,8 @@ mod tests {
             tenant_id: "t".into(),
             principal_id: "p".into(),
             scopes: vec!["admit".into()],
+            roles: Vec::new(),
+            deployment_wide: false,
             agents: agents.map(|a| a.into_iter().map(str::to_owned).collect()),
             agent_source: None,
             user: None,

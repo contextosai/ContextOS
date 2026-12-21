@@ -50,6 +50,7 @@ pub mod notifications;
 pub mod oidc;
 pub mod oidc_claims;
 pub mod oidc_delegation;
+pub mod oidc_roles;
 pub mod outcome_witness;
 pub mod pack_binding;
 pub mod pack_intents;
@@ -60,6 +61,7 @@ pub mod quarantine_api;
 pub mod reconcile;
 pub mod release_evaluations_api;
 pub mod retention;
+pub mod roles;
 pub mod rollout;
 pub mod runtime;
 pub mod store_metrics;
@@ -267,10 +269,15 @@ where
         outcome_witness::check(&gateway.outcome_contracts(), &config.evidence_issuers)?;
     }
     let development = config.server.mode == config::Mode::Development;
+    let roles = config.role_table().map_err(|e| e.to_string())?;
     let issuers = config
         .oidc
         .iter()
-        .map(|c| oidc::OidcIssuer::new(c.clone(), development).map(Arc::new))
+        .map(|c| {
+            oidc::OidcIssuer::new(c.clone(), development)
+                .and_then(|i| i.with_roles(roles.clone()))
+                .map(Arc::new)
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let limits = Arc::new(limits::Limiter::new(config.limits.clone()));
     let metrics = Arc::new(metrics::Metrics::default());
@@ -350,7 +357,7 @@ where
         store,
         audit,
         audit_keys: keys,
-        auth: auth::Authenticator::new(&config.api_keys).with_issuers(issuers),
+        auth: auth::Authenticator::new(&config.api_keys, &roles).with_issuers(issuers),
         metrics,
         packs: pack_registry::PackRegistry::new(packs, pack_registry::PackSources::of(config)),
         support: support_declaration(config),

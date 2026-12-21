@@ -13,6 +13,7 @@ mod approval_requests;
 mod approval_slack;
 pub mod approvals;
 pub mod break_glass;
+mod case_scope;
 pub mod cases;
 pub mod compliance;
 pub mod dashboard;

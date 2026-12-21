@@ -126,12 +126,10 @@ export function Shell() {
               <Badge tone="bad">{broken} broken</Badge>
             </Link>
           )}
-          {!me.data?.scope && (
-            <Link to="/ask" className="ask-link" title={me.data?.intelligence ?? "AI setup"} aria-label="Ask Tower">
-              <Icon name="ai" size={19} />
-              <span className="hide-sm">Ask Tower</span>
-            </Link>
-          )}
+          <Link to="/ask" className="ask-link" title={me.data?.intelligence ?? "AI setup"} aria-label="Ask Tower">
+            <Icon name="ai" size={19} />
+            <span className="hide-sm">Ask Tower</span>
+          </Link>
           <ThemeToggle />
           <div className="identity">
             <span className="avatar">{me.data?.principal_id.slice(0, 2).toUpperCase()}</span>

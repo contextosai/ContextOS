@@ -16,6 +16,8 @@ async fn another_principal_in_the_tenant_cannot_drive_or_see_a_run() {
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await;
@@ -81,6 +83,8 @@ async fn only_an_independent_principal_asserts_that_an_effect_did_not_apply() {
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await;

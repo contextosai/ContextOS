@@ -101,6 +101,17 @@ pub struct OidcConfig {
     /// Accept RFC 8693 delegated tokens: the caller is the actor, acting for a user.
     #[serde(default)]
     pub delegation: Option<DelegationConfig>,
+    /// Claim path whose values (groups or IdP roles) `role_map` and
+    /// `deployment_role_map` read (see [`crate::oidc_roles`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_claim: Option<String>,
+    /// Maps a `role_claim` value to roles bound in the token's tenant.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub role_map: std::collections::BTreeMap<String, Vec<String>>,
+    /// Maps a `role_claim` value to roles bound deployment-wide (each must include a
+    /// role with `control`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub deployment_role_map: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 fn default_tenant_claim() -> String {
@@ -211,6 +222,8 @@ pub struct OidcIssuer {
     development: bool,
     /// The JWKS URL: configured, or discovered and kept until a fetch from it fails.
     jwks_url: RwLock<Option<String>>,
+    /// The roles `role_map` and `deployment_role_map` name.
+    roles: crate::roles::Roles,
 }
 
 impl std::fmt::Debug for OidcIssuer {
@@ -243,7 +256,15 @@ impl OidcIssuer {
             refresh: tokio::sync::Notify::new(),
             client,
             development,
+            roles: crate::roles::Roles::default(),
         })
+    }
+
+    /// Resolves role mappings against `roles` (built-in and `[[roles]]`).
+    pub fn with_roles(mut self, roles: crate::roles::Roles) -> Result<Self, String> {
+        crate::oidc_roles::check(&self.config, &roles)?;
+        self.roles = roles;
+        Ok(self)
     }
 
     pub fn issuer(&self) -> &str {
@@ -396,6 +417,7 @@ impl OidcIssuer {
             .filter(|s| granted.contains(s))
             .map(|s| (*s).to_owned())
             .collect();
+        let grant = crate::oidc_roles::grant(&self.config, &self.roles, &claims, scopes).ok_or(())?;
         let delegation = match &self.config.delegation {
             Some(config) => crate::oidc_delegation::delegated(&self.config.issuer, config, &claims, subject)?,
             None => None,
@@ -417,7 +439,9 @@ impl OidcIssuer {
             peer_certificate_sha256: None,
             tenant_id,
             principal_id,
-            scopes,
+            scopes: grant.scopes,
+            roles: grant.roles,
+            deployment_wide: grant.deployment,
             agents,
             agent_source: agent_source.map(|claim| format!("oidc:{}#{claim}", self.config.issuer)),
             user: delegation.map(|d| d.user),

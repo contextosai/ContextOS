@@ -146,7 +146,8 @@ default `"json"`) journals `case_exported` with the report's digest. Up to 500 t
 
 The governance dashboard (viewer): `held_effects` (`total`, top `agents`), `denials`
 (`total`, top `by_reason`), `approvals_backlog` (`waiting`, top `by_capability`: requested
-minus redeemed, denied and timed out, an estimate from audit events), `waivers.active`,
+minus redeemed, denied and timed out, an estimate from audit events; `null` for a caller
+limited to some sources, since it is counted across every source), `waivers.active`,
 `policy_drift` (open drift, pack-version conflict and lifecycle-enforcement findings),
 `break_glass_unreviewed`, `evidence` (`sources`, `broken`, per-chain `behind`), and
 `ceilings`: per source and shared guarantee, read live with the source's `audit:read` key
@@ -586,6 +587,9 @@ t $TOWER/api/revocations
 #    "mismatches": 0, "pending_requests": 0, "two_person_restore": true,
 #    "sources": [{"id": "acme-support-eu", "live": "read"}]}
 ```
+
+A caller limited to some sources gets its sources only, and `pending_requests` is
+`null`: restore requests act on every runtime.
 
 Each source's live list (`GET /v1/revocations`, read with its control key, 5 s timeout)
 is reconciled with the revocations Tower verified in its audit chain:

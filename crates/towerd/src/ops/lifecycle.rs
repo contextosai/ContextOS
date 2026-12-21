@@ -22,6 +22,9 @@
 //! revocation or restore in its own audit chain, and `lifecycle_not_enforced` reports a
 //! suspended or retired agent some runtime does not revoke.
 //!
+//! A caller limited to some sources ([`crate::tenant_scope`]) lists, requests and
+//! decides changes of the agents it may see only.
+//!
 //! Containment is not slowed down by this: an operator can still revoke an agent at
 //! once with the fleet kill switch.
 
@@ -93,6 +96,23 @@ async fn load<S: DocumentStore, L: AppendLog>(t: &crate::Tower<S, L>) -> Result<
         .unwrap_or_default())
 }
 
+/// Request `id`, if it is about an agent the caller may see; otherwise "not found".
+async fn in_scope<S: DocumentStore, L: AppendLog>(
+    t: &crate::Tower<S, L>,
+    c: &crate::api::Caller,
+    id: &str,
+) -> Result<Value, ApiError> {
+    let request = load(t)
+        .await?
+        .into_iter()
+        .find(|r| r["id"] == id)
+        .ok_or_else(|| ApiError::not_found("lifecycle request"))?;
+    crate::tenant_scope::require_agent(t, c, request["agent"].as_str().unwrap_or_default())
+        .await
+        .map_err(|_| ApiError::not_found("lifecycle request"))?;
+    Ok(request)
+}
+
 /// A request's status at `now`: an undecided request lapses at its expiry.
 fn status<'a>(r: &'a Value, now: &str) -> &'a str {
     let s = r["status"].as_str().unwrap_or("requested");
@@ -115,12 +135,14 @@ async fn list<S: DocumentStore, L: AppendLog>(
     headers: HeaderMap,
     Query(q): Query<ListQuery>,
 ) -> ApiResult {
-    caller(&t, &headers, "viewer")?;
+    let c = caller(&t, &headers, "viewer")?;
     let now = wall_clock();
+    let (_, agents) = crate::tenant_scope::agents(&t, &c).await;
     let requests: Vec<Value> = load(&t)
         .await?
         .into_iter()
         .rev()
+        .filter(|r| agents.has(r["agent"].as_str().unwrap_or_default()))
         .filter(|r| q.agent.as_deref().is_none_or(|a| r["agent"] == a))
         .take(LISTED)
         .map(|mut r| {
@@ -145,6 +167,7 @@ async fn request<S: DocumentStore, L: AppendLog>(
     bytes: Bytes,
 ) -> ApiResult {
     let c = caller_any(&t, &headers, &["owner", "risk"])?;
+    crate::tenant_scope::require_agent(&t, &c, &key).await?;
     let r: RequestBody = body(&bytes)?;
     if r.reason.trim().len() < 10 || r.reason.len() > 2048 {
         return Err(ApiError::bad("a reason of 10 to 2048 characters is required"));
@@ -243,11 +266,7 @@ async fn approve<S: DocumentStore, L: AppendLog>(
 ) -> ApiResult {
     let c = caller(&t, &headers, "risk")?;
     let by = c.principal_id.clone();
-    let pending = load(&t)
-        .await?
-        .into_iter()
-        .find(|r| r["id"] == id.as_str())
-        .ok_or_else(|| ApiError::not_found("lifecycle request"))?;
+    let pending = in_scope(&t, &c, &id).await?;
     let key = pending["agent"].as_str().unwrap_or_default().to_owned();
     let (from, to) = (
         pending["from"].as_str().unwrap_or_default().to_owned(),
@@ -427,6 +446,7 @@ async fn reject<S: DocumentStore, L: AppendLog>(
     Path(id): Path<String>,
 ) -> ApiResult {
     let c = caller(&t, &headers, "risk")?;
+    in_scope(&t, &c, &id).await?;
     ok(decide(&t, &id, &c.principal_id, "rejected", &wall_clock()).await?)
 }
 
@@ -436,6 +456,7 @@ async fn cancel<S: DocumentStore, L: AppendLog>(
     Path(id): Path<String>,
 ) -> ApiResult {
     let c = caller_any(&t, &headers, &["owner", "risk"])?;
+    in_scope(&t, &c, &id).await?;
     let now = wall_clock();
     let by = c.principal_id.clone();
     let record = t

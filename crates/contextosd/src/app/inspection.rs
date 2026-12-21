@@ -101,8 +101,8 @@ where
         .map(|(r, _)| r)
         .collect();
     let mut body = state.deployment.clone();
-    body["caller"] =
-        json!({"tenant_id": caller.tenant_id, "principal_id": caller.principal_id, "scopes": caller.scopes});
+    body["caller"] = json!({"tenant_id": caller.tenant_id, "principal_id": caller.principal_id, "scopes": caller.scopes,
+            "roles": caller.roles, "deployment_wide": caller.deployment_wide});
     body["packs"] = json!(packs);
     body["replicas"] = json!(state.limits.replicas());
     // Quarantined upstream tools, for consoles (Tower raises `tool_quarantined`).

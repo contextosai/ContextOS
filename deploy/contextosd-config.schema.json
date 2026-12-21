@@ -226,6 +226,13 @@
             "null"
           ]
         },
+        "deployment_roles": {
+          "description": "Roles bound deployment-wide: their scopes, and the principal is a platform operator for every tenant (global kill switch, quarantine release). Must include a role with `control`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "expires_at": {
           "description": "RFC 3339 time after which the key no longer authenticates.",
           "type": [
@@ -248,7 +255,15 @@
           "description": "Principal the key authenticates.",
           "type": "string"
         },
+        "roles": {
+          "description": "Roles bound in the key's tenant (see `roles`): built-in such as `agent_runtime`, `operator`, `auditor`, `config_admin`, `approver`, `evaluator`, or `[[roles]]`. Their scopes add to `scopes`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "scopes": {
+          "default": [],
           "description": "API scopes granted, such as `admit`, `dispatch` or `audit:read`.",
           "items": {
             "type": "string"
@@ -263,8 +278,7 @@
       "required": [
         "key_sha256",
         "tenant_id",
-        "principal_id",
-        "scopes"
+        "principal_id"
       ],
       "type": "object"
     },
@@ -1981,6 +1995,16 @@
           "default": null,
           "description": "Accept RFC 8693 delegated tokens: the caller is the actor, acting for a user."
         },
+        "deployment_role_map": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Maps a `role_claim` value to roles bound deployment-wide (each must include a role with `control`).",
+          "type": "object"
+        },
         "issuer": {
           "description": "Exact `iss` value.",
           "type": "string"
@@ -2006,6 +2030,23 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "role_claim": {
+          "description": "Claim path whose values (groups or IdP roles) `role_map` and `deployment_role_map` read (see `oidc_roles`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role_map": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "Maps a `role_claim` value to roles bound in the token's tenant.",
+          "type": "object"
         },
         "scope_claim": {
           "default": "scope",
@@ -2484,6 +2525,28 @@
         "prohibited"
       ],
       "type": "string"
+    },
+    "RoleConfig": {
+      "additionalProperties": false,
+      "description": "`[[roles]]`: a named set of scopes.",
+      "properties": {
+        "name": {
+          "description": "The role's name, as keys and identity-provider mappings reference it. Must not be a built-in role's name.",
+          "type": "string"
+        },
+        "scopes": {
+          "description": "The scopes it grants.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "scopes"
+      ],
+      "type": "object"
     },
     "S3Config": {
       "additionalProperties": false,
@@ -3661,6 +3724,13 @@
       "description": "Manifests of versions `capabilities` replaced, kept while operations claimed under them may still need reconciliation or attestation. Never dispatched.",
       "items": {
         "type": "string"
+      },
+      "type": "array"
+    },
+    "roles": {
+      "description": "Named sets of scopes that keys and OIDC claim values bind (see `roles`).",
+      "items": {
+        "$ref": "#/$defs/RoleConfig"
       },
       "type": "array"
     },

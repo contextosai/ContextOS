@@ -89,7 +89,7 @@ pub fn check(config: &Config) -> Result<(), String> {
     if let Some(key) = config
         .api_keys
         .iter()
-        .find(|k| k.agent_ids.is_none() && k.scopes.iter().any(|s| s == "admit"))
+        .find(|k| k.agent_ids.is_none() && config.key_scopes(k).iter().any(|s| s == "admit"))
     {
         return Err(format!(
             "agent binding is required: the api key for {} can admit runs and needs agent_ids",
@@ -147,6 +147,8 @@ mod tests {
             tenant_id: "t".into(),
             principal_id: "p".into(),
             scopes: vec!["admit".into()],
+            roles: Vec::new(),
+            deployment_wide: false,
             agents: agents.map(|a| a.into_iter().map(str::to_owned).collect()),
             agent_source: Some("api_key".into()),
             user: None,

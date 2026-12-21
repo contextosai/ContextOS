@@ -143,7 +143,18 @@ pub struct ApiKey {
     /// Principal the key authenticates.
     pub principal_id: String,
     /// API scopes granted, such as `admit`, `dispatch` or `audit:read`.
+    #[serde(default)]
     pub scopes: Vec<String>,
+    /// Roles bound in the key's tenant (see [`crate::roles`]): built-in such as
+    /// `agent_runtime`, `operator`, `auditor`, `config_admin`, `approver`, `evaluator`,
+    /// or `[[roles]]`. Their scopes add to `scopes`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+    /// Roles bound deployment-wide: their scopes, and the principal is a platform
+    /// operator for every tenant (global kill switch, quarantine release). Must include
+    /// a role with `control`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deployment_roles: Vec<String>,
     /// The agent ids this key is issued for (see [`crate::agent_binding`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_ids: Option<Vec<String>>,

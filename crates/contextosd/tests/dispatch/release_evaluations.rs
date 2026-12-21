@@ -245,6 +245,8 @@ async fn evidence_is_scoped_to_the_tenant_and_exact_build() {
             agent_ids: None,
             key_id: None,
             expires_at: None,
+            roles: Vec::new(),
+            deployment_roles: Vec::new(),
         });
     })
     .await;

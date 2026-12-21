@@ -20,8 +20,14 @@
 //!   escalations of its sources, and only its sources;
 //! - can open evidence, declare, review, assign and resolve only inside the scope; a
 //!   target outside it answers as if it did not exist;
+//! - sees the dashboard, spend, compliance readiness, access review, inventory, waivers,
+//!   break-glass grants, lifecycle requests, revocations, workload alerts and incident
+//!   cases of its sources and agents, and asks Tower's analyst about them only;
 //! - cannot use any other route. Each route is opened to limited callers only after it
 //!   filters by scope ([`ROUTES`]), so a new view never leaks across tenants by default.
+//!   The views that stay the organisation's say why ([`FLEET_WIDE`]): guardrails, the
+//!   kill switch and restores, Tower's journal, approval quality, people and sources
+//!   administration, and coding-agent devices.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -102,6 +108,12 @@ impl Visible {
         Self(Some(ids))
     }
 
+    /// Exactly these sources.
+    #[cfg(test)]
+    pub(crate) fn only<const N: usize>(ids: [&str; N]) -> Self {
+        Self(Some(ids.iter().map(|s| (*s).to_owned()).collect()))
+    }
+
     pub fn is_everything(&self) -> bool {
         self.0.is_none()
     }
@@ -146,6 +158,43 @@ impl Visible {
     pub fn sources(&self) -> Option<&BTreeSet<String>> {
         self.0.as_ref()
     }
+
+    /// The keys of the agents the caller may see in `fleet`.
+    pub fn agents(&self, fleet: &crate::fleet::Fleet) -> Agents {
+        Agents(self.0.as_ref().map(|_| {
+            fleet
+                .agents
+                .values()
+                .filter(|a| self.agent(a))
+                .map(|a| a.key.clone())
+                .collect()
+        }))
+    }
+}
+
+/// The agents one caller may see, by key: `None` is every agent.
+#[derive(Debug, Clone)]
+pub struct Agents(Option<BTreeSet<String>>);
+
+impl Agents {
+    /// Exactly these agents.
+    #[cfg(test)]
+    pub(crate) fn only<const N: usize>(keys: [&str; N]) -> Self {
+        Self(Some(keys.iter().map(|s| (*s).to_owned()).collect()))
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.0.as_ref().is_none_or(|keys| keys.contains(key))
+    }
+
+    /// A record that names an agent (`None`: about the whole organisation) is visible
+    /// when its agent is; an organisation-wide one only to an unlimited caller.
+    pub fn names(&self, agent: Option<&str>) -> bool {
+        match agent {
+            Some(key) => self.has(key),
+            None => self.0.is_none(),
+        }
+    }
 }
 
 /// Routes a limited caller may use: each filters by [`Visible`] or checks its target.
@@ -156,18 +205,91 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/agents/{key}"),
     ("PUT", "/api/agents/{key}/declaration"),
     ("POST", "/api/agents/{key}/review"),
+    ("POST", "/api/agents/{key}/assess"),
+    ("GET", "/api/agents/{key}/spend"),
+    ("POST", "/api/agents/{key}/lifecycle"),
     ("GET", "/api/findings"),
     ("POST", "/api/findings/assign"),
     ("GET", "/api/anomalies"),
+    ("POST", "/api/anomalies/brief"),
     ("GET", "/api/runs"),
     ("GET", "/api/runs/{source}/{run}/evidence"),
+    ("POST", "/api/runs/{source}/{run}/explain"),
+    ("POST", "/api/ask"),
     ("GET", "/api/changes"),
     ("GET", "/api/sources"),
     ("GET", "/api/inbox"),
     ("POST", "/api/inbox/{source}/{escalation_id}/resolve"),
+    ("POST", "/api/inbox/{source}/{escalation_id}/incident-export"),
+    (
+        "POST",
+        "/api/inbox/{source}/{escalation_id}/incident-export/with-review",
+    ),
     ("GET", "/api/journal/keys"),
     ("GET", "/api/approval-requests"),
     ("POST", "/api/approval-requests/{id}/decide"),
+    ("GET", "/api/dashboard"),
+    ("GET", "/api/workload-alerts"),
+    ("GET", "/api/spend"),
+    ("GET", "/api/compliance"),
+    ("POST", "/api/compliance/report"),
+    ("GET", "/api/access-review"),
+    ("POST", "/api/access-review/attest"),
+    ("GET", "/api/waivers"),
+    ("POST", "/api/waivers"),
+    ("POST", "/api/waivers/{id}/decide"),
+    ("GET", "/api/break-glass"),
+    ("POST", "/api/break-glass/review"),
+    ("GET", "/api/lifecycle-requests"),
+    ("POST", "/api/lifecycle-requests/{id}/approve"),
+    ("POST", "/api/lifecycle-requests/{id}/reject"),
+    ("POST", "/api/lifecycle-requests/{id}/cancel"),
+    ("GET", "/api/inventory"),
+    ("GET", "/api/revocations"),
+    ("GET", "/api/cases"),
+    ("POST", "/api/cases"),
+    ("GET", "/api/cases/{id}"),
+    ("POST", "/api/cases/{id}/notes"),
+    ("POST", "/api/cases/{id}/links"),
+    ("POST", "/api/cases/{id}/status"),
+    ("POST", "/api/cases/{id}/report"),
+];
+
+/// Why the routes a limited caller may not use stay the organisation's, by path prefix.
+/// Any other route outside [`ROUTES`] is refused too, with a general reason.
+pub const FLEET_WIDE: &[(&str, &str)] = &[
+    (
+        "/api/guardrails",
+        "Guardrails are the organisation's policy and apply to every source.",
+    ),
+    (
+        "/api/fleet/",
+        "The kill switch revokes and restores on every runtime at once.",
+    ),
+    (
+        "/api/revocations/",
+        "Restore requests and the kill-switch retry queue act on every runtime.",
+    ),
+    (
+        "/api/journal",
+        "Tower's journal records every tenant's decisions in one signed chain.",
+    ),
+    (
+        "/api/approvals",
+        "Approval quality is counted per capability and approver across every source.",
+    ),
+    (
+        "/api/users",
+        "People, keys and sign-on groups are administered for the whole organisation.",
+    ),
+    (
+        "/api/sources",
+        "Adding, probing and pausing sources is administration of the whole organisation.",
+    ),
+    (
+        "/api/endpoints",
+        "Coding-agent devices are enrolled for the whole organisation, not for a source.",
+    ),
 ];
 
 fn opened(method: &Method, path: &str) -> bool {
@@ -190,10 +312,11 @@ pub(crate) async fn gate<S, L>(
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok());
         if t.callers.authenticate(header).is_some_and(|c| c.scope.is_some()) {
-            return ApiError::forbidden(
-                "This view covers the whole organisation; your access is limited to some sources.",
-            )
-            .into_response();
+            let why = FLEET_WIDE
+                .iter()
+                .find(|(prefix, _)| path.as_str().starts_with(prefix))
+                .map_or("This view covers the whole organisation.", |(_, why)| why);
+            return ApiError::forbidden(format!("{why} Your access is limited to some sources.")).into_response();
         }
     }
     next.run(request).await
@@ -227,6 +350,27 @@ pub(crate) async fn require_agent<S, L>(t: &crate::Tower<S, L>, caller: &Caller,
         Some(a) if visible.agent(a) => Ok(()),
         _ => Err(ApiError::not_found("agent")),
     }
+}
+
+/// The waivers (a `waivers` record array) about agents in `agents`. A waiver of a rule
+/// for every agent is the organisation's, not a limited caller's.
+pub(crate) fn waivers(all: serde_json::Value, agents: &Agents) -> serde_json::Value {
+    match all {
+        serde_json::Value::Array(items) => serde_json::Value::Array(
+            items
+                .into_iter()
+                .filter(|w| agents.names(w["agent"].as_str()))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// What the caller may see, and its agents.
+pub(crate) async fn agents<S, L>(t: &crate::Tower<S, L>, caller: &Caller) -> (Visible, Agents) {
+    let visible = visible(t, caller);
+    let agents = visible.agents(&*t.fleet.read().await);
+    (visible, agents)
 }
 
 /// The source `id`, if the caller may see it; otherwise "not found".

@@ -193,16 +193,11 @@ where
         )
     })?;
     // Stopping every tenant at once is for the principals the deployment names.
-    if change.kind == "global"
-        && !state
-            .global_kill_switch
-            .iter()
-            .any(|p| p.is(&caller.tenant_id, &caller.principal_id))
-    {
+    if change.kind == "global" && !caller.runtime_wide(&state.global_kill_switch) {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "global_kill_switch_forbidden",
-            "Only principals in [kill_switch] global_principals may revoke or restore globally.",
+            "Only principals in [kill_switch] global_principals or bound to a deployment-wide role may revoke or restore globally.",
         ));
     }
     match gateway
