@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, NavLink, useNavigate } from "react-router";
-import { api, enc, SCOPED_PAGES, useMe } from "../lib/api";
+import { enc, SCOPED_PAGES, useMe } from "../lib/api";
 import { apiAll } from "../lib/paging";
 import type { AgentRow } from "../lib/types";
 import { Icon, type IconName } from "./Icon";

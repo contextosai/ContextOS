@@ -11,7 +11,7 @@ describe("collectPages", () => {
     const seen: (string | null)[] = [];
     const all = await collectPages((c) => {
       seen.push(c);
-      return Promise.resolve(pages[c ?? ""]);
+      return Promise.resolve(pages[c ?? ""]!);
     }, "agents");
     expect(all.agents).toEqual([1, 2, 3, 4]);
     expect(all.next_cursor).toBeNull();
