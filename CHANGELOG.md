@@ -15,6 +15,10 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- Stable MCP endpoints for agent hosts (`[[mcp_profiles]]`, `/v1/mcp/{profile}`). Each
+  MCP session admits a run from an operator-written template and is governed as that
+  run; `DELETE` completes it. Hosts are configured once instead of once per run.
+  Checked with a host built on the official TypeScript SDK.
 - MCP adapters can run a stdio server as a local process (`mcp_protocol = "stdio"`,
   `[adapters.stdio]`). The process gets only the environment you configure, and calls
   share one long-running process. A read-only call is resent if the process exits

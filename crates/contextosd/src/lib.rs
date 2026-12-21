@@ -38,6 +38,7 @@ pub mod kms;
 pub mod kms_token;
 pub mod limits;
 pub mod mcp;
+pub mod mcp_profiles;
 pub mod mcp_stdio;
 pub mod mcp_transport;
 pub mod membership;
@@ -382,6 +383,7 @@ where
             .as_ref()
             .map(|t| t.spiffe_agents.clone())
             .filter(|m| !m.is_empty()),
+        mcp_profiles: crate::mcp_profiles::load(&config.mcp_profiles)?,
         mcp_origins: crate::mcp_transport::AllowedOrigins::new(
             config.server.public_url.as_deref(),
             &config.server.allowed_origins,

@@ -467,3 +467,25 @@ pub struct ResultSchemaConfig {
     /// JSON Schema file the result must meet.
     pub path: PathBuf,
 }
+
+/// A stable MCP endpoint, `/v1/mcp/{id}`, whose sessions each admit a run.
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct McpProfileConfig {
+    /// The URL segment: letters, digits, `_`, `.` and `-`, at most 64.
+    pub id: String,
+    /// A run admission body (`pack_ref`, `request`, `run_context`, `deps`, `contract`,
+    /// `limits`) for every session. Ids, the tenant and the deadline are filled in per
+    /// session.
+    pub run_template: PathBuf,
+    /// The only tenant whose callers may use the profile; any tenant's when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant_id: Option<String>,
+    /// How long a session's run lasts (its deadline), 1 to 10080 minutes.
+    #[serde(default = "default_session_minutes")]
+    pub session_minutes: u64,
+}
+
+fn default_session_minutes() -> u64 {
+    480
+}

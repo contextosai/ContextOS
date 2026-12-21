@@ -56,6 +56,7 @@
 //! | `POST /v1/runs` | `admit` | compile, negotiate and admit a run (pins policy, opens ledgers) |
 //! | `POST /v1/runs` with `delegation` | `admit` | admit a delegated child run (narrowed lane, sub-budget reserved from the parent) |
 //! | `POST /v1/runs/{run_id}/mcp` | `dispatch` | MCP server for the run: `tools/list` of surfaced capabilities, governed `tools/call` |
+//! | `POST/DELETE /v1/mcp/{profile}` | `admit` + `dispatch` | stable MCP endpoint: `initialize` admits a run from the profile, `Mcp-Session-Id` names it, `DELETE` completes it |
 //! | `POST /v1/runs/{run_id}/memory` | `dispatch` | govern a memory lifecycle operation against trusted memory policy |
 //! | `GET /v1/memory/{record_id}` | `audit:read` | a memory's current governed lifecycle state |
 //! | `GET /v1/runs/{run_id}` | `dispatch` | lifecycle status and current executor generation |
@@ -173,6 +174,8 @@ pub struct AppState<S, L> {
     pub quarantine_releasers: Vec<crate::config::TenantPrincipal>,
     /// `[server.tls] spiffe_agents` (see [`crate::svid`]).
     pub spiffe_agents: Option<std::collections::BTreeMap<String, String>>,
+    /// Stable MCP endpoints by profile id ([`crate::mcp_profiles`]).
+    pub mcp_profiles: std::collections::BTreeMap<String, crate::mcp_profiles::McpProfile>,
     /// Browser origins that may call the MCP endpoint.
     pub mcp_origins: crate::mcp_transport::AllowedOrigins,
     /// [`crate::deployment_summary`], served at `GET /v1/deployment`.
@@ -313,6 +316,14 @@ where
         .route("/v1/runs/{run_id}/memory", post(govern_memory::<S, L>))
         .route("/v1/memory/{record_id}", get(memory_state::<S, L>))
         .route("/v1/runs/{run_id}/mcp", post(mcp_endpoint::<S, L>))
+        .route(
+            "/v1/mcp/{profile}",
+            post(mcp_sessions::profile_endpoint::<S, L>).delete(mcp_sessions::end_session::<S, L>),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/v1/mcp/{profile}",
+            get(crate::protected_resource::profile_metadata::<S, L>),
+        )
         .route(
             "/.well-known/oauth-protected-resource",
             get(crate::protected_resource::api_metadata::<S, L>),
@@ -488,6 +499,7 @@ pub(crate) use execution::{executor_generation, load_admission, load_owned_admis
 use execution::{mcp_endpoint, provide_input, shed, tool_call};
 
 mod lifecycle;
+mod mcp_sessions;
 mod workload;
 use lifecycle::{close_child, lifecycle, run_status, take_over};
 
