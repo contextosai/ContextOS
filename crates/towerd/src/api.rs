@@ -44,7 +44,7 @@
 mod decisions;
 mod guardrails;
 mod intelligence;
-mod inventory;
+pub(crate) mod inventory;
 
 pub(crate) use decisions::{apply_revocation, revocation_targets};
 pub(crate) use intelligence::{journal_use, model};

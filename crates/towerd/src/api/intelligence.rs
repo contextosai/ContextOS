@@ -61,6 +61,8 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> jobs::Tools for Host<'_
             }
             "list_agents" => {
                 let q = AgentQuery {
+                    limit: None,
+                    cursor: None,
                     query: s("query"),
                     profile: s("required_profile"),
                     lifecycle: s("lifecycle"),

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { apiAll } from "../lib/paging";
 import { ago, n, short } from "../lib/format";
 import {
   byAttention,
@@ -28,7 +29,7 @@ const CONNECTIONS: [Connection | "all", string][] = [
 /** The coding-agent fleet: is every developer's agent covered, what did agents do in
  *  the last 30 days, and which devices need someone to act. */
 export function Endpoints() {
-  const fleet = useQuery({ queryKey: ["endpoints"], queryFn: () => api<EndpointsView>("/api/endpoints"), refetchInterval: 30_000 });
+  const fleet = useQuery({ queryKey: ["endpoints"], queryFn: () => apiAll<EndpointsView>("/api/endpoints", "devices"), refetchInterval: 30_000 });
   const usage = useQuery({ queryKey: ["endpoint-usage", 30], queryFn: () => api<Usage>("/api/endpoints/usage?days=30"), refetchInterval: 60_000 });
   const [text, setText] = useState("");
   const [conn, setConn] = useState<Connection | "all">("all");

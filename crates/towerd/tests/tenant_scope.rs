@@ -108,6 +108,23 @@ fn keys(body: &Value, list: &str, field: &str) -> Vec<String> {
     out
 }
 
+/// Every agent key `key` sees, read one row a page.
+async fn paged_agents(base: &str, key: &str) -> Vec<String> {
+    let (mut out, mut cursor) = (Vec::new(), String::new());
+    for _ in 0..10 {
+        let path = format!("/api/agents?limit=1{cursor}");
+        let (status, page) = call(base, "GET", &path, key, None).await;
+        assert_eq!(status, 200, "{page}");
+        assert!(page["agents"].as_array().unwrap().len() <= 1);
+        out.extend(keys(&page, "agents", "key"));
+        match page["next_cursor"].as_str() {
+            Some(c) => cursor = format!("&cursor={c}"),
+            None => return out,
+        }
+    }
+    panic!("paging did not end");
+}
+
 const SUPPORT: &str = "tenant_acme_prod/agt_support";
 const BILLING: &str = "tenant_acme_prod/agt_billing";
 const SHARED: &str = "tenant_acme_prod/agt_shared";
@@ -160,6 +177,11 @@ async fn a_limited_caller_sees_and_acts_on_its_sources_only() {
     // Limited by business unit.
     let (_, agents) = call(&base, "GET", "/api/agents", "payments", None).await;
     assert_eq!(keys(&agents, "agents", "key"), [BILLING]);
+
+    // Paging filters by scope too: one row a page, and nothing outside the scope.
+    assert_eq!(paged_agents(&base, "ciso").await, [BILLING, SHARED, SUPPORT]);
+    assert_eq!(paged_agents(&base, "eu-risk").await, [SUPPORT]);
+    assert_eq!(paged_agents(&base, "payments").await, [BILLING]);
 
     // Targets outside the scope answer as if they did not exist.
     let shared = format!("/api/agents/{}", SHARED.replace('/', "%2F"));

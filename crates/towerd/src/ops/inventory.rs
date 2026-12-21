@@ -4,7 +4,7 @@
 //!
 //! | Route | Role | Purpose |
 //! |---|---|---|
-//! | `GET /api/inventory?kind=&shadow=true&format=csv` | viewer | inventory rows, as JSON or CSV |
+//! | `GET /api/inventory?kind=&shadow=true&format=csv&limit=&cursor=` | viewer | inventory rows, as JSON a page at a time in `kind:id` order, or every row as CSV |
 
 use std::collections::BTreeMap;
 
@@ -19,6 +19,10 @@ use serde_json::json;
 
 use crate::api::{ApiError, ApiResult, Shared, caller, ok, snapshot};
 use crate::inventory::{KINDS, csv, inventory};
+use crate::paging::{self, PageQuery};
+
+/// The cursor tag of `GET /api/inventory`.
+const LIST: &str = "inventory";
 
 pub fn routes<S, L>() -> Router<Shared<S, L>>
 where
@@ -39,6 +43,11 @@ struct InventoryQuery {
     /// `json` (the default) or `csv`.
     #[serde(default)]
     format: Option<String>,
+    /// JSON only: rows per page and the previous page's `next_cursor`.
+    #[serde(default)]
+    limit: Option<usize>,
+    #[serde(default)]
+    cursor: Option<String>,
 }
 
 async fn list<S: DocumentStore, L: AppendLog>(
@@ -50,6 +59,11 @@ async fn list<S: DocumentStore, L: AppendLog>(
     if q.kind.as_deref().is_some_and(|k| !KINDS.contains(&k)) {
         return Err(ApiError::bad(format!("kind must be one of {KINDS:?}")));
     }
+    let page = PageQuery {
+        limit: q.limit,
+        cursor: q.cursor.clone(),
+    };
+    let (limit, after) = (page.limit()?, page.after(LIST)?);
     let csv_out = match q.format.as_deref() {
         None | Some("json") => false,
         Some("csv") => true,
@@ -84,5 +98,7 @@ async fn list<S: DocumentStore, L: AppendLog>(
             .into_response());
     }
     let shadow = items.iter().filter(|i| !i.declared && i.last_seen.is_some()).count();
-    ok(json!({"items": items, "shadow": shadow, "generated_at": snap.now}))
+    let keyed = items.into_iter().map(|i| (format!("{}:{}", i.kind, i.id), i)).collect();
+    let (items, next) = paging::slice(keyed, LIST, after.as_deref(), limit);
+    ok(json!({"items": items, "shadow": shadow, "generated_at": snap.now, "next_cursor": next}))
 }

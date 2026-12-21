@@ -2,6 +2,8 @@ use super::Caller;
 use super::{ApiError, ApiResult, Shared, Tower, caller, ok};
 use crate::collector::wall_clock;
 use crate::governance::{self, AgentView, Finding};
+use crate::paging::PageQuery;
+use crate::read_model;
 use crate::tenant_scope::{self, Visible};
 use axum::extract::Query;
 use axum::extract::{Path, State};
@@ -15,7 +17,7 @@ pub(super) fn open(findings: &[Finding]) -> impl Iterator<Item = &Finding> {
     findings.iter().filter(|f| f.waiver.is_none())
 }
 
-pub(super) fn agent_row(view: &AgentView, findings: &[Finding]) -> Value {
+pub(crate) fn agent_row(view: &AgentView, findings: &[Finding]) -> Value {
     let mine: Vec<&Finding> = open(findings)
         .filter(|f| f.agent.as_deref() == Some(&view.key))
         .collect();
@@ -119,6 +121,10 @@ pub(super) async fn posture<S: DocumentStore, L: AppendLog>(
 #[derive(Deserialize)]
 pub(super) struct AgentQuery {
     #[serde(default)]
+    pub(super) limit: Option<usize>,
+    #[serde(default)]
+    pub(super) cursor: Option<String>,
+    #[serde(default)]
     pub(super) query: Option<String>,
     #[serde(default)]
     pub(super) profile: Option<String>,
@@ -142,14 +148,22 @@ pub(super) async fn agents<S: DocumentStore, L: AppendLog>(
     Query(q): Query<AgentQuery>,
 ) -> ApiResult {
     let c = caller(&t, &headers, "viewer")?;
-    let (snap, _) = tenant_scope::snapshot(&t, &c).await?;
-    let rows: Vec<Value> = snap
-        .views
-        .iter()
-        .map(|v| agent_row(v, &snap.findings))
-        .filter(|r| matches_agent(r, &q))
-        .collect();
-    ok(json!({"agents": rows}))
+    let page = PageQuery {
+        limit: q.limit,
+        cursor: q.cursor.clone(),
+    };
+    let (limit, after) = (page.limit()?, page.after(read_model::LIST)?);
+    // Rows a replica further ahead wrote stand; stale rows this replica can bring up
+    // to date are written before they are read.
+    if let Err(e) = read_model::refresh(&t).await {
+        tracing::warn!(
+            error = e.message(),
+            "agent rows not refreshed; answering from the stored rows"
+        );
+    }
+    let visible = tenant_scope::visible(&t, &c);
+    let (rows, next) = read_model::agents(&t, &visible, &|r| matches_agent(r, &q), after.as_deref(), limit).await?;
+    ok(json!({"agents": rows, "next_cursor": next}))
 }
 
 pub(super) async fn agent<S: DocumentStore, L: AppendLog>(

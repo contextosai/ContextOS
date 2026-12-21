@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, NavLink, useNavigate } from "react-router";
 import { api, enc, SCOPED_PAGES, useMe } from "../lib/api";
+import { apiAll } from "../lib/paging";
 import type { AgentRow } from "../lib/types";
 import { Icon, type IconName } from "./Icon";
 
@@ -119,7 +120,7 @@ export function Search({ close }: { close: () => void }) {
   const [q, setQ] = useState("");
   const navigate = useNavigate();
   const limited = !!useMe().data?.scope;
-  const agents = useQuery({ queryKey: ["agents", ""], queryFn: () => api<{ agents: AgentRow[] }>("/api/agents") });
+  const agents = useQuery({ queryKey: ["agents", ""], queryFn: () => apiAll<{ agents: AgentRow[] }>("/api/agents", "agents") });
   const term = q.trim().toLowerCase();
   const results: Destination[] = [
     ...destinations

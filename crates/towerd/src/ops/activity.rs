@@ -243,8 +243,7 @@ async fn roll_up<S: DocumentStore, L: AppendLog>(
 async fn ingest<S: DocumentStore, L: AppendLog>(State(t): State<Shared<S, L>>, bytes: Bytes) -> ApiResult {
     let signed: Signed<ActivityBatch> = body(&bytes)?;
     let batch = &signed.body;
-    let registry = t.records.load("endpoints").await?;
-    let device = &registry["devices"][&batch.device_id];
+    let device = &super::device_rows::get(&t, &batch.device_id).await?.unwrap_or_default();
     let key = device["public_key"]
         .as_str()
         .ok_or_else(|| unauthorized("activity: unknown device"))?;

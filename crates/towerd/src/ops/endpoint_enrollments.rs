@@ -23,7 +23,7 @@ use contextos_store::{AppendLog, DocumentStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::endpoints::{COLLECTION, enrollments, registry, token_digest, unix_now};
+use super::endpoints::{COLLECTION, enrollments, registry, registry_items, token_digest, unix_now};
 use crate::api::{ApiError, ApiResult, Shared, body, caller, ok};
 use crate::collector::wall_clock;
 use crate::records::{RecordError, new_id};
@@ -131,7 +131,7 @@ async fn issue<S: DocumentStore, L: AppendLog>(
     check_url(&tower)?;
     if let Some(digest) = &b.release {
         super::endpoint_rollouts::direct_allowed(&t.config.endpoints)?;
-        let items = registry(&t).await?;
+        let items = registry_items(&t).await?;
         let r = &items["releases"][digest];
         if !r.is_object() {
             return Err(ApiError::bad(format!("no release {digest}")));
