@@ -1755,6 +1755,24 @@ scope = "payments.refund"          # optional
   endpoints: HTTPS, no redirects, bounded responses. Set one of `token_env`, `oauth`
   and `credential`.
 
+To keep no long-lived provider secret at all, exchange the gateway's own workload
+token for the provider's token (OAuth 2.0 Token Exchange,
+[RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)), as cloud and enterprise
+identity providers offer for workload identity federation:
+
+```toml
+[adapters.oauth]
+grant = "token_exchange"
+token_url = "https://sts.internal/oauth2/token"
+subject_token_file = "/var/run/secrets/tokens/contextosd"   # a projected token, or a JWT-SVID
+# subject_token_type = "urn:ietf:params:oauth:token-type:jwt"
+# audience = "payments"            # when the server names providers this way
+# client_id / client_secret_env   # only if the server also wants client authentication
+```
+
+The subject token file is read on every exchange, so rotation needs nothing more;
+without one, the call is not sent. Tokens are cached and refreshed as above.
+
 Providers with API keys in their own header, Basic authentication, or secrets mounted
 as files take a `credential`. A capability can hold its own credential, so the key
 that issues refunds is not the key every read uses:

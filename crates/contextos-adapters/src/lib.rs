@@ -19,6 +19,6 @@ pub mod transport;
 pub use endpoints::Endpoints;
 pub use http::HttpAdapter;
 pub use mcp::{McpAdapter, ResultProjection};
-pub use oauth::OAuthClientCredentials;
+pub use oauth::{OAuthClientCredentials, TokenExchange};
 pub use remote::{RemoteApprovals, RemoteAuthority, RemoteConstraints, RemoteFacts, RemoteIdempotency};
 pub use transport::{Credential, CredentialBroker, EndpointError, NoCredentials, TransportPolicy};

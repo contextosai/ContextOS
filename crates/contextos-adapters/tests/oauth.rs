@@ -156,3 +156,64 @@ async fn without_a_bearer_token_the_call_fails_before_anything_is_sent() {
         "token endpoints must use https"
     );
 }
+
+#[tokio::test]
+async fn token_exchange_trades_the_current_workload_token_for_the_provider_token() {
+    let (url, requests) = token_server(|n| {
+        token(json!({"access_token": format!("tok_{n}"), "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+            "token_type": "Bearer", "expires_in": 1}))
+    })
+    .await;
+    let dir = std::env::temp_dir().join(format!("contextos-exchange-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let subject = dir.join("token");
+    std::fs::write(&subject, "workload-jwt-1\n").unwrap();
+    let policy = TransportPolicy {
+        allow_loopback_http: true,
+        ..TransportPolicy::default()
+    };
+    let exchange = contextos_adapters::TokenExchange {
+        subject_token_file: subject.to_string_lossy().into_owned(),
+        subject_token_type: "urn:ietf:params:oauth:token-type:jwt".into(),
+        audience: Some("payments".into()),
+    };
+    let broker = OAuthClientCredentials::token_exchange(
+        &url,
+        None,
+        exchange,
+        None,
+        "https://payments-mcp.internal.example/mcp",
+        Duration::from_secs(60),
+        &policy,
+    )
+    .unwrap();
+    broker.credential(&manifest(), &call()).await.unwrap().unwrap();
+    // The workload token rotates; the next exchange sends the new one.
+    std::fs::write(&subject, "workload-jwt-2\n").unwrap();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    broker.credential(&manifest(), &call()).await.unwrap().unwrap();
+    {
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        let (headers, body) = &requests[0];
+        assert!(!headers.contains_key("authorization"), "no client secret is sent");
+        assert!(
+            body.contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange"),
+            "{body}"
+        );
+        assert!(body.contains("subject_token=workload-jwt-1"), "{body}");
+        assert!(
+            body.contains("subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Ajwt"),
+            "{body}"
+        );
+        assert!(body.contains("audience=payments"), "{body}");
+        assert!(body.contains("resource=https%3A%2F%2Fpayments-mcp"), "{body}");
+        assert!(requests[1].1.contains("subject_token=workload-jwt-2"));
+    }
+    // Without a subject token nothing is sent.
+    std::fs::remove_dir_all(&dir).ok();
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let error = broker.credential(&manifest(), &call()).await.unwrap_err();
+    assert!(error.message.contains("subject token"), "{}", error.message);
+    assert_eq!(requests.lock().unwrap().len(), 2);
+}

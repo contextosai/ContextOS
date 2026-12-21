@@ -1924,13 +1924,30 @@
       "additionalProperties": false,
       "description": "OAuth 2.0 client credentials for one adapter's provider.",
       "properties": {
+        "audience": {
+          "description": "`token_exchange`: the `audience` to ask for, when the server uses it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "client_id": {
-          "description": "OAuth client id.",
+          "default": "",
+          "description": "OAuth client id. A token exchange may leave it and `client_secret_env` out when the subject token alone authenticates the gateway.",
           "type": "string"
         },
         "client_secret_env": {
+          "default": null,
           "description": "Environment variable holding the client secret.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grant": {
+          "$ref": "#/$defs/OAuthGrant",
+          "default": "client_credentials",
+          "description": "`client_credentials` (default), or `token_exchange` (RFC 8693): trade the workload token in `subject_token_file` for the provider's token."
         },
         "refresh_before_seconds": {
           "default": 60,
@@ -1955,17 +1972,35 @@
             "null"
           ]
         },
+        "subject_token_file": {
+          "description": "`token_exchange`: the file holding the gateway's subject token, such as a projected service account token, read on every exchange.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subject_token_type": {
+          "default": "urn:ietf:params:oauth:token-type:jwt",
+          "description": "`token_exchange`: the subject token's type.",
+          "type": "string"
+        },
         "token_url": {
           "description": "Token endpoint of the authorization server.",
           "type": "string"
         }
       },
       "required": [
-        "token_url",
-        "client_id",
-        "client_secret_env"
+        "token_url"
       ],
       "type": "object"
+    },
+    "OAuthGrant": {
+      "description": "How `[adapters.oauth]` obtains tokens.",
+      "enum": [
+        "client_credentials",
+        "token_exchange"
+      ],
+      "type": "string"
     },
     "OidcConfig": {
       "additionalProperties": false,

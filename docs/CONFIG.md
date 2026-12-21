@@ -77,11 +77,15 @@ OAuth 2.0 client credentials for one adapter's provider.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `client_id` | string | required | OAuth client id. |
-| `client_secret_env` | string | required | Environment variable holding the client secret. |
+| `audience` | string | unset | `token_exchange`: the `audience` to ask for, when the server uses it. |
+| `client_id` | string | `""` | OAuth client id. A token exchange may leave it and `client_secret_env` out when the subject token alone authenticates the gateway. |
+| `client_secret_env` | string | unset | Environment variable holding the client secret. |
+| `grant` | `"client_credentials"` \| `"token_exchange"` | `"client_credentials"` | `client_credentials` (default), or `token_exchange` (RFC 8693): trade the workload token in `subject_token_file` for the provider's token. |
 | `refresh_before_seconds` | integer | `60` | Replace a cached token this long before it expires. |
 | `resource` | string | unset | RFC 8707 resource the token is for; defaults to the adapter's endpoint. |
 | `scope` | string | unset | Scope to request, if the server needs one. |
+| `subject_token_file` | string | unset | `token_exchange`: the file holding the gateway's subject token, such as a projected service account token, read on every exchange. |
+| `subject_token_type` | string | `"urn:ietf:params:oauth:token-type:jwt"` | `token_exchange`: the subject token's type. |
 | `token_url` | string | required | Token endpoint of the authorization server. |
 
 ### `[[adapters.routes]]`

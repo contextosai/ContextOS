@@ -49,11 +49,8 @@ fn named_env(config: &Config) -> Vec<(&str, String)> {
         if let Some(var) = adapter.token_env.as_deref() {
             vars.push((var, format!("adapter {}'s provider token", adapter.id)));
         }
-        if let Some(oauth) = &adapter.oauth {
-            vars.push((
-                oauth.client_secret_env.as_str(),
-                format!("adapter {}'s OAuth client secret", adapter.id),
-            ));
+        if let Some(var) = adapter.oauth.as_ref().and_then(|o| o.client_secret_env.as_deref()) {
+            vars.push((var, format!("adapter {}'s OAuth client secret", adapter.id)));
         }
     }
     for hook in &config.notifications {

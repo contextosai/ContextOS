@@ -1,6 +1,9 @@
 //! A credential broker that obtains provider tokens with the OAuth 2.0 client
 //! credentials grant (RFC 6749 §4.4), for providers such as MCP servers that require
-//! OAuth.
+//! OAuth, or by token exchange (RFC 8693): the gateway's own workload token (a
+//! Kubernetes projected service account token, a SPIFFE JWT-SVID file) is traded for
+//! a token for the provider, so no long-lived provider secret is configured at all.
+//! The subject token file is read on every exchange, so its rotation is picked up.
 //!
 //! The token endpoint is pinned like any adapter endpoint (HTTPS, no redirects, a
 //! size-limited response). The client authenticates with HTTP Basic, and the request
@@ -26,14 +29,33 @@ const DEFAULT_LIFETIME: Duration = Duration::from_secs(300);
 /// refresh instant representable.
 const MAX_LIFETIME: Duration = Duration::from_secs(86_400);
 
+/// What an RFC 8693 token exchange trades.
+#[derive(Debug, Clone)]
+pub struct TokenExchange {
+    /// A file holding the subject token, read on every exchange.
+    pub subject_token_file: String,
+    /// `subject_token_type`, such as `urn:ietf:params:oauth:token-type:jwt`.
+    pub subject_token_type: String,
+    /// `audience`, when the authorization server names the provider that way.
+    pub audience: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+enum Grant {
+    ClientCredentials,
+    TokenExchange(TokenExchange),
+}
+
 pub struct OAuthClientCredentials {
     token_url: Url,
-    client_id: String,
-    client_secret: String,
+    /// Client id and secret, sent with HTTP Basic; `None` for an exchange that
+    /// authenticates by its subject token alone.
+    client: Option<(String, String)>,
+    grant: Grant,
     scope: Option<String>,
     resource: String,
     refresh_before: Duration,
-    client: reqwest::Client,
+    http: reqwest::Client,
     timeout: Duration,
     /// The current token and when to replace it.
     cached: Mutex<Option<(Credential, Instant)>>,
@@ -43,7 +65,7 @@ impl std::fmt::Debug for OAuthClientCredentials {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OAuthClientCredentials")
             .field("token_url", &self.token_url.as_str())
-            .field("client_id", &self.client_id)
+            .field("client_id", &self.client.as_ref().map(|c| c.0.as_str()))
             .field("resource", &self.resource)
             .finish_non_exhaustive()
     }
@@ -67,32 +89,72 @@ impl OAuthClientCredentials {
     ) -> Result<Self, crate::EndpointError> {
         Ok(Self {
             token_url: pinned_endpoint(token_url, policy)?,
-            client_id: client_id.into(),
-            client_secret: client_secret.into(),
+            client: Some((client_id.into(), client_secret.into())),
+            grant: Grant::ClientCredentials,
             scope,
             resource: resource.into(),
             refresh_before,
-            client: client(policy),
+            http: client(policy),
             timeout: policy.connect_timeout.max(Duration::from_secs(5)),
             cached: Mutex::new(None),
         })
     }
 
-    async fn fetch(&self) -> Result<(Credential, Instant), PortError> {
-        let mut form = vec![
-            ("grant_type", "client_credentials"),
-            ("resource", self.resource.as_str()),
-        ];
-        if let Some(scope) = &self.scope {
-            form.push(("scope", scope));
+    /// A broker that trades the subject token in `exchange` for the provider's token
+    /// (RFC 8693), authenticating as `client` (id, secret) when given.
+    pub fn token_exchange(
+        token_url: &str,
+        client: Option<(String, String)>,
+        exchange: TokenExchange,
+        scope: Option<String>,
+        resource: impl Into<String>,
+        refresh_before: Duration,
+        policy: &TransportPolicy,
+    ) -> Result<Self, crate::EndpointError> {
+        Ok(Self {
+            client,
+            grant: Grant::TokenExchange(exchange),
+            ..Self::new(token_url, "", "", scope, resource, refresh_before, policy)?
+        })
+    }
+
+    fn form(&self) -> Result<Vec<(&'static str, String)>, PortError> {
+        let mut form = vec![("resource", self.resource.clone())];
+        match &self.grant {
+            Grant::ClientCredentials => form.push(("grant_type", "client_credentials".into())),
+            Grant::TokenExchange(exchange) => {
+                let subject = std::fs::read_to_string(&exchange.subject_token_file)
+                    .map(|t| t.trim().to_owned())
+                    .ok()
+                    .filter(|t| !t.is_empty())
+                    .ok_or_else(|| port("the subject token file cannot be read or is empty"))?;
+                form.push(("grant_type", "urn:ietf:params:oauth:grant-type:token-exchange".into()));
+                form.push(("subject_token", subject));
+                form.push(("subject_token_type", exchange.subject_token_type.clone()));
+                form.push((
+                    "requested_token_type",
+                    "urn:ietf:params:oauth:token-type:access_token".into(),
+                ));
+                if let Some(audience) = &exchange.audience {
+                    form.push(("audience", audience.clone()));
+                }
+            }
         }
+        if let Some(scope) = &self.scope {
+            form.push(("scope", scope.clone()));
+        }
+        Ok(form)
+    }
+
+    async fn fetch(&self) -> Result<(Credential, Instant), PortError> {
         let body = url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(form)
+            .extend_pairs(self.form()?)
             .finish();
-        let request = self
-            .client
-            .post(self.token_url.clone())
-            .basic_auth(&self.client_id, Some(&self.client_secret))
+        let mut request = self.http.post(self.token_url.clone());
+        if let Some((id, secret)) = &self.client {
+            request = request.basic_auth(id, Some(secret));
+        }
+        let request = request
             .header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(reqwest::header::ACCEPT, "application/json")
             .body(body);

@@ -203,7 +203,8 @@ where
     Ok(features)
 }
 
-/// The adapter's OAuth client-credentials broker, with the secret from the environment.
+/// The adapter's OAuth broker (client credentials or token exchange), with any secret
+/// from the environment.
 pub fn oauth_broker(
     adapter: &crate::config::AdapterConfig,
     oauth: &crate::config::OAuthClientConfig,
@@ -212,18 +213,62 @@ pub fn oauth_broker(
     if adapter.token_env.is_some() {
         return Err(format!("{}: set token_env or oauth, not both", adapter.id));
     }
-    let secret =
-        std::env::var(&oauth.client_secret_env).map_err(|_| format!("{} is not set", oauth.client_secret_env))?;
-    contextos_adapters::OAuthClientCredentials::new(
-        &oauth.token_url,
-        &oauth.client_id,
-        secret,
-        oauth.scope.clone(),
-        oauth.resource.clone().unwrap_or_else(|| adapter.endpoint.clone()),
-        std::time::Duration::from_secs(oauth.refresh_before_seconds),
-        policy,
-    )
-    .map_err(|e| format!("{}: oauth token_url: {e}", adapter.id))
+    let secret = oauth
+        .client_secret_env
+        .as_ref()
+        .map(|var| std::env::var(var).map_err(|_| format!("{var} is not set")))
+        .transpose()?;
+    let resource = oauth.resource.clone().unwrap_or_else(|| adapter.endpoint.clone());
+    let refresh_before = std::time::Duration::from_secs(oauth.refresh_before_seconds);
+    let broker = match oauth.grant {
+        crate::config::OAuthGrant::ClientCredentials => {
+            let (Some(secret), false) = (secret, oauth.client_id.is_empty()) else {
+                return Err(format!(
+                    "{}: oauth client_credentials needs client_id and client_secret_env",
+                    adapter.id
+                ));
+            };
+            contextos_adapters::OAuthClientCredentials::new(
+                &oauth.token_url,
+                &oauth.client_id,
+                secret,
+                oauth.scope.clone(),
+                resource,
+                refresh_before,
+                policy,
+            )
+        }
+        crate::config::OAuthGrant::TokenExchange => {
+            let Some(file) = oauth.subject_token_file.clone() else {
+                return Err(format!("{}: oauth token_exchange needs subject_token_file", adapter.id));
+            };
+            let client = match (oauth.client_id.is_empty(), secret) {
+                (true, None) => None,
+                (false, Some(secret)) => Some((oauth.client_id.clone(), secret)),
+                _ => {
+                    return Err(format!(
+                        "{}: oauth token_exchange takes client_id and client_secret_env together, or neither",
+                        adapter.id
+                    ));
+                }
+            };
+            let exchange = contextos_adapters::TokenExchange {
+                subject_token_file: file,
+                subject_token_type: oauth.subject_token_type.clone(),
+                audience: oauth.audience.clone(),
+            };
+            contextos_adapters::OAuthClientCredentials::token_exchange(
+                &oauth.token_url,
+                client,
+                exchange,
+                oauth.scope.clone(),
+                resource,
+                refresh_before,
+                policy,
+            )
+        }
+    };
+    broker.map_err(|e| format!("{}: oauth token_url: {e}", adapter.id))
 }
 
 fn env_credential(var: Option<&String>) -> Result<Option<contextos_adapters::Credential>, String> {
