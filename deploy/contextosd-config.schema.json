@@ -3633,6 +3633,13 @@
       },
       "type": "array"
     },
+    "guard_reload_secs": {
+      "default": 5,
+      "description": "How often each replica reads tenants' guard documents for changes another replica made (see `guard_documents`); 0 applies them only at startup and on this replica's own changes.",
+      "format": "uint64",
+      "minimum": 0,
+      "type": "integer"
+    },
     "guards": {
       "$ref": "#/$defs/GuardsConfig",
       "default": {

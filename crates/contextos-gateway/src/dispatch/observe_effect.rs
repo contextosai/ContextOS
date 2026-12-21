@@ -43,7 +43,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             ),
             async {
                 // A guarded effect was counted with its claim, in one write.
-                if self.loop_limit.is_some() && new_operation && !guards_effect {
+                if p.guards.guards.loop_limit.is_some() && new_operation && !guards_effect {
                     loop_guard::note(self.store.as_ref(), &loop_key, &call_signature).await
                 } else {
                     Ok(())
@@ -293,7 +293,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
         }
         // Secrets are redacted before any other screening sees the output.
         if let Some(sequence) = self
-            .redact_result_secrets(admission, manifest, &operation_id, &mut response.output)
+            .redact_result_secrets(&p, manifest, &operation_id, &mut response.output)
             .await?
         {
             p.report.audit_sequences.push(sequence);

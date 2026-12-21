@@ -272,7 +272,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Gateway<S, L> {
             "evidence_refs": [], "idempotency_key": compensation_id,
         });
         let refuse = |status: &str, reason: &str, message: &str, obligation: Option<&str>| {
-            let mut p = Pipeline::new(admission, &envelope);
+            let mut p = Pipeline::new(admission, &envelope, self.resolve_guards(admission));
             p.report.operation_id = Some(compensation_id.clone());
             p.compensates = Some(operation_id.to_owned());
             p.report.obligations.extend(obligation.map(str::to_owned));

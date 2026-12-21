@@ -394,6 +394,13 @@ where
         executor_generation: 1,
         limits,
     };
+    if gateway.guard_document_refusal(&caller.tenant_id).is_some() {
+        return Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "guard_document_invalid",
+            "The tenant's guard configuration could not be loaded.",
+        ));
+    }
     let admitted = match (&parent, delegation) {
         (Some(parent), Some(envelope)) => gateway.delegate(parent, envelope, admission_request).await,
         _ => admit_run(state.store.as_ref(), admission_request).await,
@@ -431,7 +438,7 @@ where
     admission.task_authorizations = task_authorizations;
     admission.inherited_task_authorizations = inherited_task_authorizations;
     admission.task_authorization_origins = task_authorization_origins;
-    admission.guard_policy_ref = gateway.guard_policy_ref();
+    admission.guard_policy_ref = gateway.guard_policy_ref(&admission);
     admission.delegation_chain = delegation_chain;
     let stored = serde_json::to_value(&admission).unwrap_or(Value::Null);
     state

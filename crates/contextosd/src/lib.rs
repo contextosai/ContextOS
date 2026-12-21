@@ -31,6 +31,7 @@ pub mod ext_authz;
 pub mod feedback;
 pub mod findings;
 pub mod governance_sweep;
+pub mod guard_documents;
 pub mod guards;
 pub mod http;
 pub mod in_flight;
@@ -398,12 +399,23 @@ where
         ),
         in_flight: Arc::default(),
         leader,
+        guard_documents: Arc::new(guard_documents::GuardRuntime::new(guard_documents::Baseline::of(
+            config,
+        ))),
     });
     if let Ok(runtime) = tokio::runtime::Handle::try_current() {
         runtime.spawn(api_keys::run(Arc::downgrade(&state)));
     }
     for warning in api_keys::expiry_warnings(&config.api_keys) {
         tracing::warn!("{warning}");
+    }
+    if config.guard_reload_secs > 0
+        && let Ok(runtime) = tokio::runtime::Handle::try_current()
+    {
+        runtime.spawn(guard_documents::reload::run(
+            Arc::downgrade(&state),
+            std::time::Duration::from_secs(config.guard_reload_secs),
+        ));
     }
     if config.pack_reload_secs > 0
         && let Ok(runtime) = tokio::runtime::Handle::try_current()

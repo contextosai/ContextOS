@@ -51,6 +51,10 @@ where
         Ok(false) => {}
         Err(e) => fail(format!("could not record the configuration in the audit chain: {e}")),
     }
+    // Tenants' guard documents decide from the first call, never the file alone.
+    contextosd::guard_documents::reload::refresh(state)
+        .await
+        .unwrap_or_else(|e| fail(format!("could not read guard documents: {e}")));
 }
 
 #[tokio::main]

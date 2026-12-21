@@ -2931,6 +2931,83 @@ with daylight saving, a window shifts by an hour for part of the year. Write one
 per offset with `from` and `until` covering each period, or choose hours that tolerate
 the shift; time-zone names are not supported yet.
 
+### Change guards without a restart
+
+The configuration file stays the baseline for every tenant. A guard document changes
+some guards for one tenant while the servers run, through a reviewed, versioned
+lifecycle: the loop guard (`identical_tool_calls`), `refuse_repeated_effects`,
+`secret_scan`, `environments`, `risk_tiers` and `change_windows`. Fields a document
+does not set keep the file's values; `null` switches `environments` or `risk_tiers`
+off. Changing a document needs the `config` scope; reading one needs `config` or
+`audit:read`.
+
+```sh
+# Draft (alice): checked like the file at startup, naming only configured capabilities.
+curl -X POST "$CONTEXTOS/v1/guards/versions" -H "Authorization: Bearer $ALICE" -d '{
+  "guards": {"change_windows": [{"name": "year-end freeze", "capabilities": ["adp_payments.issue_refund"],
+    "from": "2026-12-20T00:00:00Z", "until": "2027-01-04T00:00:00Z"}]},
+  "note": "freeze refunds over year end"}'
+# {"version": 4, "parent_version": 3, "digest": "sha256:…", "status": "draft", …}
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/propose" -H "Authorization: Bearer $ALICE"
+# Approve (bob): a config principal who neither drafted nor proposed it.
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/approve" -H "Authorization: Bearer $BOB"
+```
+
+Approving the version you drafted or proposed is refused (`two_person_rule`). Each
+version is immutable once drafted and records its number, parent (the version active
+when it was drafted), content digest, author and time. Then read what it would have
+changed, stage it, and activate it:
+
+```sh
+# Re-decide recorded calls: which would the version decide differently?
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/simulate" -H "Authorization: Bearer $AUDIT_TOKEN" -d '{"from": 1}'
+# {"calls": 812, "changed_count": 37, "changed": [{"run_id": …, "capability_id": …,
+#   "differences": [{"guard": "change_windows", "active": "pass", "candidate": "refuse"}]}],
+#  "settings": [{"path": "guards.change_windows", "effect": "tightens", …}], "not_replayed": [], "next_from": null}
+
+# Shadow: decides nothing; calls where it would differ are audited as guard_shadow_diff.
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/stage" -H "Authorization: Bearer $BOB" \
+  -d '{"shadow": true, "reason": "measure the freeze"}'
+# Then a cohort: a sticky share of runs (by tenant and root run) and named agents.
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/stage" -H "Authorization: Bearer $BOB" \
+  -d '{"percent": 10, "agents": ["agt_canary"], "reason": "canary"}'
+curl -X POST "$CONTEXTOS/v1/guards/versions/4/activate" -H "Authorization: Bearer $BOB" -d '{"reason": "freeze on"}'
+# {"head": {"active": {"version": 4, …}, …}, "changes": [...], "loosening": []}
+```
+
+Simulation reads at most 5000 audit entries per call and re-decides the risk-tier and
+change-window guards of each recorded call at the time it was made, under the active
+guards and under the version. Arguments are not kept in the audit chain and run history
+is not replayed, so a change to the environment, secret-scan, loop or repeated-effect
+guards is reported as a setting (`not_replayed`); shadow staging measures those on live
+traffic.
+
+Every replica applies the active and staged versions without a restart: the one that
+made the change at once, the others within `guard_reload_secs` (default 5), and a
+starting server before it serves. Every audit entry a governed call writes under a
+document carries `guard_version` (`version`, `digest`, and `staged` for a cohort), and
+runs pin the guard policy reference of the guards that decide them. Every change is
+audited (`guards_drafted`, `guards_proposed`, `guards_approved`, `guards_rejected`,
+`guards_staged`, `guards_unstaged`, `guards_activated`, `guards_rolled_back`); activation
+and rollback record each changed setting as `tightens`, `loosens` or `changes`, as
+`config_loaded` does for the file. `GET /v1/guards` shows the head (active, staged, the
+last 50 changes) and what the answering replica applies.
+
+Roll back to an earlier approved version, or to the file alone with `0`:
+
+```sh
+curl -X POST "$CONTEXTOS/v1/guards/rollback" -H "Authorization: Bearer $BOB" \
+  -d '{"to_version": 0, "reason": "freeze lifted"}'
+```
+
+A replica that cannot load the active version (its content no longer passes the checks
+against the running file, for example after a capability was removed, or its stored
+content does not match its digest) refuses the tenant's admissions and calls
+(`guard_document_invalid`) instead of falling back to the file, until a valid version is
+activated or rolled back to. A staged version that cannot be loaded is not staged.
+Documents live in the configured store, so they survive a restart only with
+`kind = "postgres"`.
+
 ### Starter profiles
 
 [`deploy/profiles`](../deploy/profiles) holds two configurations to start from.
