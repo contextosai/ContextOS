@@ -244,7 +244,7 @@ mod tests {
     fn a_full_index_fits_one_document() {
         for (cap, field) in [
             (crate::escalation::MAX_OPEN, "keys"),
-            (crate::approval_timeout::MAX_TRACKED, "ids"),
+            (crate::approval_timeout::PAGE_CAPACITY, "ids"),
             (crate::outcomes::MAX_TENANT_OUTCOMES, "keys"),
         ] {
             let ids: Vec<String> = (0..cap).map(|i| format!("{field}_{i:064}")).collect();
