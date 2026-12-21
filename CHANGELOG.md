@@ -7,6 +7,16 @@ minor versions may break APIs and every break is listed.
 
 ### Changed
 
+- `contextosd` refuses, at startup and in `--check-config`, a capability whose
+  `timeout_ms` is at or above `[server] request_timeout_ms` or `drain_timeout_ms`: its
+  call could outlive the request that made it, or a shutdown's drain, and leave an
+  effect in doubt.
+- Plain HTTP now applies the same connection limits as TLS: `[server]
+  max_connections` (default 10 000) and `header_timeout_secs` (default 30) bound open
+  connections, idle connections and slow headers.
+- Approval timeouts watch up to 72 000 requests per tenant, in eight pages by request
+  id, instead of 9 000 in one document; `contextos_index_fill_ratio` reports the
+  fullest page.
 - `contextosd` refuses `mode = "production"` with the in-memory store, and `towerd`
   refuses the in-memory store unless `[server] development = true`. Both used to
   start with a warning and lose the audit chain or the journal on restart.
@@ -15,6 +25,18 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- `[adapters.oauth] grant = "token_exchange"` trades the gateway's own workload token
+  (a projected service account token or a JWT-SVID, read from `subject_token_file` on
+  every exchange) for the provider's token (RFC 8693), so no provider secret is
+  configured. `client_id` and `client_secret_env` became optional for it.
+- `[audit.kms.kubernetes]` logs in to Vault with the pod's service account, logs in
+  again before each lease ends and when Vault refuses the token.
+- Tower exports `towerd_revocations_oldest_pending_seconds`, and
+  `deploy/alerts/tower-rules.yaml` pages (`TowerKillSwitchUndelivered`) when a
+  kill-switch change has not reached a runtime for five minutes.
+- The Kubernetes end-to-end test kills a replica without notice and drops every
+  database connection, then checks the service answers, the audit chain verifies and
+  no effect is sent twice.
 - MCP resources and prompts are governed as capabilities (`mcp_primitive = "resource"`
   or `"prompt"` in the manifest). Upstream, the adapter reads a URI template filled
   from the arguments, or gets a prompt. A run's MCP endpoint serves
