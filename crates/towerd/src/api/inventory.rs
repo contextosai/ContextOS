@@ -215,7 +215,14 @@ pub(super) struct FindingQuery {
     pub(super) rule: Option<String>,
     #[serde(default)]
     pub(super) include_waived: Option<bool>,
+    #[serde(default)]
+    pub(super) limit: Option<usize>,
+    #[serde(default)]
+    pub(super) cursor: Option<String>,
 }
+
+/// The cursor tag of `GET /api/findings`.
+const FINDINGS_LIST: &str = "findings";
 
 pub(super) fn filter_findings<'a>(
     findings: &'a [Finding],
@@ -235,9 +242,18 @@ pub(super) async fn findings<S: DocumentStore, L: AppendLog>(
     Query(q): Query<FindingQuery>,
 ) -> ApiResult {
     let c = caller(&t, &headers, "viewer")?;
+    let page = PageQuery {
+        limit: q.limit,
+        cursor: q.cursor.clone(),
+    };
+    let (limit, after) = (page.limit()?, page.after(FINDINGS_LIST)?);
     let (snap, _) = tenant_scope::snapshot(&t, &c).await?;
     let ledger = t.records.load(crate::finding_ledger::COLLECTION).await?;
-    let findings: Vec<Value> = filter_findings(&snap.findings, &q)
+    let matching: Vec<(String, &Finding)> = filter_findings(&snap.findings, &q).map(|f| (f.id.clone(), f)).collect();
+    let total = matching.len();
+    let (rows, next) = crate::paging::slice(matching, FINDINGS_LIST, after.as_deref(), limit);
+    let findings: Vec<Value> = rows
+        .into_iter()
         .map(|f| {
             let mut v = json!(f);
             let tracked = &ledger[&f.id];
@@ -248,7 +264,7 @@ pub(super) async fn findings<S: DocumentStore, L: AppendLog>(
             v
         })
         .collect();
-    ok(json!({"findings": findings}))
+    ok(json!({"findings": findings, "total": total, "next_cursor": next}))
 }
 
 pub(super) async fn anomalies<S: DocumentStore, L: AppendLog>(

@@ -245,3 +245,33 @@ async fn devices_in_the_registry_document_move_to_their_own_rows_once() {
     );
     assert!(kinds.contains(&"endpoint_revoked") && kinds.contains(&"endpoint_state_changed"));
 }
+
+#[tokio::test]
+async fn findings_page_by_id_with_the_matching_total() {
+    let entries: Vec<_> = ["agt_a", "agt_b", "agt_c"]
+        .iter()
+        .enumerate()
+        .map(|(i, a)| admitted(&format!("r{i}"), a))
+        .collect();
+    let rt = runtime(&entries).await;
+    let (base, _tower) = tower(&rt, "").await;
+    let (_, whole) = call(&base, "GET", "/api/findings", "viewer", None).await;
+    let total = whole["total"].as_u64().unwrap();
+    assert!(total >= 3, "undeclared agents are findings: {whole}");
+    assert!(whole["next_cursor"].is_null());
+    let mut expected: Vec<Value> = whole["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["id"].clone())
+        .collect();
+    expected.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+    let (ids, pages) = all_pages(&base, "/api/findings", "findings", "id", 2).await;
+    assert_eq!(ids, expected);
+    assert_eq!(pages, usize::try_from(total).unwrap().div_ceil(2));
+    // A cursor for another list is refused.
+    let (_, agents) = call(&base, "GET", "/api/agents?limit=1", "viewer", None).await;
+    let foreign = agents["next_cursor"].as_str().unwrap();
+    let (status, _) = call(&base, "GET", &format!("/api/findings?cursor={foreign}"), "viewer", None).await;
+    assert_eq!(status, 422);
+}

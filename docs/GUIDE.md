@@ -4113,7 +4113,8 @@ Roles: `viewer`, `owner` (their teams' agents), `risk`, `operator`, `admin`. Try
 
 ### Page through Tower's agents, inventory and endpoints
 
-`GET /api/agents`, `GET /api/inventory` and `GET /api/endpoints` answer a page at a
+`GET /api/agents`, `GET /api/inventory`, `GET /api/endpoints` and `GET /api/findings`
+(with `total`, every finding its filters match) answer a page at a
 time, in key order: `?limit=` (default 500, at most 1000) and `?cursor=`, the opaque
 `next_cursor` of the previous page. `next_cursor` is `null` on the last page. A page
 starts strictly after the cursor's key, so rows added while a client pages never repeat

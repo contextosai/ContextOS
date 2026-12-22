@@ -25,6 +25,9 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- `GET /api/findings` in Tower answers a page at a time (`limit`, `cursor`,
+  `next_cursor`) in finding-id order, with `total` counting every match; the console
+  reads every page.
 - Tower can now serve as a runtime's authority and constraints services
   (`[authority_service]`, `[constraints_service]`). It issues grants as its own
   principal from configured rules covering actors, purposes, capabilities, resources,

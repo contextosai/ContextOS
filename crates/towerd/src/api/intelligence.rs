@@ -92,6 +92,8 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> jobs::Tools for Host<'_
                     agent: s("agent"),
                     rule: s("rule"),
                     include_waived: Some(false),
+                    limit: None,
+                    cursor: None,
                 };
                 json!(filter_findings(&self.snap.findings, &q).take(100).collect::<Vec<_>>())
             }
