@@ -5,6 +5,15 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+## 0.1.0-alpha.30 - 2026-12-22
+
+[Upgrade notes](docs/releases/v0.1.0-alpha.30.md) cover the schema migration, the
+configuration now refused, the Tower device migration and new response fields.
+
+Closes the enterprise readiness review: Tower as the approval, authority and
+constraints services; REST, credential and MCP reach; operations at scale; audit
+archive and trimming; scoped Tower views, admin roles and versioned guard documents.
+
 ### Changed
 
 - `contextosd` refuses, at startup and in `--check-config`, a capability whose
