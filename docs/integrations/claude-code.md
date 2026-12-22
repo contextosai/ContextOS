@@ -7,6 +7,20 @@ and answers in tens of milliseconds. See the [design](../design/coding-agents.md
 the model and its limits; [`examples/coding-agent`](../../examples/coding-agent) runs
 ten scenarios through it.
 
+## Preview first
+
+The [`contextos-guard`](../../skills/contextos-guard/SKILL.md) skill decides the calls
+Claude Code already made on this machine, before any hook is installed:
+
+```sh
+python3 skills/contextos-guard/scripts/guard.py preview --days 30
+```
+
+It prints how many would have been denied or asked, by rule, and runs and records
+nothing. Add `--policy DRAFT.toml` to try a policy on the same history. Installed as a
+[plugin](../../skills/README.md), the skill also has Claude Code explain refusals and
+draft policy changes for you to apply.
+
 ## Install
 
 ```sh

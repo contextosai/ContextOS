@@ -76,6 +76,10 @@ The first release is `v0.1.0-alpha.1`; it is a prerelease, with evolving APIs an
 storage formats. The client packages go to npm from 0.1.0-alpha.12 and to PyPI from
 0.1.0-alpha.13 (below); crates.io stays unpublished.
 
+After a release is published, update `TAG` and the three archive checksums in
+`skills/contextos-guard/scripts/install_ctx.sh` from the release's `.sha256` files. The
+skill installs that release, so it always names one that is already public.
+
 Two CI jobs gate every release. `upgrade` runs the previous release's binaries on
 PostgreSQL with that release's packs, then this build on the same database, and checks
 the chain verifies online and offline (`scripts/upgrade_check.py`); `quickstart` runs

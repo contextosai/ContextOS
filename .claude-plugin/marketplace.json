@@ -1,0 +1,17 @@
+{
+  "name": "contextos",
+  "owner": { "name": "ContextOS", "url": "https://contextosai.com" },
+  "description": "Agent skills for ContextOS",
+  "plugins": [
+    {
+      "name": "contextos",
+      "description": "Guard a coding agent on your machine, and write ContextOS policies for your own agents.",
+      "source": "./skills",
+      "strict": false,
+      "license": "Apache-2.0",
+      "homepage": "https://contextosai.com",
+      "repository": "https://github.com/contextosai/ContextOS",
+      "skills": ["./contextos-guard", "./contextos-pack-authoring"]
+    }
+  ]
+}

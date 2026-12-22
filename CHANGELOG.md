@@ -5,6 +5,16 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Added
+
+- `skills/contextos-guard`: an agent skill for guarding a coding agent on your own
+  machine. It previews what ContextOS would have decided on the calls Claude Code
+  already made, with nothing installed, then helps set up, explain refusals and tune
+  the policy. The agent drafts and explains; commands that change the guard are for
+  the person to run.
+- `.claude-plugin/marketplace.json`: install both skills in Claude Code with
+  `/plugin marketplace add contextosai/ContextOS`.
+
 ## 0.1.0-alpha.30 - 2026-12-22
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.30.md) cover the schema migration, the

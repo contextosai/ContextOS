@@ -125,7 +125,7 @@ This check is advisory and reserves no capacity.
 | [Node.js or TypeScript](bindings/node/README.md) | `npm install contextos-client` · Register tools with `governedTool`. |
 | [Model Context Protocol (MCP)](docs/GUIDE.md#or-connect-any-mcp-host) | Connect your host to `/v1/runs/{run_id}/mcp` after starting a run. |
 | [An agent framework](docs/integrations/README.md) | Try a [runnable example](examples/frameworks/README.md) for LangGraph, OpenAI Agents SDK, Google ADK, Claude Agent SDK, CrewAI, or another framework. |
-| [Claude Code](docs/integrations/claude-code.md) | Check shell commands, edits, and MCP calls with [local hooks](examples/coding-agent/README.md). |
+| [Claude Code](docs/integrations/claude-code.md) | Check shell commands, edits, and MCP calls with [local hooks](examples/coding-agent/README.md). The [guard skill](skills/README.md) first shows what they would have blocked in your past sessions. |
 | Other languages | Use the [HTTP API](openapi/contextosd.v1.json) or [embed the decision kernel](docs/GUIDE.md#1-embed-the-kernel-in-your-agent-no-server). Durable execution requires the gateway and its stores. |
 
 ## Deploy across teams
