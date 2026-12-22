@@ -225,7 +225,7 @@ matches the findings. Journal: `access_review_attested`.
 (168 hourly buckets: `runs`, `effects`, `applied`, `refused`, `unknown`, `approvals`),
 `runs` (the 25 most recent summaries) and `can_revoke`.
 
-### `GET /api/findings?severity=&agent=&rule=&include_waived=`
+### `GET /api/findings?severity=&agent=&rule=&include_waived=&limit=&cursor=`
 
 ```json
 {"findings": [{
@@ -238,8 +238,11 @@ matches the findings. Journal: `access_review_attested`.
   "evidence": {"source": "acme-support-eu", "missing": ["…"], "required_profile": "…"},
   "waiver": null,
   "status": "open", "first_seen": "2026-12-19T10:00:00Z", "owner": "maya"
-}]}
+}], "total": 1, "next_cursor": null}
 ```
+
+Paged by finding id (`limit` default 500, at most 1000; `cursor` from `next_cursor`).
+`total` counts every finding the filters match.
 
 Findings are computed when read; every minute Tower records how each one changes in
 its journal: `agent_finding_opened`, `agent_finding_escalated` (more severe),

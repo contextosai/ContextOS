@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../lib/api";
+import { apiAll } from "../lib/paging";
 import type { Finding, Severity } from "../lib/types";
 import { Badge, Card, Empty, ErrorNote, PageHead, SeverityBadge } from "../components/ui";
 
@@ -12,7 +12,7 @@ export function FindingsPage() {
   const waived = params.get("waived") === "1";
   const { data, error } = useQuery({
     queryKey: ["findings", waived],
-    queryFn: () => api<{ findings: Finding[] }>(`/api/findings${waived ? "?include_waived=true" : ""}`),
+    queryFn: () => apiAll<{ findings: Finding[] }>(`/api/findings${waived ? "?include_waived=true" : ""}`, "findings"),
     refetchInterval: 15_000,
   });
   const groups = useMemo(() => {
