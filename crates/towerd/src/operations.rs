@@ -193,6 +193,7 @@ where
                         .ok()
                         .map(|p| (p.len(), crate::revocation_outbox::oldest_age_seconds(&p)));
                     let mut text = ops.render(pending);
+                    text.push_str(&crate::ops::readiness::metrics(&tower).await);
                     text.push_str(&crate::journal_archive::metrics(&tower).await);
                     ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], text)
                 }

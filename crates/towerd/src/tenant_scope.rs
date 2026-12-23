@@ -206,6 +206,8 @@ impl Agents {
 pub const ROUTES: &[(&str, &str)] = &[
     ("GET", "/api/me"),
     ("GET", "/api/posture"),
+    ("GET", "/api/readiness"),
+    ("POST", "/api/readiness/report"),
     ("GET", "/api/agents"),
     ("GET", "/api/agents/{key}"),
     ("PUT", "/api/agents/{key}/declaration"),

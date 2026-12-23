@@ -6,6 +6,7 @@ import "./tower.css";
 import { ApiError, session, useToken } from "./lib/api";
 import { Shell } from "./components/Shell";
 import { SignIn } from "./pages/SignIn";
+import { Readiness } from "./pages/Readiness";
 import { Posture } from "./pages/Posture";
 import { Agents } from "./pages/Agents";
 import { Inventory } from "./pages/Inventory";
@@ -60,6 +61,7 @@ const router = createBrowserRouter(
       element: <Shell />,
       children: [
         { index: true, element: <Posture /> },
+        { path: "readiness", element: <Readiness /> },
         { path: "agents", element: <Agents /> },
         { path: "agents/:key", element: <Agent /> },
         { path: "inventory", element: <Inventory /> },

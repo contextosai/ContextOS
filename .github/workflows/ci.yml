@@ -143,7 +143,11 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Prepare a separate Tower test database
+        run: PGPASSWORD=contextos psql -h localhost -U contextos -d contextos_test -c 'CREATE DATABASE tower_readiness'
       - run: RUST_LOG=info cargo test --workspace --all-targets
+        env:
+          CONTEXTOS_READINESS_TEST_DATABASE_URL: postgres://contextos:contextos@localhost:5432/tower_readiness
       - name: Shared-limit failure drill (three processes, SIGKILL, database restart)
         env:
           CONTEXTOS_DRILL_DATABASE_URL: postgres://contextos:contextos@localhost:5432/contextos_drill
@@ -368,6 +372,12 @@ jobs:
           curl -fsSL --retry 8 --retry-delay 10 --retry-all-errors -o kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
           tar xzf kubeconform.tar.gz kubeconform
           helm lint deploy/helm/contextosd
+          bash deploy/helm/check_platform.sh
+          helm template t deploy/helm/contextosd --set tower.enabled=true --set image.tag=platform-test \
+            --set-file tower.config=deploy/towerd.platform.toml --set tower.ingress.enabled=true \
+            --set tower.ingress.host=tower.example.com --set tower.ingress.tlsSecretName=tower-cert \
+            --set-json 'tower.ingressFrom=[{"podSelector":{"matchLabels":{"app":"ingress"}}}]' \
+            | ./kubeconform -strict -summary
           helm template t deploy/helm/contextosd | ./kubeconform -strict -summary -skip ServiceMonitor
           helm template t deploy/helm/contextosd --set autoscaling.enabled=true \
             --set-json 'packs={"support.json":{"pack_meta":{}}}' \

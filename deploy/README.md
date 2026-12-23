@@ -1,5 +1,9 @@
 # Deployment recipes
 
+For a shared gateway and replicated Tower, use the
+[self-hosted rollout plan](../docs/PLATFORM.md) and the
+[two-team Tower configuration](towerd.platform.toml).
+
 | Path | What |
 | --- | --- |
 | [`helm/contextosd`](helm/contextosd/README.md) | Hardened Helm chart: deployment, migration hook, NetworkPolicy, agent egress, PDB, HPA, ServiceMonitor, alert rules, pack sync from git |

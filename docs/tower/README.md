@@ -34,6 +34,7 @@ enforcement path.
 | 8 | [Build it step by step](08-build-it.md) | A guided walkthrough, then how to extend Tower: a new finding, a new analyst tool, a new UI page, with tests | Contributors |
 | 9 | [Operations](09-operations.md) | Configuration reference, deployment, sizing, monitoring, troubleshooting, limits and roadmap | Operators |
 | 10 | [Policy rollouts](10-policy-rollouts.md) | Pilot a signed endpoint release, review it independently, track deployment and restore a previous policy | Operators, risk reviewers |
+| 11 | [Operating across teams](../PLATFORM.md) | Deploy Tower, assess rollout readiness, assign findings and test recovery | Platform engineers, team owners, risk reviewers |
 
 The design rationale, written before the code, is in
 [docs/design/tower-governance-plane.md](../design/tower-governance-plane.md).

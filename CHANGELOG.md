@@ -5,6 +5,22 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Added
+
+- [Self-hosted platform](docs/PLATFORM.md) with an opt-in replicated Tower
+  deployment, a configuration preflight and a two-team single sign-on example.
+- Tower rollout checks for gateway evidence, oversight and remediation. A
+  downloadable assessment records its file digest in the signed journal.
+- Finding queues, configurable deadlines, versioned ownership changes, linked
+  incident creation and alerts for missing evidence, capacity and overdue work.
+
+### Changed
+
+- Assignments require a visible, active finding. A stale `expected_version`
+  returns 409. A replica with incomplete evidence defers automatic clearance.
+  Review [rollback compatibility](docs/PLATFORM.md#recovery-and-rollback) before
+  upgrading a shared Tower store.
+
 ## 0.1.0-alpha.31 - 2026-12-23
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.31.md). An agent skill for the coding-agent

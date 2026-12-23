@@ -130,6 +130,10 @@ This check is advisory and reserves no capacity.
 
 ## Deploy across teams
 
+For a self-hosted installation, follow the [multi-team rollout plan](docs/PLATFORM.md).
+It walks through a two-team deployment, a readiness review, assigning findings
+to named owners and a recovery exercise before expanding.
+
 1. **Pilot one workflow.** Pick a tool that changes a business record. Have
    the workflow owner name what should run automatically, what needs review,
    and what must be refused. [Replay recorded calls](examples/replay/README.md)

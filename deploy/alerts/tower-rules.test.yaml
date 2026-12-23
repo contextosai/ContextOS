@@ -22,3 +22,42 @@ tests:
               summary: A kill-switch change has not reached every runtime.
               description: 'The oldest revocation or restore still queued has waited 6m 40s. A runtime that has not confirmed it keeps its previous state: check GET /api/revocations/pending for the runtime and its last error.'
               runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#towerkillswitchundelivered
+
+  - name: stale evidence and overdue work on replicas produce one alert per job
+    interval: 1m
+    input_series:
+      - series: 'towerd_sources_without_current_evidence{pod="a",job="tower"}'
+        values: '1x20'
+      - series: 'towerd_findings_overdue{pod="a",job="tower"}'
+        values: '3x20'
+      - series: 'towerd_findings_overdue{pod="b",job="tower"}'
+        values: '3x20'
+      - series: 'towerd_findings_open{pod="a",job="tower"}'
+        values: '1800x20'
+      - series: 'towerd_findings_capacity{pod="a",job="tower"}'
+        values: '2000x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: TowerRemediationOverdue
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: TowerRemediationOverdue
+        exp_alerts:
+          - exp_labels: { job: tower, severity: warning }
+            exp_annotations:
+              summary: Open agent findings have passed their remediation targets.
+              description: Open the Overdue queue in Tower and confirm an owner and an incident plan for each finding.
+      - eval_time: 11m
+        alertname: TowerEvidenceIncomplete
+        exp_alerts:
+          - exp_labels: { job: tower, severity: critical }
+            exp_annotations:
+              summary: Tower cannot confirm current runtime evidence.
+              description: Check the Runtimes page for stale collectors, chain verification errors or paused sources. Check the Tower store if metrics are unavailable.
+      - eval_time: 6m
+        alertname: TowerFindingCapacity
+        exp_alerts:
+          - exp_labels: { job: tower, severity: warning }
+            exp_annotations:
+              summary: Tower is approaching its open finding limit.
+              description: Clear verified issues and check the Untracked queue before adding more agents.

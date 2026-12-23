@@ -174,3 +174,28 @@ affinity: {}
 # Explicit constraints replace the default spread across zones and nodes.
 topologySpreadConstraints: []
 spreadReplicas: true
+
+# Optional governance plane. Use the image built from this checkout and supply
+# --set-file tower.config=... with a checked, credential-free TOML file.
+tower:
+  enabled: false
+  config: ""
+  secretName: towerd
+  replicaCount: 2
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { memory: 1Gi }
+  extraEnv: []
+  extraVolumes: []
+  extraVolumeMounts: []
+  podAnnotations: {}
+  # Gateway pods can reach Tower. Add peers for ingress and monitoring.
+  ingressFrom: []
+  # Optional outbound rules for storage, gateways, IdP and notifications.
+  egressTo: []
+  ingress:
+    enabled: false
+    host: ""
+    tlsSecretName: ""
+    className: ""
+    annotations: {}

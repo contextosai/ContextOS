@@ -205,8 +205,12 @@ pub(super) async fn agent<S: DocumentStore, L: AppendLog>(
     }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub(super) struct FindingQuery {
+    pub(super) queue: Option<String>,
+    pub(super) owner: Option<String>,
+    pub(super) team: Option<String>,
+    pub(super) priority: Option<bool>,
     #[serde(default)]
     pub(super) severity: Option<String>,
     #[serde(default)]
@@ -246,25 +250,72 @@ pub(super) async fn findings<S: DocumentStore, L: AppendLog>(
         limit: q.limit,
         cursor: q.cursor.clone(),
     };
-    let (limit, after) = (page.limit()?, page.after(FINDINGS_LIST)?);
+    let priority = q.priority.unwrap_or(false);
+    let list = if priority { "findings-priority" } else { FINDINGS_LIST };
+    let (limit, after) = (page.limit()?, page.after(list)?);
+    let queue = q.queue.as_deref().unwrap_or("all");
+    if !matches!(
+        queue,
+        "all" | "mine" | "unassigned" | "overdue" | "untracked" | "urgent"
+    ) {
+        return Err(ApiError::bad("unknown findings queue"));
+    }
     let (snap, _) = tenant_scope::snapshot(&t, &c).await?;
     let ledger = t.records.load(crate::finding_ledger::COLLECTION).await?;
-    let matching: Vec<(String, &Finding)> = filter_findings(&snap.findings, &q).map(|f| (f.id.clone(), f)).collect();
+    let targets = &t.config.governance.finding_target_hours;
+    let teams = crate::remediation::teams(&snap.views);
+    let mut summary = crate::remediation::Summary::default();
+    let mut matching = Vec::new();
+    for f in filter_findings(&snap.findings, &q) {
+        let team = f.agent.as_deref().and_then(|key| teams.get(key)).copied();
+        if q.team.as_deref().is_some_and(|name| Some(name) != team) {
+            continue;
+        }
+        let row = &ledger[&f.id];
+        let owner = row["owner"].as_str();
+        let open = f.waiver.is_none();
+        let deadline = targets.deadline(f.severity, row, &snap.now).filter(|_| open);
+        if open {
+            summary.count(f.severity, owner, deadline.as_ref());
+        }
+        let selected = match queue {
+            "mine" => open && owner == Some(&c.principal_id),
+            "unassigned" => open && owner.is_none(),
+            "overdue" => deadline.as_ref().is_some_and(|d| d.overdue),
+            "untracked" => open && deadline.is_none(),
+            "urgent" => open && matches!(f.severity, "high" | "critical"),
+            _ => true,
+        };
+        if !selected || q.owner.as_deref().is_some_and(|name| Some(name) != owner) {
+            continue;
+        }
+        let key = if priority {
+            let rank = governance::SEVERITIES
+                .iter()
+                .position(|s| *s == f.severity)
+                .unwrap_or(4);
+            format!("{rank}/{}", f.id)
+        } else {
+            f.id.clone()
+        };
+        matching.push((key, (f, row, team, deadline)));
+    }
     let total = matching.len();
-    let (rows, next) = crate::paging::slice(matching, FINDINGS_LIST, after.as_deref(), limit);
+    let (rows, next) = crate::paging::slice(matching, list, after.as_deref(), limit);
     let findings: Vec<Value> = rows
         .into_iter()
-        .map(|f| {
+        .map(|(f, row, team, deadline)| {
             let mut v = json!(f);
-            let tracked = &ledger[&f.id];
-            // Not yet swept: open since now.
-            v["status"] = tracked.get("status").cloned().unwrap_or_else(|| json!("open"));
-            v["first_seen"] = tracked["first_seen"].clone();
-            v["owner"] = tracked["owner"].clone();
+            v["status"] = json!(if f.waiver.is_some() { "resolved" } else { "open" });
+            v["first_seen"] = row["first_seen"].clone();
+            v["owner"] = row["owner"].clone();
+            v["team"] = json!(team);
+            v["version"] = json!(crate::finding_ledger::version(row));
+            v["deadline"] = json!(deadline);
             v
         })
         .collect();
-    ok(json!({"findings": findings, "total": total, "next_cursor": next}))
+    ok(json!({"findings": findings, "total": total, "summary": summary, "next_cursor": next}))
 }
 
 pub(super) async fn anomalies<S: DocumentStore, L: AppendLog>(

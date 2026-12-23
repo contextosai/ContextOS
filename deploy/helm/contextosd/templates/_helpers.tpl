@@ -54,3 +54,12 @@ volumeMounts:
   - { name: pack-sync, mountPath: /var/lib/contextos/pack-sync }
   - { name: pack-sync-tmp, mountPath: /tmp }
 {{- end -}}
+
+{{- define "contextosd.towerName" -}}
+{{- printf "%s-tower" (include "contextosd.fullname" . | trunc 57 | trimSuffix "-") -}}
+{{- end -}}
+
+{{- define "contextosd.towerSelector" -}}
+app.kubernetes.io/name: towerd
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}

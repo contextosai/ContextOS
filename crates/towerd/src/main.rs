@@ -1,4 +1,4 @@
-//! `towerd --config <path>`, or `towerd --version`
+//! Tower startup and static platform preflight.
 
 use std::sync::Arc;
 
@@ -23,17 +23,29 @@ async fn main() {
         .json()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
+    let (flag, path) = match args.as_slice() {
+        [_, flag, path] if matches!(flag.as_str(), "--config" | "--platform-config" | "--check-platform") => {
+            (flag, path)
+        }
+        _ => fail("usage: towerd (--config | --platform-config | --check-platform) <path> | --version"),
+    };
+    let config = Config::load(std::path::Path::new(path)).unwrap_or_else(|e| fail(e));
+    if flag != "--config" {
+        config.check_platform().unwrap_or_else(|e| fail(e));
+        if flag == "--check-platform" {
+            println!(
+                "Tower platform configuration valid ({} sources). Connectivity and secrets unchecked.",
+                config.sources.len()
+            );
+            return;
+        }
+    }
     // Before any client exists: every one trusts the private CAs it names.
     match contextos_adapters::tls::init() {
         Ok(0) => {}
         Ok(n) => tracing::info!(certificates = n, "trusting private CAs from CONTEXTOS_CA_BUNDLE"),
         Err(e) => fail(e),
     }
-    let path = match args.as_slice() {
-        [_, flag, path] if flag == "--config" => path.clone(),
-        _ => fail("usage: towerd --config <path> | --version"),
-    };
-    let config = Config::load(std::path::Path::new(&path)).unwrap_or_else(|e| fail(e));
     let signer =
         towerd::signer_from_env(&config.journal.signing_seed_env, &config.journal.key_id).unwrap_or_else(|e| fail(e));
     let model: Option<Arc<dyn intel::Model>> = if config.intelligence.provider == "anthropic" {

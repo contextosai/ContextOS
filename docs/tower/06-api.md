@@ -225,6 +225,19 @@ matches the findings. Journal: `access_review_attested`.
 (168 hourly buckets: `runs`, `effects`, `applied`, `refused`, `unknown`, `approvals`),
 `runs` (the 25 most recent summaries) and `can_revoke`.
 
+### `GET /api/readiness` and `POST /api/readiness/report` (viewer)
+
+GET returns a [rollout assessment](../PLATFORM.md#decide-whether-to-expand)
+with `schema_version`, `generated_at`, `scope` (`organisation` or `limited`),
+`status` (`blocked`, `attention` or `ready`), blocker and advisory counts,
+checks with affected counts, source evidence, agent and team totals,
+finding counts, waivers and target hours. Limited assessments omit global
+checks and agents spanning hidden sources. GET makes no journal entry.
+
+POST with an empty body or `{}` exports a fresh assessment as a JSON file.
+The `readiness_report_exported` journal payload contains `by`, `generated_at`,
+`scope`, `status` and `report_digest` (SHA-256 of the exact response bytes).
+
 ### `GET /api/findings?severity=&agent=&rule=&include_waived=&limit=&cursor=`
 
 ```json
@@ -237,12 +250,20 @@ matches the findings. Journal: `access_review_attested`.
   "remediation": "Enable the controls on that runtime (and record conformance evidence), or narrow the agent's capabilities.",
   "evidence": {"source": "acme-support-eu", "missing": ["…"], "required_profile": "…"},
   "waiver": null,
-  "status": "open", "first_seen": "2026-12-19T10:00:00Z", "owner": "maya"
-}], "total": 1, "next_cursor": null}
+  "status": "open", "first_seen": "2026-12-19T10:00:00Z", "owner": "maya",
+  "team": "support", "version": "…",
+  "deadline": {"due_at": "2026-12-22T10:00:00.000000Z", "overdue": false}
+}], "total": 1, "next_cursor": null,
+"summary": {"open": 1, "unassigned": 0, "overdue": 0, "untracked": 0, "critical": 0, "high": 1}}
 ```
 
 Paged by finding id (`limit` default 500, at most 1000; `cursor` from `next_cursor`).
-`total` counts every finding the filters match.
+`priority=true` sorts by severity then id. Restart pagination when changing
+the sort or filters. Filter by `team`, `owner` and `queue` (`all`, `mine`,
+`unassigned`, `urgent`, `overdue`, `untracked`). Urgent includes critical and
+high. `total` counts every match. `summary` counts open findings before
+applying owner, queue and pagination. A null deadline on an open finding
+means there is no active tracking clock yet.
 
 Findings are computed when read; every minute Tower records how each one changes in
 its journal: `agent_finding_opened`, `agent_finding_escalated` (more severe),
@@ -253,9 +274,13 @@ openings, escalations and reopenings.
 
 ### `POST /api/findings/assign` (operator or risk)
 
-`{"id": "<finding id>", "owner": "maya"}` records who works the finding
-(`agent_finding_assigned`). The id is in the body because finding ids name agents
-(`tenant/agent`).
+`{"id":"<finding id>","owner":"maya","expected_version":"…","reason":"On call"}`
+records the actor, previous and new owner, reason and new version in
+`agent_finding_assigned`. Use a principal id of 1–128 bytes. An optional
+reason takes 1–2048 bytes. Send the opaque `version` from GET as
+`expected_version` to reject stale edits. Older clients can omit it.
+Refresh after a 409 conflict. Hidden, cleared and waived findings return
+404. Assigning a new finding starts tracking immediately.
 
 ### `GET /api/anomalies`
 

@@ -1,0 +1,207 @@
+{{- if .Values.tower.enabled }}
+{{- $t := .Values.tower }}
+{{- $name := include "contextosd.towerName" . }}
+{{- if not (trim $t.config) }}{{ fail "tower.config is required. Supply a checked TOML file with --set-file." }}{{ end }}
+{{- if or (empty $t.secretName) (eq $t.secretName .Values.secretName) }}{{ fail "tower.secretName must name a separate Secret" }}{{ end }}
+{{- if lt (int $t.replicaCount) 2 }}{{ fail "tower.replicaCount must be at least 2" }}{{ end }}
+{{- if not (or .Values.image.digest .Values.image.tag) }}{{ fail "choose an image.digest or image.tag built with Tower platform support" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  towerd.toml: |
+    {{- $t.config | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "contextosd.towerSelector" . | nindent 4 }}
+spec:
+  replicas: {{ $t.replicaCount }}
+  selector:
+    matchLabels: {{- include "contextosd.towerSelector" . | nindent 6 }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: {{- include "contextosd.towerSelector" . | nindent 8 }}
+      annotations:
+        checksum/tower-config: {{ sha256sum $t.config | quote }}
+        {{- with $t.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 135
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        {{- range list "kubernetes.io/hostname" "topology.kubernetes.io/zone" }}
+        - maxSkew: 1
+          topologyKey: {{ . }}
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "contextosd.towerSelector" $ | nindent 14 }}
+        {{- end }}
+      containers:
+        - name: towerd
+          image: {{ include "contextosd.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/towerd"]
+          args: ["--platform-config", "/etc/contextos/towerd.toml"]
+          ports:
+            - { name: http, containerPort: 8090, protocol: TCP }
+          envFrom:
+            - secretRef: { name: {{ $t.secretName | quote }} }
+          env:
+            - { name: RUST_LOG, value: {{ .Values.logLevel | quote }} }
+            {{- with $t.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          lifecycle:
+            preStop:
+              sleep: { seconds: 5 }
+          startupProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            timeoutSeconds: 4
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            timeoutSeconds: 2
+            periodSeconds: 10
+            failureThreshold: 6
+          resources: {{- toYaml $t.resources | nindent 12 }}
+          volumeMounts:
+            - { name: config, mountPath: /etc/contextos, readOnly: true }
+            {{- with $t.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap: { name: {{ $name }} }
+        {{- with $t.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "contextosd.towerSelector" . | nindent 6 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "contextosd.towerSelector" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector: {{- include "contextosd.towerSelector" . | nindent 4 }}
+  ports:
+    - { name: http, port: 8090, targetPort: http }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels: {{- include "contextosd.towerSelector" . | nindent 6 }}
+  policyTypes: ["Ingress"{{ if $t.egressTo }}, "Egress"{{ end }}]
+  ingress:
+    - ports: [{ port: http, protocol: TCP }]
+      from:
+        - podSelector:
+            matchLabels: {{- include "contextosd.selectorLabels" . | nindent 14 }}
+        {{- with $t.ingressFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+  {{- with $t.egressTo }}
+  egress:
+    - ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- if $t.ingress.enabled }}
+{{- if not $t.ingressFrom }}{{ fail "tower.ingressFrom must admit the ingress controller" }}{{ end }}
+{{- $host := required "tower.ingress.host is required" $t.ingress.host }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  {{- with $t.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $t.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ required "tower.ingress.tlsSecretName is required" $t.ingress.tlsSecretName | quote }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          {{- range list "/tower" "/api" }}
+          - path: {{ . }}
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port: { name: http }
+          {{- end }}
+{{- end }}
+{{- if .Values.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    matchLabels: {{- include "contextosd.towerSelector" . | nindent 6 }}
+  endpoints:
+    - { port: http, path: /metrics, interval: {{ .Values.serviceMonitor.interval }} }
+{{- end }}
+{{- end }}
+{{- if and .Values.tower.enabled .Values.prometheusRule.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "contextosd.towerName" . }}
+  labels:
+    {{- include "contextosd.towerSelector" . | nindent 4 }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- .Files.Get "files/tower-rules.yaml" | fromYaml | toYaml | nindent 2 }}
+{{- end }}
