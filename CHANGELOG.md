@@ -5,6 +5,11 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+## 0.1.0-alpha.31 - 2026-12-23
+
+[Upgrade notes](docs/releases/v0.1.0-alpha.31.md). An agent skill for the coding-agent
+guard, and fewer prompts for inline Python edits.
+
 ### Added
 
 - `skills/contextos-guard`: an agent skill for guarding a coding agent on your own

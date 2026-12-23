@@ -30,7 +30,7 @@ organization's package key, kept in your secret store, never on developer machin
 ```sh
 export CONTEXTOS_PACKAGE_SEED=…              # 64 hex characters, from your secret store
 ctx endpoint policy key --kid acme-endpoint --seed-env CONTEXTOS_PACKAGE_SEED   # prints the public key
-ctx endpoint system sign-package --package ./ctx --version 0.1.0-alpha.30 \
+ctx endpoint system sign-package --package ./ctx --version 0.1.0-alpha.31 \
   --kid acme-endpoint > ctx.sig
 ```
 
