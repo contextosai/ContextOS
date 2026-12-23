@@ -99,6 +99,7 @@ export interface Me {
  */
 export const SCOPED_PAGES = [
   "/",
+  "/readiness",
   "/inbox",
   "/approval-requests",
   "/findings",

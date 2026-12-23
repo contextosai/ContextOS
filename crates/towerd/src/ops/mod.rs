@@ -37,6 +37,7 @@ mod incidents;
 pub mod inventory;
 pub mod lifecycle;
 mod policy_studio;
+pub(crate) mod readiness;
 pub mod revocations;
 pub(crate) mod source_refs;
 mod sources;
@@ -75,6 +76,7 @@ where
         .merge(incidents::routes())
         .merge(inventory::routes())
         .merge(lifecycle::routes())
+        .merge(readiness::routes())
         .merge(revocations::routes())
         .merge(sources::routes())
         .merge(spend::routes())

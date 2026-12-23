@@ -361,6 +361,8 @@ fn default_hours() -> usize {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GovernanceConfig {
+    #[serde(default)]
+    pub finding_target_hours: crate::remediation::Targets,
     /// Restoring a revoked target needs a second operator: one requests the restore,
     /// another approves it, and only the approval acts on the runtimes. Revoking stays
     /// a single operator's action, so containment is never slowed down.
@@ -376,6 +378,7 @@ pub struct GovernanceConfig {
 impl Default for GovernanceConfig {
     fn default() -> Self {
         Self {
+            finding_target_hours: crate::remediation::Targets::default(),
             two_person_restore: true,
             lifecycle_approval: true,
         }
@@ -476,6 +479,10 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), ConfigError> {
+        self.governance
+            .finding_target_hours
+            .validate()
+            .map_err(ConfigError::Invalid)?;
         if self.endpoints.rollout_observation_seconds > 604_800 {
             return Err(ConfigError::Invalid(
                 "rollout_observation_seconds exceeds 7 days".into(),

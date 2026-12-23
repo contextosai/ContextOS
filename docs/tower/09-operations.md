@@ -229,6 +229,13 @@ so map those). Keycloak: a group or realm-role mapper on the client.
 | `lifecycle_approval` | `true` | An agent's lifecycle stage changes only through a request approved by a risk reviewer who is not the requester, owner or declarer; a new declaration starts at `proposed`. Suspending or retiring revokes the agent on the runtimes it belongs to that Tower holds a control key for (the sources it was seen on, else those verified to govern the tenant its key names); when there are none the approval is refused with `409 lifecycle_unenforceable` and nothing changes. Set `false` only while migrating scripts that declare agents straight into a stage (docs/tower §4.7) |
 | `two_person_restore` | `true` | Restoring a revoked target needs a second operator: one requests it (`POST /api/revocations/restore-requests`), another approves it, and only the approval acts on the runtimes. `POST /api/fleet/restore` then answers `409 two_person_required`. Revoking always stays one operator's action |
 
+### `[governance.finding_target_hours]`
+
+Set `critical` (24), `high` (72), `medium` (336) and `low` (720) in elapsed
+hours from first detection. Each value must be between 1 and 8760 and at
+least as long as the more severe target. Changes apply to existing work.
+See the [remediation guide](../PLATFORM.md#remediation-and-monitoring).
+
 ### `[endpoints]`
 
 | Key | Default | Meaning |
@@ -655,6 +662,14 @@ the number of agents and active guardrails, not with traffic.
   runtime never delays the others.
 
 ## Monitoring
+
+- Use [rollout readiness](../PLATFORM.md#decide-whether-to-expand) to assess
+  a team or organisation. Keep the Kubernetes probes independent of findings.
+- `towerd_governance_metrics_available` drops to zero on read failure. When
+  available, `towerd_sources_configured` and `towerd_sources_without_current_evidence`
+  describe the local collector. `towerd_findings_open`, `towerd_findings_unassigned`,
+  `towerd_findings_overdue` and `towerd_findings_capacity` describe the shared
+  ledger. Use the maximum across replicas for shared counts.
 
 - `GET /healthz` returns `ok` while the process serves (liveness). `GET /readyz`
   returns `200` once Tower's store answers and `503` otherwise (readiness).

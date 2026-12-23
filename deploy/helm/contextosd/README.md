@@ -1,5 +1,12 @@
 # contextosd Helm chart
 
+The default release runs the gateway alone. To add Tower, follow the
+[multi-team deployment guide](../../../docs/PLATFORM.md#deploy-the-platform).
+Supply an image built with the platform commands, a separate Tower Secret,
+`--set tower.enabled=true` and `--set-file tower.config=towerd.toml`.
+The supplied configuration goes into a ConfigMap. Reference credentials
+by name and keep their values in the Secret.
+
 ```sh
 kubectl create secret generic contextosd \
   --from-literal=CONTEXTOS_DATABASE_URL='postgres://…' \

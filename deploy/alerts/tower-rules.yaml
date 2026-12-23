@@ -15,3 +15,29 @@ groups:
             its previous state: check GET /api/revocations/pending for the runtime and
             its last error.
           runbook_url: https://github.com/contextosai/ContextOS/blob/main/docs/INCIDENT.md#towerkillswitchundelivered
+      - alert: TowerEvidenceIncomplete
+        expr: >-
+          max by (namespace, job) (towerd_sources_without_current_evidence) > 0
+          or min by (namespace, job) (towerd_governance_metrics_available) == 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Tower cannot confirm current runtime evidence.
+          description: Check the Runtimes page for stale collectors, chain verification errors or paused sources. Check the Tower store if metrics are unavailable.
+      - alert: TowerRemediationOverdue
+        expr: max by (namespace, job) (towerd_findings_overdue) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Open agent findings have passed their remediation targets.
+          description: Open the Overdue queue in Tower and confirm an owner and an incident plan for each finding.
+      - alert: TowerFindingCapacity
+        expr: max by (namespace, job) (towerd_findings_open / towerd_findings_capacity) >= 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Tower is approaching its open finding limit.
+          description: Clear verified issues and check the Untracked queue before adding more agents.

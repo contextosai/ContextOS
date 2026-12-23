@@ -388,3 +388,32 @@ fn an_admin_cannot_be_limited_to_sources() {
     assert!(parse("roles = [\"risk\"]\nsources = [\"\"]").is_err());
     assert!(parse("roles = [\"risk\"]\nbusiness_units = [\"payments\"]").is_ok());
 }
+
+#[tokio::test]
+async fn readiness_excludes_other_units_and_shared_agents_in_views_and_exports() {
+    let eu = runtime(&[admitted("r1", "agt_support"), admitted("r2", "agt_shared")]).await;
+    let us = runtime(&[admitted("r3", "agt_billing"), admitted("r4", "agt_shared")]).await;
+    let base = tower(&eu, &us).await;
+    for (key, source, hidden) in [
+        ("eu-risk", "eu-support", "us-payments"),
+        ("payments", "us-payments", "eu-support"),
+    ] {
+        let (_, list) = call(&base, "GET", "/api/findings", key, None).await;
+        for (method, path) in [("GET", "/api/readiness"), ("POST", "/api/readiness/report")] {
+            let (status, report) = call(&base, method, path, key, None).await;
+            assert_eq!(status, 200, "{report}");
+            assert_eq!(report["scope"], "limited");
+            assert_eq!(keys(&report, "sources", "id"), [source]);
+            assert!(!report.to_string().contains(hidden));
+            assert_eq!(report["agents"]["total"], 1);
+            assert_eq!(report["findings"]["open"], list["total"]);
+            assert!(
+                !report["checks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["id"] == "delivery")
+            );
+        }
+    }
+}

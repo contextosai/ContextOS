@@ -1,0 +1,30 @@
+.readiness-columns { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); align-items: start; gap: 16px; }
+.readiness-stats { margin-top: 20px; display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 16px; }
+.readiness-stats a { color: var(--muted); font-size: 13px; }
+.readiness-stats strong { display: block; font-size: 26px; letter-spacing: -.03em; color: var(--fg); font-variant-numeric: tabular-nums; }
+.readiness-check, .source-check, .finding-work { padding: 16px 20px; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+.source-check:last-child, .finding-work:last-child { border: 0; }
+.readiness-check { display: grid; grid-template-columns: 76px minmax(0,1fr) auto; gap: 12px; align-items: start; }
+.readiness-check .badge { justify-self: start; }
+.readiness-check a { display: inline-flex; gap: 4px; align-items: center; }
+.readiness-check .muted, .source-check .muted { margin-top: 4px; }
+.passed-checks summary { padding: 14px 20px; cursor: pointer; font-weight: 550; color: var(--primary); }
+.target-hour { font-size: 13px; }
+.target-hour > span { text-transform: capitalize; }
+.finding-work { display: grid; grid-template-columns: minmax(0,1.7fr) minmax(170px,1fr) auto; gap: 16px; align-items: center; }
+.finding-work p { margin: 4px 0; }
+.finding-work .stack { align-items: start; }
+.finding-work time { font-variant-numeric: tabular-nums; }
+.queue-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.queue-filter label.field { flex: 1 1 135px; }
+.queue-filter label.row { padding: 8px 0; }
+@media (max-width: 1050px) {
+  .readiness-columns { grid-template-columns: minmax(0,1fr); }
+}
+@media (max-width: 740px) {
+  .readiness-stats { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .readiness-check { grid-template-columns: 74px minmax(0,1fr); gap: 8px; padding: 14px; }
+  .readiness-check > :nth-child(3) { grid-column: 2; }
+  .finding-work { grid-template-columns: minmax(0,1fr); padding: 14px; gap: 8px; }
+  .finding-work .stack { flex-direction: row; flex-wrap: wrap; }
+}

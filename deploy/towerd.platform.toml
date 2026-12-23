@@ -1,0 +1,84 @@
+# Edit the HTTPS gateway endpoints, identity provider and group names.
+# Each source corresponds to a different gateway tenant. The gateway keys are
+# tenant-bound. Only the control keys can revoke or restore actions.
+[server]
+listen = "0.0.0.0:8090"
+
+[tower]
+dir = "/usr/share/contextos/tower"
+
+[store]
+kind = "postgres"
+url_env = "TOWER_DATABASE_URL"
+max_connections = 12
+
+[journal]
+signing_seed_env = "TOWER_JOURNAL_SEED"
+key_id = "governance-01"
+
+[governance]
+two_person_restore = true
+lifecycle_approval = true
+
+[governance.finding_target_hours]
+critical = 24
+high = 72
+medium = 336
+low = 720
+
+[[sources]]
+id = "support-prod"
+url = "https://gateway.example.com"
+token_env = "SUPPORT_READER"
+control_token_env = "SUPPORT_CONTROL"
+business_unit = "support"
+environment = "production"
+
+[[sources]]
+id = "finance-prod"
+url = "https://gateway.example.com"
+token_env = "FINANCE_READER"
+control_token_env = "FINANCE_CONTROL"
+business_unit = "finance"
+environment = "production"
+
+[sso]
+issuer = "https://login.example.com"
+client_id = "contextos-tower"
+redirect_uri = "https://tower.example.com/tower/"
+principal_claim = "sub"
+
+[[sso.groups]]
+group = "support-owners"
+roles = ["owner"]
+teams = ["support"]
+business_units = ["support"]
+
+[[sso.groups]]
+group = "finance-owners"
+roles = ["owner"]
+teams = ["finance"]
+business_units = ["finance"]
+
+[[sso.groups]]
+group = "support-reviewers"
+roles = ["risk"]
+business_units = ["support"]
+
+[[sso.groups]]
+group = "finance-reviewers"
+roles = ["risk"]
+business_units = ["finance"]
+
+# The following groups cover all sources. Assign to separate people.
+[[sso.groups]]
+group = "fleet-operations"
+roles = ["operator"]
+
+[[sso.groups]]
+group = "governance-audit"
+roles = ["viewer"]
+
+[[sso.groups]]
+group = "tower-administrators"
+roles = ["admin"]

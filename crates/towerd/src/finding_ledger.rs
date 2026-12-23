@@ -31,12 +31,12 @@ use crate::Tower;
 use crate::api::{ApiResult, Shared, body, caller_any, ok};
 use crate::collector::wall_clock;
 use crate::governance::{Finding, SEVERITIES};
-use crate::records::{RecordError, object};
+use crate::records::{RecordError, new_id, object};
 
 pub const COLLECTION: &str = "agent_findings";
 const TICK: Duration = Duration::from_secs(60);
 /// Findings tracked at most; the oldest resolved ones make room.
-const MAX_TRACKED: usize = 2_000;
+pub(crate) const MAX_TRACKED: usize = 2_000;
 const KEEP_RESOLVED_DAYS: u64 = 30;
 
 /// One change to record.
@@ -110,8 +110,9 @@ pub fn transitions(ledger: &Map<String, Value>, current: &[Finding], now: &str) 
             (Some(_), false) => {}
         }
     }
+    let present: std::collections::BTreeSet<_> = current.iter().map(|f| &f.id).collect();
     for (id, tracked) in ledger {
-        if tracked["status"] == "open" && !current.iter().any(|f| &f.id == id) {
+        if tracked["status"] == "open" && !present.contains(id) {
             let mut e = tracked.clone();
             e["status"] = json!("resolved");
             e["resolution"] = json!("cleared");
@@ -160,43 +161,67 @@ fn unix_now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Records every finding change since the last sweep; returns how many it recorded.
+// The signed payload and stored row must describe the same owner. Comparing
+// just the status would let a delayed sweep overwrite a concurrent assignment.
+async fn record<S: DocumentStore, L: AppendLog>(
+    tower: &Tower<S, L>,
+    mut change: Transition,
+    before: Option<&Value>,
+    now: &str,
+) -> Result<Value, RecordError> {
+    change.entry["version"] = json!(new_id());
+    let mut payload = change.entry.clone();
+    payload["id"] = json!(change.id);
+    payload["category"] = change.entry["rule"].clone();
+    tower
+        .records
+        .change(COLLECTION, change.kind, payload, now, |items| {
+            let items = object(items);
+            if items.get(&change.id) != before {
+                return Err(RecordError::Conflict("the finding changed"));
+            }
+            if change.from.is_none() {
+                prune(items, unix_now());
+                if items.len() >= MAX_TRACKED {
+                    return Err(RecordError::Conflict("too many open findings are tracked"));
+                }
+            }
+            items.insert(change.id.clone(), change.entry.clone());
+            Ok(change.entry.clone())
+        })
+        .await
+}
+
+/// Records every finding change since the last sweep.
 pub async fn sweep<S, L>(tower: &Tower<S, L>) -> Result<usize, String>
 where
     S: DocumentStore + 'static,
     L: AppendLog + 'static,
 {
+    let mut ledger = tower.records.load(COLLECTION).await.map_err(|e| e.to_string())?;
+    // A cold replica has an empty fleet until its collectors catch up. Absence
+    // there cannot clear another replica's findings. Check before the snapshot.
+    let complete = crate::ops::readiness::can_clear(tower).await;
     let snapshot = crate::api::snapshot(tower)
         .await
         .map_err(|_| "the fleet snapshot is unavailable".to_owned())?;
-    let mut ledger = tower.records.load(COLLECTION).await.map_err(|e| e.to_string())?;
-    let now = wall_clock();
+    let now = &snapshot.now;
     let mut recorded = 0;
-    for t in transitions(object(&mut ledger), &snapshot.findings, &now) {
-        let mut payload = t.entry.clone();
-        payload["id"] = json!(t.id);
-        // Risk alerts name the rule as the category, as endpoint findings do.
-        payload["category"] = t.entry["rule"].clone();
-        let applied = tower
-            .records
-            .change(COLLECTION, t.kind, payload, &now, |items| {
-                let items = object(items);
-                let status = items.get(&t.id).and_then(|v| v["status"].as_str()).map(str::to_owned);
-                if status != t.from {
-                    return Err(RecordError::Conflict("the finding changed"));
-                }
-                prune(items, unix_now());
-                if t.from.is_none() && items.len() >= MAX_TRACKED {
-                    return Err(RecordError::Conflict("too many open findings are tracked"));
-                }
-                items.insert(t.id.clone(), t.entry.clone());
-                Ok(())
-            })
-            .await;
-        match applied {
-            Ok(()) | Err(RecordError::JournalPending) => recorded += 1,
-            // Another replica recorded it first, or it changed again: the next sweep sees it.
-            Err(RecordError::Conflict(_)) => {}
+    let changes = transitions(object(&mut ledger), &snapshot.findings, now);
+    let mut full = false;
+    for change in changes {
+        if (!complete && change.entry["resolution"] == "cleared") || (full && change.from.is_none()) {
+            continue;
+        }
+        let before = ledger.get(&change.id);
+        match record(tower, change, before, now).await {
+            Ok(_) | Err(RecordError::JournalPending) => recorded += 1,
+            Err(RecordError::Conflict("the finding changed")) => {}
+            Err(RecordError::Conflict("too many open findings are tracked")) => {
+                // Still process resolutions so space can be reclaimed on the next pass.
+                full = true;
+                tracing::warn!("finding ledger at capacity");
+            }
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -226,6 +251,16 @@ where
 pub(crate) struct Assign {
     id: String,
     owner: String,
+    expected_version: Option<String>,
+    reason: Option<String>,
+}
+
+pub(crate) fn version(row: &Value) -> &str {
+    if row.is_null() {
+        "pending"
+    } else {
+        row["version"].as_str().unwrap_or("legacy")
+    }
 }
 
 /// `POST /api/findings/assign` with `{"id", "owner"}` (operator or risk). Finding ids
@@ -238,23 +273,55 @@ where
     let c = caller_any(&t, &headers, &["operator", "risk"])?;
     let request: Assign = body(&bytes)?;
     let id = request.id;
-    if c.scope.is_some() {
-        let (snap, _) = crate::tenant_scope::snapshot(&t, &c).await?;
-        if !snap.findings.iter().any(|f| f.id == id) {
-            return Err(RecordError::NotFound.into());
-        }
+    let (snap, _) = crate::tenant_scope::snapshot(&t, &c).await?;
+    let current = snap
+        .findings
+        .iter()
+        .find(|f| f.id == id && f.waiver.is_none())
+        .ok_or(RecordError::NotFound)?;
+    let owner = request.owner.trim();
+    if owner.is_empty() || owner.len() > 128 || owner.chars().any(char::is_control) {
+        return Err(RecordError::Invalid("owner is 1 to 128 bytes without control characters".into()).into());
     }
-    let owner = request.owner.trim().to_owned();
-    if owner.is_empty() || owner.len() > 128 {
-        return Err(RecordError::Invalid("owner is 1 to 128 bytes".into()).into());
+    if request
+        .reason
+        .as_ref()
+        .is_some_and(|r| r.trim().is_empty() || r.len() > 2048)
+    {
+        return Err(RecordError::Invalid("reason is 1 to 2048 bytes".into()).into());
     }
     let now = wall_clock();
-    let payload = json!({"id": id, "owner": owner, "assigned_by": c.principal_id});
+    let ledger = t.records.load(COLLECTION).await?;
+    let before = &ledger[&id];
+    if request
+        .expected_version
+        .as_deref()
+        .is_some_and(|v| v != version(before))
+    {
+        return Err(RecordError::Conflict("the finding changed, refresh it before assigning").into());
+    }
+    // A newly detected finding need not wait for the minute sweep. Open it
+    // through the same outbox first so notification and journal semantics hold.
+    let mut one = Map::new();
+    if !before.is_null() {
+        one.insert(id.clone(), before.clone());
+    }
+    let mut expected = before.clone();
+    if let Some(change) = transitions(&one, std::slice::from_ref(current), &now).pop() {
+        expected = record(&t, change, ledger.get(&id), &now).await?;
+    }
+    let next = new_id();
+    let payload = json!({"id": id, "owner": owner, "assigned_by": c.principal_id,
+        "previous_owner": expected["owner"], "reason": request.reason, "version": next});
     let entry = t
         .records
         .change(COLLECTION, "agent_finding_assigned", payload, &now, |items| {
             let finding = object(items).get_mut(&id).ok_or(RecordError::NotFound)?;
+            if finding != &expected || finding["status"] != "open" {
+                return Err(RecordError::Conflict("the finding changed, refresh before assigning"));
+            }
             finding["owner"] = json!(owner);
+            finding["version"] = json!(next);
             Ok(finding.clone())
         })
         .await?;

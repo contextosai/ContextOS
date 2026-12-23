@@ -370,7 +370,7 @@ pub fn status(
     }
 }
 
-async fn rows<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>, admin: bool) -> Result<Vec<Value>, ApiError> {
+pub(super) async fn rows<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>, admin: bool) -> Result<Vec<Value>, ApiError> {
     let stored = Stored::parse(&t.records.load(COLLECTION).await?);
     let unavailable = t.source_admin.unavailable();
     let now = wall_clock();
@@ -387,6 +387,8 @@ async fn rows<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>, admin: bool) -> R
         let mut row = json!({
             "id": config.id, "url": config.url, "origin": origin,
             "state": status(paused, collecting, state, age, stale), "paused": paused, "collecting": collecting,
+            "production_gateway": state.is_some_and(|s| super::readiness::production_gateway(&s.deployment)),
+            "tenant_reader": state.is_some_and(|s| super::readiness::tenant_reader(&s.deployment, s.tenant_id.as_deref())),
             "tenant_id": state.and_then(|s| s.tenant_id.clone()).or_else(|| console.map(|c| c.tenant_id.clone())),
             "verified_to": state.map_or(0, |s| s.verified_to), "head": state.map_or(0, |s| s.head),
             "lag": state.map_or(0, |s| s.head.saturating_sub(s.verified_to)),
