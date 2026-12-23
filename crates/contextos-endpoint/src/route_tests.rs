@@ -146,6 +146,43 @@ fn inline_code_files_and_processes() {
 }
 
 #[test]
+fn inline_code_that_names_its_paths_is_judged_by_them() {
+    let h = harness("named");
+    let edit = |setup: &str| format!("python3 - <<'EOF'\nimport os, sys\n{setup}\nopen(p, 'w').write('x')\nEOF");
+    for (setup, expected) in [
+        ("p = 'docs/guide.md'", "allow"),
+        ("for p in ['a.md', 'b.md']: open(p, 'a')", "allow"),
+        ("p = 'docs/guide.md'\np = sys.argv[1]", "ask"),
+        ("p = os.environ['TARGET']", "ask"),
+        // Every value counts, and a named path is judged as one written in the call.
+        ("p = 'a.md'\nopen(p, 'w')\np = '/srv/data/x'", "ask"),
+        ("p = '/srv/data/x'", "ask"),
+        ("p = '.git/hooks/pre-commit'", "deny"),
+        ("p = '~/.bashrc'", "deny"),
+        // Relative to a directory the reader does not follow.
+        ("os.chdir('/srv')\np = 'data/x'", "ask"),
+    ] {
+        verdicts(&h, &[(edit(setup).as_str(), expected)]);
+    }
+    verdicts(
+        &h,
+        &[
+            ("python3 -c 'import os; os.chdir(\"/srv\"); open(\"x\", \"w\")'", "ask"),
+            (
+                "python3 -c 'def edit(p, s):\n  open(p, \"w\").write(s)\nedit(\"a.md\", \"x\")\nedit(\"src/b.rs\", \"y\")'",
+                "allow",
+            ),
+            (
+                "python3 -c 'def edit(p, s):\n  open(p, \"w\").write(s)\nedit(\"a.md\", \"x\")\nedit(\".git/hooks/pre-push\", \"y\")'",
+                "deny",
+            ),
+            // Only Python's bindings are read.
+            ("ruby -e 'p = \"a.md\"; open(p, \"w\")'", "ask"),
+        ],
+    );
+}
+
+#[test]
 fn argument_shapes_that_write() {
     let h = harness("arguments");
     std::fs::write(
