@@ -7,7 +7,9 @@ use std::sync::OnceLock;
 
 use regex::Regex;
 
+use super::bindings::Bindings;
 use super::stdin::{Stdin, descriptor, opaque_file, stdin_code, stdin_path, stdin_script};
+use super::words::UNKNOWN_CWD;
 use super::{Analysis, Context, Facts, display, identity, net::host_of, script_into};
 use crate::observation::{Evidence, OpKind, ResourceKind, Sink};
 use crate::paths::resolve;
@@ -172,6 +174,7 @@ struct Patterns {
     list: Regex,
     program_list: Regex,
     backticks: Regex,
+    chdir: Regex,
 }
 
 fn patterns() -> &'static Patterns {
@@ -214,6 +217,7 @@ fn patterns() -> &'static Patterns {
         list: Regex::new(r"^\s*\(\s*\[([^\]]*)\]").expect("list pattern"),
         program_list: Regex::new(r#"^\s*\(\s*["']([^"']+)["']\s*,\s*\[([^\]]*)\]"#).expect("program list pattern"),
         backticks: Regex::new(r"`([^`]+)`").expect("backticks pattern"),
+        chdir: Regex::new(r"\bf?chdir\b").expect("chdir pattern"),
     })
 }
 
@@ -344,12 +348,15 @@ fn inline(
     } else {
         facts.sources.extend(sensitive.into_iter().filter(|s| s != "env"));
     }
-    files(code, ctx, cwd, out);
+    // A change of directory leaves relative paths judged as outside every root.
+    let elsewhere = Path::new(UNKNOWN_CWD);
+    let cwd = if p.chdir.is_match(code) { elsewhere } else { cwd };
+    files(program, code, ctx, cwd, out);
     processes(program, code, ctx, cwd, out, depth);
 }
 
 /// What inline code deletes and writes.
-fn files(code: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
+fn files(program: &str, code: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
     let p = patterns();
     let unknown_delete = |out: &mut Analysis| {
         out.op(
@@ -405,6 +412,7 @@ fn files(code: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
             None => unknown_write(out),
         }
     }
+    let mut bindings = None;
     for c in p.open.captures_iter(code) {
         // Python `open(path, mode)`, Perl `open(FH, '>', path)` / `open(FH, '>path')`.
         let (path, mode) = if let Some(path) = c.get(1) {
@@ -418,8 +426,18 @@ fn files(code: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
         if !mode.contains(['w', 'a', 'x', '+', '>']) {
             continue;
         }
-        match path {
-            Some(path) => super::write_target(&literal_word(&path), ctx, cwd, out),
+        // Python's `p = 'a.md'; open(p, 'w')`: the paths the name stands for.
+        let named = c.get(6).filter(|_| matches!(program, "python" | "python3"));
+        let paths = path.map(|path| vec![path]).or_else(|| {
+            let known = bindings.get_or_insert_with(|| Bindings::new(code));
+            known.values(named?.as_str().trim())
+        });
+        match paths {
+            Some(paths) => {
+                for path in paths {
+                    super::write_target(&literal_word(&path), ctx, cwd, out);
+                }
+            }
             None => unknown_write(out),
         }
     }

@@ -15,6 +15,21 @@ minor versions may break APIs and every break is listed.
 - `.claude-plugin/marketplace.json`: install both skills in Claude Code with
   `/plugin marketplace add contextosai/ContextOS`.
 
+### Changed
+
+- The coding-agent hook asks less often about inline Python edits. `p = "docs/a.md"`
+  followed by `open(p, "w")` is judged by that path, as `open("docs/a.md", "w")`
+  already was, when the code binds the name only to literals; so is the parameter of a
+  function whose every call passes one. Any other value still asks
+  (`write_unresolved`), and a named path outside the roots or on a protected file is
+  asked about or denied by its own rule.
+
+### Fixed
+
+- Inline code that changes its working directory (`os.chdir`) no longer has its later
+  relative paths judged against the directory the command started in; writes to them
+  ask.
+
 ## 0.1.0-alpha.30 - 2026-12-22
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.30.md) cover the schema migration, the

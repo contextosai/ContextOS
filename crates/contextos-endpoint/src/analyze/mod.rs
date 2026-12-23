@@ -8,6 +8,7 @@
 //! later commands of its pipeline, and the command consuming a substitution, send.
 
 mod admin;
+mod bindings;
 mod cloud;
 mod fs;
 mod git;

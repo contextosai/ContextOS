@@ -511,8 +511,12 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
   and the same fed on standard input) is read by pattern, not executed: literal paths
   given to delete, write, copy and `open(…, "w")` calls are judged as the shell's
   would be, and a literal command given to `os.system`, `subprocess`,
-  `child_process` and their kin is read as a shell line. The same calls on a value
-  built at run time ask (`dynamic_code`, `write_unresolved`, `delete_unresolved`).
+  `child_process` and their kin is read as a shell line. In Python, `open(p, "w")` is
+  judged by every path `p` can be when the code binds `p` only to literals: by
+  assignment, in a loop over a list of them, or as the parameter of a function whose
+  every call passes one. The same calls on any other value ask (`dynamic_code`,
+  `write_unresolved`, `delete_unresolved`), as does a relative path in code that
+  changes its working directory.
   Code that reaches the file system another way (a library, `getattr`, encoded text)
   is not seen: on Linux nothing confines it (see above).
 - Reads of credential files are allowed and their output redacted by default
