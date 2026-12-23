@@ -42,6 +42,7 @@ Key facts for agents working with this repository or a ContextOS deployment:
 
 ## Agent skills
 
+- [Coding agent guard skill](https://github.com/contextosai/ContextOS/blob/main/skills/contextos-guard/SKILL.md): preview what ContextOS would have blocked in past sessions, set it up, explain refusals and tune the policy
 - [Pack authoring skill](https://github.com/contextosai/ContextOS/blob/main/skills/contextos-pack-authoring/SKILL.md): write, test, plan and gate Context Packs
 - [Pack composition reference](https://github.com/contextosai/ContextOS/blob/main/skills/contextos-pack-authoring/reference.md): how the runtime reads rules, and common mistakes
 
