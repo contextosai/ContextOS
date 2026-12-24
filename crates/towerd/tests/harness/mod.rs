@@ -23,6 +23,14 @@ pub const SOURCE: &str = "eu-support";
 
 /// A runtime whose audit chain starts with `entries`, each `(kind, payload, at)`.
 pub async fn runtime(entries: &[(&str, Value, &str)]) -> String {
+    runtime_on(entries, Arc::new(MemoryStore::new()), MemoryLog::new()).await
+}
+
+pub async fn runtime_on<S: contextos_store::DocumentStore + 'static, L: contextos_store::AppendLog + 'static>(
+    entries: &[(&str, Value, &str)],
+    store: Arc<S>,
+    log: L,
+) -> String {
     let config = contextosd::Config::parse(&format!(
         r#"
         [server]
@@ -71,8 +79,8 @@ pub async fn runtime(entries: &[(&str, Value, &str)]) -> String {
     let (pack_ref, loaded) = contextosd::load_pack(&pack).unwrap();
     let state = contextosd::build_state(
         &config,
-        Arc::new(MemoryStore::new()),
-        MemoryLog::new(),
+        store,
+        log,
         AuditSigner::from_seed("rt-audit", [3; 32]),
         HashMap::from([(pack_ref, loaded)]),
         contextosd::runtime::dispatch_setup_from_config(&config).unwrap(),
@@ -99,55 +107,7 @@ pub async fn tower_with_model(
     extra: &str,
     model: Option<Arc<dyn towerd::intel::Model>>,
 ) -> (String, Arc<Tower<MemoryStore, MemoryLog>>) {
-    let config = Config::parse(&format!(
-        r#"
-        [server]
-        listen = "127.0.0.1:0"
-        development = true
-        [journal]
-        signing_seed_env = "UNUSED"
-        key_id = "tower-journal"
-        {extra}
-        [[sources]]
-        id = "{SOURCE}"
-        url = "{runtime}"
-        token_env = "UNUSED"
-        control_token_env = "UNUSED"
-        environment = "production"
-        [[api_keys]]
-        key_sha256 = "{viewer}"
-        principal_id = "ciso"
-        roles = ["viewer"]
-        [[api_keys]]
-        key_sha256 = "{owner}"
-        principal_id = "maya"
-        roles = ["owner"]
-        teams = ["support-ai"]
-        [[api_keys]]
-        key_sha256 = "{risk_a}"
-        principal_id = "risk-a"
-        roles = ["risk"]
-        [[api_keys]]
-        key_sha256 = "{risk_b}"
-        principal_id = "risk-b"
-        roles = ["risk"]
-        [[api_keys]]
-        key_sha256 = "{a}"
-        principal_id = "oncall-a"
-        roles = ["operator"]
-        [[api_keys]]
-        key_sha256 = "{b}"
-        principal_id = "oncall-b"
-        roles = ["operator"]
-        "#,
-        viewer = hash_api_key("viewer"),
-        owner = hash_api_key("owner"),
-        risk_a = hash_api_key("risk-a"),
-        risk_b = hash_api_key("risk-b"),
-        a = hash_api_key("oncall-a"),
-        b = hash_api_key("oncall-b"),
-    ))
-    .unwrap();
+    let config = tower_config(runtime, extra);
     let source = Source::with_tokens(
         config.sources[0].clone(),
         "reader-key".into(),
@@ -215,4 +175,56 @@ pub async fn runtime_revoked(runtime: &str) -> Vec<Value> {
         .unwrap();
     let body: Value = response.json().await.unwrap();
     body["revoked"].as_array().cloned().unwrap_or_default()
+}
+
+pub fn tower_config(runtime: &str, extra: &str) -> Config {
+    Config::parse(&format!(
+        r#"
+        [server]
+        listen = "127.0.0.1:0"
+        development = true
+        [journal]
+        signing_seed_env = "UNUSED"
+        key_id = "tower-journal"
+        {extra}
+        [[sources]]
+        id = "{SOURCE}"
+        url = "{runtime}"
+        token_env = "UNUSED"
+        control_token_env = "UNUSED"
+        environment = "production"
+        [[api_keys]]
+        key_sha256 = "{viewer}"
+        principal_id = "ciso"
+        roles = ["viewer"]
+        [[api_keys]]
+        key_sha256 = "{owner}"
+        principal_id = "maya"
+        roles = ["owner"]
+        teams = ["support-ai"]
+        [[api_keys]]
+        key_sha256 = "{risk_a}"
+        principal_id = "risk-a"
+        roles = ["risk"]
+        [[api_keys]]
+        key_sha256 = "{risk_b}"
+        principal_id = "risk-b"
+        roles = ["risk"]
+        [[api_keys]]
+        key_sha256 = "{a}"
+        principal_id = "oncall-a"
+        roles = ["operator"]
+        [[api_keys]]
+        key_sha256 = "{b}"
+        principal_id = "oncall-b"
+        roles = ["operator"]
+        "#,
+        viewer = hash_api_key("viewer"),
+        owner = hash_api_key("owner"),
+        risk_a = hash_api_key("risk-a"),
+        risk_b = hash_api_key("risk-b"),
+        a = hash_api_key("oncall-a"),
+        b = hash_api_key("oncall-b"),
+    ))
+    .unwrap()
 }

@@ -24,13 +24,18 @@ async fn main() {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
     let (flag, path) = match args.as_slice() {
-        [_, flag, path] if matches!(flag.as_str(), "--config" | "--platform-config" | "--check-platform") => {
+        [_, flag, path]
+            if matches!(
+                flag.as_str(),
+                "--config" | "--platform-config" | "--check-platform" | "--check-sso"
+            ) =>
+        {
             (flag, path)
         }
-        _ => fail("usage: towerd (--config | --platform-config | --check-platform) <path> | --version"),
+        _ => fail("usage: towerd (--config | --platform-config | --check-platform | --check-sso) <path> | --version"),
     };
     let config = Config::load(std::path::Path::new(path)).unwrap_or_else(|e| fail(e));
-    if flag != "--config" {
+    if matches!(flag.as_str(), "--check-platform" | "--platform-config") {
         config.check_platform().unwrap_or_else(|e| fail(e));
         if flag == "--check-platform" {
             println!(
@@ -45,6 +50,19 @@ async fn main() {
         Ok(0) => {}
         Ok(n) => tracing::info!(certificates = n, "trusting private CAs from CONTEXTOS_CA_BUNDLE"),
         Err(e) => fail(e),
+    }
+    if flag == "--check-sso" {
+        let issuer =
+            towerd::sso::Sso::new(config.sso.unwrap_or_else(|| fail("missing [sso]"))).unwrap_or_else(|e| fail(e));
+        issuer
+            .refresh(issuer.http_client())
+            .await
+            .unwrap_or_else(|_| fail("SSO discovery or signing key validation failed"));
+        if !issuer.available() {
+            fail("SSO needs live discovery, authorization and token endpoints");
+        }
+        println!("SSO discovery and signing keys verified. Check group grants through sign-in.");
+        return;
     }
     let signer =
         towerd::signer_from_env(&config.journal.signing_seed_env, &config.journal.key_id).unwrap_or_else(|e| fail(e));
@@ -104,6 +122,7 @@ async fn main() {
                     .and_then(|t| t.with_approval_channels(&|k| std::env::var(k).ok()))
                     .unwrap_or_else(|e| fail(e)),
             );
+            towerd::finding_rows::migrate(&tower).await.unwrap_or_else(|e| fail(e));
             tower.restore_checkpoint().await;
             tower.migrate_endpoint_devices().await;
             tower.spawn_checkpoint_saver();

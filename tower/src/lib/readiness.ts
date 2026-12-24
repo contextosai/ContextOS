@@ -55,7 +55,7 @@ export const guidance: Record<string, [title: string, action: string, to?: strin
   delivery: ["Kill switch delivery", "Check pending revocations and restores.", "/revocations"],
   persistence: ["Durable storage", "Deploy Tower in production mode with PostgreSQL."],
   oversight: ["Independent approval", "Enable two-person restores and agent lifecycle approval."],
-  sso: ["Single sign-on", "Map identity provider groups to Tower roles and team scopes."],
+  sso: ["Single sign-on", "Check issuer discovery, signing keys and group mappings."],
   archive: ["Journal archive", "Configure an archive destination for signed journal segments."],
   alerts: ["Risk notifications", "Configure a risk alert webhook in Tower."],
   control: ["Emergency access", "Review which runtimes need a separate control credential.", "/fleet"],
@@ -63,7 +63,7 @@ export const guidance: Record<string, [title: string, action: string, to?: strin
   ownership: ["Agent ownership", "Declare an owner and team for every agent.", "/agents?filter=undeclared"],
   review: ["Risk review", "Review the current capabilities of each agent.", "/agents?filter=unreviewed"],
   urgent: ["Critical and high findings", "Resolve the highest severity findings first.", "/findings?queue=urgent"],
-  untracked: ["Tracking coverage", "Check after the next sweep, then inspect finding capacity.", "/findings?queue=untracked"],
+  untracked: ["Tracking coverage", "Check the next sweep, store health and pending journal writes.", "/findings?queue=untracked"],
   overdue: ["Overdue findings", "Confirm an owner and incident plan for each missed target.", "/findings?queue=overdue"],
   unassigned: ["Finding ownership", "Assign each open finding to a person.", "/findings?queue=unassigned"],
 };

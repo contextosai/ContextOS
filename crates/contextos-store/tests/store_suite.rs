@@ -356,6 +356,43 @@ async fn listing_semantics<S: DocumentStore>(store: &S, tenant: &str) {
     );
 }
 
+/// Whole documents by id prefix, in pages. Tombstones are included, other tenants and
+/// kinds are not, and `%` and `_` in a prefix match only themselves.
+async fn prefix_semantics<S: DocumentStore>(store: &S, tenant: &str) {
+    let other = format!("{tenant}_other");
+    for (tenant, kind, id) in [
+        (tenant, DocKind::Governance, "pre_/c"),
+        (tenant, DocKind::Governance, "pre_/a"),
+        (tenant, DocKind::Governance, "pre_/b"),
+        (tenant, DocKind::Governance, "preX/d"),
+        (tenant, DocKind::ExposureLink, "pre_/e"),
+        (other.as_str(), DocKind::Governance, "pre_/f"),
+    ] {
+        store
+            .create(&DocKey::new(tenant, kind, id), &json!({"id": id}))
+            .await
+            .unwrap();
+    }
+    let changed = DocKey::new(tenant, DocKind::Governance, "pre_/b");
+    store.compare_and_swap(&changed, 1, &json!({"n": 2})).await.unwrap();
+    let mut seen = Vec::new();
+    let mut after: Option<String> = None;
+    loop {
+        let page = store
+            .page_by_prefix(tenant, DocKind::Governance, "pre_/", after.as_deref(), 2)
+            .await
+            .unwrap();
+        assert!(page.len() <= 2);
+        let Some((last, _)) = page.last().cloned() else { break };
+        seen.extend(page);
+        after = Some(last);
+    }
+    let ids: Vec<_> = seen.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["pre_/a", "pre_/b", "pre_/c"]);
+    assert_eq!(Some(&seen[1].1), store.get(&changed).await.unwrap().as_ref());
+    assert_eq!(seen[1].1.revision, 2);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn memory_store_suite() {
     append_log_semantics(&MemoryLog::new(), "tenant_a").await;
@@ -364,6 +401,7 @@ async fn memory_store_suite() {
     basic_semantics(store.as_ref(), "tenant_a").await;
     expiry_semantics(store.as_ref(), "tenant_a").await;
     listing_semantics(store.as_ref(), "tenant_a").await;
+    prefix_semantics(store.as_ref(), "tenant_a").await;
     concurrent_budget_is_conserved(store.clone(), "tenant_a").await;
     concurrent_claims_admit_one(store, "tenant_a").await;
 }
@@ -385,6 +423,7 @@ async fn postgres_store_suite() {
     basic_semantics(&store, &tenant).await;
     expiry_semantics(&store, &tenant).await;
     listing_semantics(&store, &tenant).await;
+    prefix_semantics(&store, &tenant).await;
     append_log_semantics(&store, &tenant).await;
     trim_semantics(&store, &format!("{tenant}_trim")).await;
     // Outside a trim, rows cannot be deleted.

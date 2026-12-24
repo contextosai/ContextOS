@@ -127,24 +127,23 @@ async fn rollout_report_binds_exact_bytes_and_a_cold_or_lagging_fleet_is_blocked
     assert_eq!(exports[0]["payload"]["report_digest"], digest);
     assert_eq!(exports[0]["payload"]["by"], "ciso");
     towerd::finding_ledger::sweep(&tower).await.unwrap();
-    let mut ledger = tower.records.load(towerd::finding_ledger::COLLECTION).await.unwrap();
-    for row in ledger.as_object_mut().unwrap().values_mut() {
-        row["first_seen"] = json!("2000-01-01T00:00:00Z");
+    let ledger = towerd::finding_rows::load(&tower).await.unwrap();
+    for id in ledger.as_object().unwrap().keys() {
+        tower
+            .records
+            .change(
+                &towerd::finding_rows::collection(id),
+                "seed",
+                Value::Null,
+                "2026-10-21T10:00:00Z",
+                |items| {
+                    items[id]["first_seen"] = json!("2000-01-01T00:00:00Z");
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
     }
-    tower
-        .records
-        .change(
-            towerd::finding_ledger::COLLECTION,
-            "seed",
-            Value::Null,
-            "2026-10-21T10:00:00Z",
-            |items| {
-                *items = ledger.clone();
-                Ok(())
-            },
-        )
-        .await
-        .unwrap();
     let (_, snapshot) = call(&base, "GET", "/api/readiness", "viewer", None).await;
     assert_eq!(snapshot["findings"]["overdue"], snapshot["findings"]["open"]);
     let (_, metrics) = call(&base, "GET", "/metrics", "", None).await;
@@ -196,7 +195,7 @@ async fn postgres_replicas_preserve_an_assignment_across_a_cold_restart() {
     };
     let (a, first, server_a) = replica().await;
     assert!(
-        first.records.load(finding_ledger::COLLECTION).await.unwrap().is_null(),
+        towerd::finding_rows::load(&first).await.unwrap() == json!({}),
         "use a fresh disposable database"
     );
     assert!(finding_ledger::sweep(&first).await.unwrap() > 0);
@@ -258,7 +257,7 @@ async fn a_team_can_clear_a_finding_after_review_and_verified_collection_resumes
     )
     .await;
     let id = "undeclared_agent:tenant_acme_prod/agt_lookup";
-    let tracked = || async { t.records.load(finding_ledger::COLLECTION).await.unwrap()[id]["status"].clone() };
+    let tracked = || async { towerd::finding_rows::load(&t).await.unwrap()[id]["status"].clone() };
     finding_ledger::sweep(&t).await.unwrap();
     assert_eq!(tracked().await, "open");
     let path = "/api/agents/tenant_acme_prod%2Fagt_lookup";
@@ -317,4 +316,78 @@ async fn a_team_can_clear_a_finding_after_review_and_verified_collection_resumes
     assert_eq!(team["status"], "ready", "{team}");
     let (_, org) = call(&base, "GET", "/api/readiness", "viewer", None).await;
     assert_eq!(org["status"], "blocked", "development Tower is still blocked");
+}
+
+#[tokio::test]
+async fn legacy_cutover_resumes_and_recovers_a_crashed_publisher_across_pages() {
+    use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore};
+    use towerd::{finding_ledger, finding_rows};
+    let (_, t) = setup().await;
+    let store = t.records.store();
+    let key = |id: &str| DocKey::new("tower", DocKind::Governance, id);
+    let rows: serde_json::Map<_,_> = (0..2_000).map(|i| (format!("legacy-{i}"),json!({
+        "status":"open","owner":"maya","version":format!("v-{i}"),"severity":"high","first_seen":"2026-01-01T00:00:00Z"
+    }))).collect();
+    store
+        .create(
+            &key(finding_ledger::COLLECTION),
+            &json!({"items":rows,"seq":35,"pending":[]}),
+        )
+        .await
+        .unwrap();
+    let copied = key(&finding_rows::collection("legacy-7"));
+    store
+        .create(
+            &copied,
+            &json!({"items":{"legacy-7":rows["legacy-7"]},"seq":0,"pending":[]}),
+        )
+        .await
+        .unwrap();
+    let (a, b) = tokio::join!(finding_rows::migrate(&t), finding_rows::migrate(&t));
+    assert_eq!(a.unwrap() + b.unwrap(), 2_000);
+    assert_eq!(finding_rows::migrate(&t).await.unwrap(), 0);
+    assert_eq!(finding_rows::load(&t).await.unwrap(), Value::Object(rows));
+    let before = t.records.journal().log().head("tower").await.unwrap().unwrap().sequence;
+    assert_eq!(before, 1);
+    assert!(finding_ledger::sweep(&t).await.unwrap() > 0);
+    let ledger = finding_rows::load(&t).await.unwrap();
+    assert!(ledger.as_object().unwrap().len() > 2_000);
+    let mut row = store.get(&copied).await.unwrap().unwrap();
+    row.body["pending"] = json!([{"change_id":"pending","kind":"test_recovery",
+        "payload":{"change_id":"pending"},"claimed_until":0,"after":before,"at":"2026-01-01T00:00:00Z"}]);
+    store.compare_and_swap(&copied, row.revision, &row.body).await.unwrap();
+    let head = t.records.journal().log().head("tower").await.unwrap().unwrap().sequence;
+    finding_rows::recover(&t).await.unwrap();
+    finding_rows::recover(&t).await.unwrap();
+    assert_eq!(
+        t.records.journal().log().head("tower").await.unwrap().unwrap().sequence,
+        head + 1
+    );
+    assert_eq!(store.get(&copied).await.unwrap().unwrap().body["pending"], json!([]));
+}
+
+#[tokio::test]
+async fn divergent_legacy_ownership_blocks_migration() {
+    use contextos_store::{DocKey, DocKind, DocumentStore};
+    use towerd::{finding_ledger, finding_rows};
+    let (_, t) = setup().await;
+    for (collection, owner) in [
+        (finding_ledger::COLLECTION.to_owned(), "maya"),
+        (finding_rows::collection("f"), "sam"),
+    ] {
+        t.records
+            .store()
+            .create(
+                &DocKey::new("tower", DocKind::Governance, collection),
+                &json!({"items":{"f":{"owner":owner,"status":"open"}},"seq":0}),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(finding_rows::migrate(&t).await.is_err());
+    assert_eq!(
+        t.records.load(finding_ledger::COLLECTION).await.unwrap()["f"]["owner"],
+        "maya"
+    );
+    assert_eq!(finding_rows::load(&t).await.unwrap()["f"]["owner"], "sam");
 }

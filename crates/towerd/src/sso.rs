@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use crate::api::Caller;
 use crate::config::ROLES;
+use crate::sso_validation::{compatible, endpoint, signing_keys, valid_claims};
 
 /// Largest document read from the identity provider (metadata, key set, token response).
 pub(crate) const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
@@ -106,11 +107,19 @@ fn default_scopes() -> Vec<String> {
 
 impl SsoConfig {
     pub fn validate(&self, development: bool) -> Result<(), String> {
-        let https = |url: &str| url.starts_with("https://") || (development && url.starts_with("http://"));
+        let https = |url: &str| endpoint(url, development);
         if !https(&self.issuer) || self.jwks_url.as_deref().is_some_and(|u| !https(u)) {
             return Err("[sso] issuer and jwks_url must be HTTPS (HTTP only with server.development)".into());
         }
-        if self.client_id.is_empty() {
+        if !self.scopes.iter().any(|s| s == "openid")
+            || self.issuer.contains('?')
+            || [&self.groups_claim, &self.principal_claim]
+                .iter()
+                .any(|path| path.split('.').any(|p| p.trim().is_empty()))
+        {
+            return Err("[sso] specify openid, valid claim paths and an issuer without a query".into());
+        }
+        if self.client_id.trim().is_empty() {
             return Err("[sso] client_id is required".into());
         }
         if !https(&self.redirect_uri) {
@@ -158,6 +167,7 @@ struct State {
     token_endpoint: Option<String>,
     jwks_url: Option<String>,
     last_fetch: Option<Instant>,
+    discovery_ok: bool,
 }
 
 /// Verifies ID tokens for one issuer.
@@ -186,8 +196,7 @@ fn path<'a>(claims: &'a Value, dotted: &str) -> &'a Value {
 /// Holds the endpoints an issuer's metadata names to the issuer's own transport:
 /// HTTPS, unless the issuer itself is plain HTTP (allowed only in development).
 fn discovered_endpoints_secure(issuer: &str, metadata: &Value) -> Result<(), String> {
-    let secure =
-        |url: &str| url.starts_with("https://") || (issuer.starts_with("http://") && url.starts_with("http://"));
+    let secure = |url: &str| endpoint(url, issuer.starts_with("http://"));
     for field in ["authorization_endpoint", "token_endpoint", "jwks_uri"] {
         if metadata[field].as_str().is_some_and(|u| !secure(u)) {
             return Err(format!("{issuer}: metadata {field} is not HTTPS"));
@@ -229,6 +238,20 @@ impl Sso {
             s.keys = Some(keys);
             s.last_fetch = Some(Instant::now());
         }
+    }
+
+    fn fresh(&self, state: &State) -> bool {
+        state.last_fetch.is_some_and(|at| {
+            at.elapsed() <= Duration::from_secs(self.config.refresh_seconds.max(60).saturating_mul(2))
+        })
+    }
+
+    /// Last discovery and key fetch succeeded together. This does not vouch
+    /// for the issuer's user or group configuration.
+    pub fn available(&self) -> bool {
+        self.state.read().is_ok_and(|s| {
+            s.discovery_ok && self.fresh(&s) && s.authorization_endpoint.is_some() && s.token_endpoint.is_some()
+        })
     }
 
     /// What the UI needs to start a sign-in, or `None` before the metadata is known.
@@ -274,6 +297,9 @@ impl Sso {
             if jwk.is_none() {
                 self.refresh_wanted.store(true, std::sync::atomic::Ordering::Relaxed);
             }
+            if !self.fresh(&state) || !compatible(jwk.as_ref()?, header.alg) {
+                return None;
+            }
             DecodingKey::from_jwk(&jwk?).ok()?
         };
         let mut validation = Validation::new(header.alg);
@@ -283,6 +309,9 @@ impl Sso {
         validation.validate_nbf = true;
         validation.set_required_spec_claims(&["exp", "iss", "aud"]);
         let claims = jsonwebtoken::decode::<Value>(token, &key, &validation).ok()?.claims;
+        if !valid_claims(&claims, &self.config.client_id, self.config.leeway_seconds) {
+            return None;
+        }
         if nonce.is_some_and(|n| claims["nonce"].as_str() != Some(n)) {
             return None;
         }
@@ -349,6 +378,9 @@ impl Sso {
             .await
             .and_then(reqwest::Response::error_for_status)
             .map_err(|e| format!("{url}: {e}"))?;
+        if !response.status().is_success() {
+            return Err("unexpected issuer response".into());
+        }
         if response.content_length().is_some_and(|n| n > MAX_DOCUMENT_BYTES as u64) {
             return Err(format!("{url}: larger than {MAX_DOCUMENT_BYTES} bytes"));
         }
@@ -364,19 +396,30 @@ impl Sso {
 
     /// Fetches the metadata (if needed) and the key set once.
     pub async fn refresh(&self, client: &reqwest::Client) -> Result<(), String> {
+        let result = self.discover(client).await;
+        if result.is_err()
+            && let Ok(mut state) = self.state.write()
+        {
+            state.discovery_ok = false;
+        }
+        result
+    }
+
+    async fn discover(&self, client: &reqwest::Client) -> Result<(), String> {
         let issuer = self.config.issuer.trim_end_matches('/');
         let metadata = Self::fetch(client, &format!("{issuer}/.well-known/openid-configuration")).await;
         let mut jwks_url = self.config.jwks_url.clone();
+        let mut endpoints = None;
         match &metadata {
             Ok(m) => {
                 if m["issuer"].as_str() != Some(self.config.issuer.as_str()) {
                     return Err(format!("{issuer}: metadata names another issuer"));
                 }
                 discovered_endpoints_secure(&self.config.issuer, m)?;
-                if let Ok(mut s) = self.state.write() {
-                    s.authorization_endpoint = m["authorization_endpoint"].as_str().map(str::to_owned);
-                    s.token_endpoint = m["token_endpoint"].as_str().map(str::to_owned);
-                }
+                endpoints = Some((
+                    m["authorization_endpoint"].as_str().map(str::to_owned),
+                    m["token_endpoint"].as_str().map(str::to_owned),
+                ));
                 jwks_url = jwks_url.or_else(|| m["jwks_uri"].as_str().map(str::to_owned));
             }
             Err(e) if jwks_url.is_none() => return Err(e.clone()),
@@ -385,7 +428,11 @@ impl Sso {
         let url = jwks_url.ok_or("no jwks_uri in the issuer's metadata")?;
         let keys: JwkSet =
             serde_json::from_value(Self::fetch(client, &url).await?).map_err(|e| format!("{url}: {e}"))?;
-        if let Ok(mut s) = self.state.write() {
+        let keys = signing_keys(keys, &self.config.algorithms)?;
+        {
+            let mut s = self.state.write().map_err(|_| "issuer state unavailable")?;
+            s.discovery_ok = endpoints.is_some();
+            (s.authorization_endpoint, s.token_endpoint) = endpoints.unwrap_or_default();
             s.keys = Some(keys);
             s.jwks_url = Some(url);
             s.last_fetch = Some(Instant::now());

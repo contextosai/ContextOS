@@ -2,7 +2,7 @@
 //! it, and when it cleared.
 //!
 //! Findings are computed from the fleet, declarations, reviews, guardrails and waivers
-//! whenever they are read. Every minute Tower compares them with the `agent_findings`
+//! whenever they are read. Every minute Tower compares them with the per-finding
 //! collection and records each change in its signed journal:
 //!
 //! - `agent_finding_opened`: a finding appeared;
@@ -27,16 +27,14 @@ use contextos_store::{AppendLog, DocumentStore};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::Tower;
 use crate::api::{ApiResult, Shared, body, caller_any, ok};
 use crate::collector::wall_clock;
 use crate::governance::{Finding, SEVERITIES};
 use crate::records::{RecordError, new_id, object};
+use crate::{Tower, finding_rows};
 
 pub const COLLECTION: &str = "agent_findings";
 const TICK: Duration = Duration::from_secs(60);
-/// Findings tracked at most; the oldest resolved ones make room.
-pub(crate) const MAX_TRACKED: usize = 2_000;
 const KEEP_RESOLVED_DAYS: u64 = 30;
 
 /// One change to record.
@@ -128,37 +126,12 @@ pub fn transitions(ledger: &Map<String, Value>, current: &[Finding], now: &str) 
     out
 }
 
-/// Removes resolved findings past retention, then the oldest resolved ones while the
-/// collection is full.
-fn prune(items: &mut Map<String, Value>, now_unix: u64) {
-    let cutoff = now_unix.saturating_sub(KEEP_RESOLVED_DAYS * 86_400);
-    items.retain(|_, v| {
-        v["status"] != "resolved"
-            || v["resolved_at"]
-                .as_str()
-                .and_then(|at| contextos_contract::validation::elapsed_millis("1970-01-01T00:00:00Z", at))
-                .map(|ms| ms / 1000)
-                .is_none_or(|at| at >= cutoff)
-    });
-    while items.len() >= MAX_TRACKED {
-        let oldest = items
-            .iter()
-            .filter(|(_, v)| v["status"] == "resolved")
-            .min_by(|a, b| a.1["resolved_at"].as_str().cmp(&b.1["resolved_at"].as_str()))
-            .map(|(id, _)| id.clone());
-        match oldest {
-            Some(id) => {
-                items.remove(&id);
-            }
-            None => break,
-        }
-    }
-}
-
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+fn expired(row: &Value, now: &str) -> bool {
+    row["status"] == "resolved"
+        && row["resolved_at"]
+            .as_str()
+            .and_then(|at| contextos_contract::validation::elapsed_millis(at, now))
+            .is_some_and(|age| age >= KEEP_RESOLVED_DAYS * 86_400_000)
 }
 
 // The signed payload and stored row must describe the same owner. Comparing
@@ -175,20 +148,23 @@ async fn record<S: DocumentStore, L: AppendLog>(
     payload["category"] = change.entry["rule"].clone();
     tower
         .records
-        .change(COLLECTION, change.kind, payload, now, |items| {
-            let items = object(items);
-            if items.get(&change.id) != before {
-                return Err(RecordError::Conflict("the finding changed"));
-            }
-            if change.from.is_none() {
-                prune(items, unix_now());
-                if items.len() >= MAX_TRACKED {
-                    return Err(RecordError::Conflict("too many open findings are tracked"));
+        .change(
+            &finding_rows::collection(&change.id),
+            change.kind,
+            payload,
+            now,
+            |items| {
+                let items = object(items);
+                if items.get(&change.id) != before {
+                    return Err(RecordError::Conflict("the finding changed"));
                 }
-            }
-            items.insert(change.id.clone(), change.entry.clone());
-            Ok(change.entry.clone())
-        })
+                if !items.is_empty() && !items.contains_key(&change.id) {
+                    return Err(RecordError::Conflict("finding key mismatch"));
+                }
+                items.insert(change.id.clone(), change.entry.clone());
+                Ok(change.entry.clone())
+            },
+        )
         .await
 }
 
@@ -198,7 +174,7 @@ where
     S: DocumentStore + 'static,
     L: AppendLog + 'static,
 {
-    let mut ledger = tower.records.load(COLLECTION).await.map_err(|e| e.to_string())?;
+    let mut ledger = finding_rows::load(tower).await.map_err(|e| e.to_string())?;
     // A cold replica has an empty fleet until its collectors catch up. Absence
     // there cannot clear another replica's findings. Check before the snapshot.
     let complete = crate::ops::readiness::can_clear(tower).await;
@@ -208,20 +184,40 @@ where
     let now = &snapshot.now;
     let mut recorded = 0;
     let changes = transitions(object(&mut ledger), &snapshot.findings, now);
-    let mut full = false;
+
     for change in changes {
-        if (!complete && change.entry["resolution"] == "cleared") || (full && change.from.is_none()) {
+        if !complete && change.entry["resolution"] == "cleared" {
             continue;
         }
         let before = ledger.get(&change.id);
         match record(tower, change, before, now).await {
             Ok(_) | Err(RecordError::JournalPending) => recorded += 1,
             Err(RecordError::Conflict("the finding changed")) => {}
-            Err(RecordError::Conflict("too many open findings are tracked")) => {
-                // Still process resolutions so space can be reclaimed on the next pass.
-                full = true;
-                tracing::warn!("finding ledger at capacity");
-            }
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    // Drop expired personal data, preserving the row sequence and refusing
+    // to expire a finding that a concurrent writer has reopened.
+    for (id, row) in object(&mut ledger).iter().filter(|(_, row)| expired(row, now)) {
+        let result = tower
+            .records
+            .change(
+                &finding_rows::collection(id),
+                "agent_finding_expired",
+                json!({"id":id}),
+                now,
+                |items| {
+                    if items.get(id) != Some(row) {
+                        return Err(RecordError::Conflict("finding changed"));
+                    }
+                    object(items).remove(id);
+                    Ok(())
+                },
+            )
+            .await;
+        match result {
+            Ok(()) | Err(RecordError::JournalPending) => recorded += 1,
+            Err(RecordError::Conflict("finding changed")) => {}
             Err(e) => return Err(e.to_string()),
         }
     }
@@ -291,8 +287,7 @@ where
         return Err(RecordError::Invalid("reason is 1 to 2048 bytes".into()).into());
     }
     let now = wall_clock();
-    let ledger = t.records.load(COLLECTION).await?;
-    let before = &ledger[&id];
+    let before = &finding_rows::get(&t, &id).await?;
     if request
         .expected_version
         .as_deref()
@@ -308,22 +303,28 @@ where
     }
     let mut expected = before.clone();
     if let Some(change) = transitions(&one, std::slice::from_ref(current), &now).pop() {
-        expected = record(&t, change, ledger.get(&id), &now).await?;
+        expected = record(&t, change, one.get(&id), &now).await?;
     }
     let next = new_id();
     let payload = json!({"id": id, "owner": owner, "assigned_by": c.principal_id,
         "previous_owner": expected["owner"], "reason": request.reason, "version": next});
     let entry = t
         .records
-        .change(COLLECTION, "agent_finding_assigned", payload, &now, |items| {
-            let finding = object(items).get_mut(&id).ok_or(RecordError::NotFound)?;
-            if finding != &expected || finding["status"] != "open" {
-                return Err(RecordError::Conflict("the finding changed, refresh before assigning"));
-            }
-            finding["owner"] = json!(owner);
-            finding["version"] = json!(next);
-            Ok(finding.clone())
-        })
+        .change(
+            &finding_rows::collection(&id),
+            "agent_finding_assigned",
+            payload,
+            &now,
+            |items| {
+                let finding = object(items).get_mut(&id).ok_or(RecordError::NotFound)?;
+                if finding != &expected || finding["status"] != "open" {
+                    return Err(RecordError::Conflict("the finding changed, refresh before assigning"));
+                }
+                finding["owner"] = json!(owner);
+                finding["version"] = json!(next);
+                Ok(finding.clone())
+            },
+        )
         .await?;
     ok(json!({"id": id, "finding": entry}))
 }
@@ -389,15 +390,10 @@ mod tests {
     }
 
     #[test]
-    fn old_resolved_findings_make_room() {
-        let mut items = Map::new();
-        items.insert(
-            "old".into(),
-            json!({"status": "resolved", "resolved_at": "2020-01-01T00:00:00Z"}),
-        );
-        items.insert("open".into(), json!({"status": "open"}));
-        prune(&mut items, unix_now());
-        assert!(!items.contains_key("old"));
-        assert!(items.contains_key("open"));
+    fn only_resolved_findings_expire_after_thirty_days() {
+        let row = json!({"status":"resolved","resolved_at":"2026-01-01T00:00:00Z"});
+        assert!(!expired(&row, "2026-01-30T23:59:59Z"));
+        assert!(expired(&row, "2026-01-31T00:00:00Z"));
+        assert!(!expired(&json!({"status":"open"}), "2026-02-01T00:00:00Z"));
     }
 }

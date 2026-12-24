@@ -32,10 +32,10 @@ tests:
         values: '3x20'
       - series: 'towerd_findings_overdue{pod="b",job="tower"}'
         values: '3x20'
-      - series: 'towerd_findings_open{pod="a",job="tower"}'
-        values: '1800x20'
-      - series: 'towerd_findings_capacity{pod="a",job="tower"}'
-        values: '2000x20'
+      - series: 'towerd_findings_pending_journal{pod="a",job="tower"}'
+        values: '2x20'
+      - series: 'towerd_findings_pending_journal{pod="b",job="tower"}'
+        values: '2x20'
     alert_rule_test:
       - eval_time: 9m
         alertname: TowerRemediationOverdue
@@ -54,10 +54,13 @@ tests:
             exp_annotations:
               summary: Tower cannot confirm current runtime evidence.
               description: Check the Runtimes page for stale collectors, chain verification errors or paused sources. Check the Tower store if metrics are unavailable.
-      - eval_time: 6m
-        alertname: TowerFindingCapacity
+      - eval_time: 9m
+        alertname: TowerFindingJournalPending
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: TowerFindingJournalPending
         exp_alerts:
           - exp_labels: { job: tower, severity: warning }
             exp_annotations:
-              summary: Tower is approaching its open finding limit.
-              description: Clear verified issues and check the Untracked queue before adding more agents.
+              summary: Finding changes are waiting for their journal entries.
+              description: Check the Tower store and logs for journal errors. The changes are saved, and each finding accepts no further change until its entry is written.

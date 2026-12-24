@@ -397,6 +397,36 @@ impl DocumentStore for PostgresStore {
             .collect())
     }
 
+    async fn page_by_prefix(
+        &self,
+        tenant: &str,
+        kind: crate::DocKind,
+        prefix: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<(String, Versioned)>, StoreError> {
+        // Keep the cursor comparison and ordering in the database's collation.
+        // A single round trip per page, with the same integrity checks as get.
+        let rows = read(|| {
+            sqlx::query(
+                "SELECT id, revision, body, digest FROM contextos_documents
+             WHERE tenant_id = $1 AND kind = $2 AND starts_with(id, $3)
+               AND ($4::text IS NULL OR id > $4)
+             ORDER BY id LIMIT $5",
+            )
+            .bind(tenant)
+            .bind(kind.as_str())
+            .bind(prefix)
+            .bind(after)
+            .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+            .fetch_all(&self.pool)
+        })
+        .await?;
+        rows.iter()
+            .map(|r| Ok((r.get(0), decode(revision_of(r.get::<i64, _>(1))?, r.get(2), r.get(3))?)))
+            .collect()
+    }
+
     async fn list(
         &self,
         tenant_id: &str,

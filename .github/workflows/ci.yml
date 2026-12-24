@@ -168,6 +168,19 @@ jobs:
         env:
           CONTEXTOS_BENCH_DATABASE_URL: ${{ env.CONTEXTOS_TEST_DATABASE_URL }}
         run: cargo bench -p contextos-gateway --bench dispatch -- --warm-up-time 1 --measurement-time 3 postgres
+  # Tower with more findings than the old 2,000 limit: concurrent load on two replicas,
+  # then recovery from backups after the database server is destroyed. The latency limit
+  # is loose for a shared runner and catches only a large regression.
+  platform:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Load and recovery drill
+        run: python3 examples/platform/drill.py --release --p95-ms 5000
+      - name: Sign-in through a real identity provider
+        run: cargo build -q -p towerd && python3 examples/platform/sso.py
   bindings:
     runs-on: ubuntu-24.04
     steps:
