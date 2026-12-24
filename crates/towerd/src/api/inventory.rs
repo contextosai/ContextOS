@@ -261,7 +261,7 @@ pub(super) async fn findings<S: DocumentStore, L: AppendLog>(
         return Err(ApiError::bad("unknown findings queue"));
     }
     let (snap, _) = tenant_scope::snapshot(&t, &c).await?;
-    let ledger = t.records.load(crate::finding_ledger::COLLECTION).await?;
+    let ledger = crate::finding_rows::load(&t).await?;
     let targets = &t.config.governance.finding_target_hours;
     let teams = crate::remediation::teams(&snap.views);
     let mut summary = crate::remediation::Summary::default();

@@ -335,8 +335,11 @@ pub fn requirement(agent: &AgentActivity, caps: &[Capability], declared_contexts
     }
 }
 
-fn registry() -> Value {
-    serde_json::to_value(&*STANDARD_PROFILE_REGISTRY).unwrap_or(Value::Null)
+fn registry() -> &'static Value {
+    // Read for every agent in every fleet view, so it is converted only once.
+    static REGISTRY: std::sync::LazyLock<Value> =
+        std::sync::LazyLock::new(|| serde_json::to_value(&*STANDARD_PROFILE_REGISTRY).unwrap_or(Value::Null));
+    &REGISTRY
 }
 
 /// Mandatory controls of a profile and everything it includes.

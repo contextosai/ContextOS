@@ -127,6 +127,15 @@ alpha.31 release image predates these changes.
    kubectl -n contextos rollout status deployment/platform-contextosd-tower
    ```
 
+Check the identity provider from a host with the deployment's network path and
+CA bundle. `--check-sso` fetches discovery and the signing keys once and exits.
+It does not need the other secrets and cannot see who belongs to which group,
+so follow it with a sign-in by one person from each group.
+
+```sh
+towerd --check-sso towerd.toml
+```
+
 The static preflight checks configuration without contacting services or
 reading credentials. The chart runs the same check through
 `towerd --platform-config` before startup. It requires production mode,
@@ -212,13 +221,15 @@ shared counts. Also monitor scraper availability.
 | Alert | Response |
 |---|---|
 | `TowerEvidenceIncomplete` | Check source health, collector errors and store access. Reverify any broken chain. |
-| `TowerFindingCapacity` | At 90% of 2,000 tracked open findings, resolve issues before adding agents. Resolved rows yield space first. Check Untracked for gaps. |
+| `TowerFindingJournalPending` | Check store health and Tower's logs. The changes are saved. Recovery writes their journal entries once the store accepts them. |
 | `TowerRemediationOverdue` | Review the Overdue queue, confirm ownership and link an incident when needed. |
 | `TowerKillSwitchUndelivered` | Inspect pending delivery and confirm each affected runtime's actual state. |
 
-The ledger is a bounded shared document. Each update rewrites it. Load-test
-the expected change rate before increasing fleet size. A future partitioned
-ledger needs migration, journal recovery and cross-replica tests.
+Each finding is its own record, so there is no fixed limit on how many are
+tracked and assignments to different findings do not contend. A resolved
+finding's details are removed after 30 days. Lists, readiness and metrics still
+read every finding, so their cost grows with the fleet. Measure it with the
+drill below before a large expansion.
 
 ## Recovery and rollback
 
@@ -229,9 +240,59 @@ audit heads against independently retained evidence. Exercise a rolling
 restart, an assignment from a second replica and recovery of a pending action.
 Never resend an uncertain provider action to test recovery.
 
+### Upgrade from a shared findings document
+
+Tower up to alpha.31 kept all findings in one document. The first start of a
+newer version moves them into separate records, keeps owners and detection
+times, and journals `agent_findings_migrated`. **Stop every older replica
+first.** One left running would write to the old document again, and the next
+start would refuse to choose between two versions of a finding.
+
+1. Back up the Tower database.
+2. Scale the old deployment to zero and wait for its pods to exit.
+3. Deploy the new version. Replicas may start together.
+4. Confirm one `agent_findings_migrated` journal entry whose `count` matches
+   the findings tracked before.
+
+If startup reports `different finding versions during migration`, an older
+replica wrote after the move. Both versions stay in the store. Stop
+it, restore the backup and start again from step 3. Changes made since the
+backup must be entered again.
+
+### Rehearse load and recovery
+
+Two drills run against disposable local containers. They need Docker, and
+the load drill also needs a Rust toolchain. Neither accepts an address, so
+they cannot touch an existing deployment.
+
+```sh
+cargo build -p towerd && python3 examples/platform/sso.py
+python3 examples/platform/drill.py --release --report drill.json
+```
+
+The first signs five people in through a real Keycloak using the group mappings
+in [the two-team configuration](../deploy/towerd.platform.toml). Three get
+their role and sources. One in conflicting groups and one in none are refused,
+and a used authorization code is refused.
+
+The second seeds a gateway and Tower with 2,500 findings, sends concurrent
+reads and assignments to two Tower replicas and fails on any error or a 95th
+percentile above `--p95-ms`. It then backs up both databases, destroys the
+server and restores into an empty one. A new process must verify both signed
+chains to the same heads, find the same findings, case and queued revocation,
+and continue writing. The report has latency percentiles, throughput and the
+backup and restore times.
+
+| The drills show | Your site must still show |
+|---|---|
+| Sign-in and scope rules work with an OpenID Connect provider | Your provider's claims, group membership changes and offboarding |
+| Restored backups verify and accept new writes | Backup schedule, retention, off-site copies and data lost since the last backup |
+| Latency and recovery time on the machine that ran them | Both, on your database, network and fleet size, against your objectives |
+
 For an application rollback, select the previous tested release in
 `helm history` and roll back only after checking database and configuration
-compatibility. Prior binaries cannot read new governance settings, and a
-large findings ledger can exceed their write limit. Keep verified backups
-and use a compatible forward fix in that case. Recheck evidence continuity
+compatibility. Prior binaries cannot read new governance settings. They
+also look for findings in the old shared document, which is empty after the
+upgrade, so they would show no owners and restart every deadline. Restore the
+pre-upgrade backup before running one, or use a compatible forward fix. Recheck evidence continuity
 and pending approvals, revocations and findings before resuming expansion.

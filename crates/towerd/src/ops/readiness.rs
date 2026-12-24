@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::api::{ApiError, ApiResult, Caller, Shared, caller, ok};
 use crate::config::StoreConfig;
 use crate::remediation::{Summary, teams};
-use crate::{Tower, finding_ledger, revocation_outbox, tenant_scope};
+use crate::{Tower, finding_rows, revocation_outbox, tenant_scope};
 
 pub fn routes<S: DocumentStore + 'static, L: AppendLog + 'static>() -> Router<Shared<S, L>> {
     Router::new()
@@ -110,9 +110,21 @@ pub(crate) async fn metrics<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>) -> 
     let mut gauge = |name: &str, value: usize| {
         let _ = writeln!(text, "# TYPE towerd_{name} gauge\ntowerd_{name} {value}");
     };
-    let (Ok(sources), Ok(ledger)) = (
+    if let Some(sso) = &t.sso {
+        gauge("sso_available", usize::from(sso.available()));
+    }
+    let mut summary = Summary::default();
+    let now = crate::collector::wall_clock();
+    let (Ok(sources), Ok(pending)) = (
         super::sources::rows(t, false).await,
-        t.records.load(finding_ledger::COLLECTION).await,
+        finding_rows::visit(t, false, |_, row| {
+            if row["status"] == "open" {
+                let severity = row["severity"].as_str().unwrap_or_default();
+                let deadline = t.config.governance.finding_target_hours.deadline(severity, row, &now);
+                summary.count(severity, row["owner"].as_str(), deadline.as_ref());
+            }
+        })
+        .await,
     ) else {
         gauge("governance_metrics_available", 0);
         return text;
@@ -123,29 +135,17 @@ pub(crate) async fn metrics<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>) -> 
         "sources_without_current_evidence",
         sources.iter().filter(|row| !current(row)).count(),
     );
-    let mut summary = Summary::default();
-    let now = crate::collector::wall_clock();
-    for row in ledger
-        .as_object()
-        .into_iter()
-        .flat_map(|m| m.values())
-        .filter(|r| r["status"] == "open")
-    {
-        let severity = row["severity"].as_str().unwrap_or_default();
-        let deadline = t.config.governance.finding_target_hours.deadline(severity, row, &now);
-        summary.count(severity, row["owner"].as_str(), deadline.as_ref());
-    }
+    gauge("findings_pending_journal", pending);
     gauge("findings_open", summary.open);
     gauge("findings_unassigned", summary.unassigned);
     gauge("findings_overdue", summary.overdue);
-    gauge("findings_capacity", finding_ledger::MAX_TRACKED);
     text
 }
 
 async fn assess<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>, c: &Caller) -> Result<Value, ApiError> {
     let (snap, visible) = tenant_scope::snapshot(t, c).await?;
     let organisation = visible.is_everything();
-    let ledger = t.records.load(finding_ledger::COLLECTION).await?;
+    let ledger = finding_rows::load(t).await?;
     let targets = &t.config.governance.finding_target_hours;
     let mut checks = Checks::default();
     let mut sources = Vec::new();
@@ -222,7 +222,11 @@ async fn assess<S: DocumentStore, L: AppendLog>(t: &Tower<S, L>, c: &Caller) -> 
             usize::from(!g.two_person_restore) + usize::from(!g.lifecycle_approval),
             true,
         );
-        checks.check("sso", usize::from(t.config.sso.is_none()), false);
+        checks.check(
+            "sso",
+            usize::from(t.sso.as_ref().is_none_or(|s| !s.available())),
+            t.sso.is_some(),
+        );
         checks.check("archive", usize::from(t.config.journal_archive.is_none()), false);
         checks.check("alerts", usize::from(t.config.endpoints.alerts.is_empty()), false);
     }

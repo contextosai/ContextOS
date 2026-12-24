@@ -12,7 +12,12 @@ minor versions may break APIs and every break is listed.
 - Tower rollout checks for gateway evidence, oversight and remediation. A
   downloadable assessment records its file digest in the signed journal.
 - Finding queues, configurable deadlines, versioned ownership changes, linked
-  incident creation and alerts for missing evidence, capacity and overdue work.
+  incident creation and alerts for missing evidence, delayed journal entries and
+  overdue work.
+- `towerd --check-sso`: fetches the identity provider's discovery document and
+  signing keys and reports whether sign-in can work.
+- [Load, sign-in and recovery drills](docs/PLATFORM.md#rehearse-load-and-recovery)
+  on disposable PostgreSQL and Keycloak containers.
 
 ### Changed
 
@@ -20,6 +25,15 @@ minor versions may break APIs and every break is listed.
   returns 409. A replica with incomplete evidence defers automatic clearance.
   Review [rollback compatibility](docs/PLATFORM.md#recovery-and-rollback) before
   upgrading a shared Tower store.
+- Each finding is stored as its own record, without the limit of 2,000. The first
+  start moves existing findings. **Stop every older Tower replica before
+  upgrading** ([steps](docs/PLATFORM.md#upgrade-from-a-shared-findings-document)).
+- Fleet views, findings and readiness no longer rebuild the control profile
+  registry for every agent. In the local drill with 2,500 findings, 95th
+  percentile latency fell from 3.8 s to 0.2 s.
+- Single sign-on refuses tokens without `sub` or `iat`, tokens issued to another
+  client (`azp`), and keys not refreshed within twice `refresh_seconds`.
+  `scopes` must include `openid`.
 
 ## 0.1.0-alpha.31 - 2026-12-23
 

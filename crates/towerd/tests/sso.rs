@@ -296,6 +296,35 @@ async fn tower_exchanges_a_code_only_for_a_token_it_accepts() {
     assert_eq!(status, 422);
 }
 
+#[tokio::test]
+async fn tokens_need_a_subject_an_issue_time_and_this_client_as_authorized_party() {
+    let idp = idp().await;
+    let base = tower(&idp).await;
+    let status = async |change: &dyn Fn(&mut Value)| {
+        let mut claims = idp.claims(&["grc-risk"]);
+        change(&mut claims);
+        get_json(&base, "/api/me", Some(&idp.sign("k1", &claims))).await.0
+    };
+    assert_eq!(status(&|_| {}).await, 200);
+    assert_eq!(status(&|c| c["azp"] = json!("tower-ui")).await, 200);
+    assert_eq!(status(&|c| c["azp"] = json!("another-client")).await, 401);
+    // Several audiences: the token must say which client it was issued to.
+    let both = json!(["tower-ui", "another-client"]);
+    assert_eq!(status(&|c| c["aud"] = both.clone()).await, 401);
+    let named = |c: &mut Value| {
+        c["aud"] = both.clone();
+        c["azp"] = json!("tower-ui");
+    };
+    assert_eq!(status(&named).await, 200);
+    assert_eq!(status(&|c| c["sub"] = json!(" ")).await, 401);
+    assert_eq!(status(&|c| c["iat"] = Value::Null).await, 401);
+    assert_eq!(
+        status(&|c| c["iat"] = json!(now() + 200)).await,
+        401,
+        "issued in the future"
+    );
+}
+
 #[test]
 fn sso_configuration_is_checked() {
     let parse = |extra: &str| {
@@ -326,4 +355,13 @@ fn sso_configuration_is_checked() {
         parse("algorithms = [\"HS256\"]\n[[sso.groups]]\ngroup = \"g\"\nroles = [\"viewer\"]").is_err(),
         "a shared-secret algorithm"
     );
+    let group = "[[sso.groups]]\ngroup = \"g\"\nroles = [\"viewer\"]";
+    for bad in [
+        "scopes = [\"profile\"]",
+        "groups_claim = \"realm_access..roles\"",
+        "principal_claim = \"\"",
+        "jwks_url = \"https://user:secret@login.example.com/keys\"",
+    ] {
+        assert!(parse(&format!("{bad}\n{group}")).is_err(), "{bad}");
+    }
 }

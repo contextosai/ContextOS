@@ -33,11 +33,11 @@ groups:
         annotations:
           summary: Open agent findings have passed their remediation targets.
           description: Open the Overdue queue in Tower and confirm an owner and an incident plan for each finding.
-      - alert: TowerFindingCapacity
-        expr: max by (namespace, job) (towerd_findings_open / towerd_findings_capacity) >= 0.9
-        for: 5m
+      - alert: TowerFindingJournalPending
+        expr: max by (namespace, job) (towerd_findings_pending_journal) > 0
+        for: 10m
         labels:
           severity: warning
         annotations:
-          summary: Tower is approaching its open finding limit.
-          description: Clear verified issues and check the Untracked queue before adding more agents.
+          summary: Finding changes are waiting for their journal entries.
+          description: Check the Tower store and logs for journal errors. The changes are saved, and each finding accepts no further change until its entry is written.

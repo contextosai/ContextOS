@@ -192,6 +192,41 @@ impl DocumentStore for MemoryStore {
         })
     }
 
+    fn page_by_prefix(
+        &self,
+        tenant: &str,
+        kind: crate::DocKind,
+        prefix: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<(String, Versioned)>, StoreError>> + Send {
+        deferred(move || {
+            let docs = self.docs.read().map_err(|_| Self::poisoned())?;
+            let mut matches: Vec<_> = docs
+                .iter()
+                .filter(|(k, _)| {
+                    k.tenant_id == tenant
+                        && k.kind == kind
+                        && k.id.starts_with(prefix)
+                        && after.is_none_or(|a| k.id.as_str() > a)
+                })
+                .collect();
+            matches.sort_unstable_by_key(|(k, _)| &k.id);
+            Ok(matches
+                .into_iter()
+                .take(limit)
+                .map(|(k, (revision, body, digest, _))| {
+                    let doc = Versioned {
+                        revision: *revision,
+                        body: Value::clone(body),
+                        digest: digest.clone(),
+                    };
+                    (k.id.clone(), doc)
+                })
+                .collect())
+        })
+    }
+
     fn list(
         &self,
         tenant_id: &str,

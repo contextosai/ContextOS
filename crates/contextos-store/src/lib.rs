@@ -329,6 +329,20 @@ pub trait DocumentStore: Send + Sync {
         limit: usize,
     ) -> impl Future<Output = Result<Vec<ScanCursor>, StoreError>> + Send;
 
+    /// Raw documents with this prefix in store id order, strictly after the
+    /// supplied cursor. Includes tombstones. A scan spans multiple snapshots.
+    fn page_by_prefix(
+        &self,
+        tenant: &str,
+        kind: DocKind,
+        prefix: &str,
+        after: Option<&str>,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<(String, Versioned)>, StoreError>> + Send {
+        let _ = (tenant, kind, prefix, after, limit);
+        std::future::ready(Err(StoreError::Backend("prefix scans unsupported".into())))
+    }
+
     /// Ids of one tenant's documents of `kind` that are not erasure tombstones,
     /// ordered by id, strictly after `after`; at most `limit`. Stores that cannot
     /// list refuse rather than return a partial answer.

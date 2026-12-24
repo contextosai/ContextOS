@@ -27,6 +27,7 @@ pub mod endpoint_alerts;
 pub mod endpoint_alerts_format;
 pub mod escalated;
 pub mod finding_ledger;
+pub mod finding_rows;
 pub mod fleet;
 pub mod governance;
 mod guardrail_fields;
@@ -49,6 +50,7 @@ pub mod source;
 pub mod sources_admin;
 pub mod spend;
 pub mod sso;
+mod sso_validation;
 pub mod tenant_scope;
 
 use std::sync::Arc;
@@ -226,6 +228,9 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> Tower<S, L> {
                     if let Err(e) = tower.records.recover(collection).await {
                         tracing::warn!(collection, error = %e, "journal recovery deferred");
                     }
+                }
+                if let Err(error) = finding_rows::recover(&tower).await {
+                    tracing::warn!(%error, "finding journal recovery deferred");
                 }
                 // Devices an older replica still enrolls into the registry, and device
                 // rows a stopped writer left with a pending entry.

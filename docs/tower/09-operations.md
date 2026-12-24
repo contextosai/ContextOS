@@ -195,7 +195,7 @@ roles = ["operator"]
 | Key | Default | Meaning |
 |---|---|---|
 | `issuer` | required | Exact `iss`; `<issuer>/.well-known/openid-configuration` gives the keys and endpoints, and must name the same issuer |
-| `client_id` | required | The OAuth client the UI signs in as; tokens must name it in `aud` |
+| `client_id` | required | The OAuth client the UI signs in as; tokens must name it in `aud`, and in `azp` when that is present or there are several audiences |
 | `redirect_uri` | required | Tower's UI root, registered as the client's redirect URI |
 | `client_secret_env` | none | Variable holding the client secret. Unset: a public client, protected by PKCE |
 | `jwks_url` | from metadata | The issuer's keys |
@@ -203,8 +203,8 @@ roles = ["operator"]
 | `groups_claim` | `groups` | Dotted path to the person's groups (for example `realm_access.roles`) |
 | `algorithms` | `["RS256", "ES256"]` | Asymmetric only |
 | `leeway_seconds` | `60` | Clock skew on `exp` and `nbf` |
-| `refresh_seconds` | `600` | How often keys are fetched again; an unknown `kid` refreshes sooner (at most every 30 s) |
-| `scopes` | `["openid", "profile", "email"]` | What the UI asks for; add the scope that puts groups in the ID token if your provider needs one |
+| `refresh_seconds` | `600` | How often keys are fetched again; an unknown `kid` refreshes sooner (at most every 30 s). Keys older than twice this are no longer trusted: during a longer provider outage, sign-on tokens are refused and API keys keep working |
+| `scopes` | `["openid", "profile", "email"]` | What the UI asks for; must include `openid`. Add the scope that puts groups in the ID token if your provider needs one |
 | `[[sso.groups]]` | at least one | `group`, its `roles` and `teams`, and optionally `sources` or `business_units` to limit members (see *Tenant boundary*) |
 
 The provider must put the person's groups in the ID token. Okta: a `groups` claim on
@@ -668,8 +668,10 @@ the number of agents and active guardrails, not with traffic.
 - `towerd_governance_metrics_available` drops to zero on read failure. When
   available, `towerd_sources_configured` and `towerd_sources_without_current_evidence`
   describe the local collector. `towerd_findings_open`, `towerd_findings_unassigned`,
-  `towerd_findings_overdue` and `towerd_findings_capacity` describe the shared
-  ledger. Use the maximum across replicas for shared counts.
+  `towerd_findings_overdue` and `towerd_findings_pending_journal` (changes saved
+  but not yet journaled) describe the shared ledger. Use the maximum across
+  replicas for shared counts. With `[sso]`, `towerd_sso_available` is 1 while the
+  last discovery and key fetch succeeded and is recent.
 
 - `GET /healthz` returns `ok` while the process serves (liveness). `GET /readyz`
   returns `200` once Tower's store answers and `503` otherwise (readiness).
