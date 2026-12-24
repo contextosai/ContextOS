@@ -2,8 +2,9 @@ use super::{
     ApiError, ApiResult, AppState, AppendLog, Arc, Bytes, CompileDeps, CompileError, HeaderMap, IntoResponse,
     InvokeRequest, Path, Query, RunContext, STANDARD_PROFILE_REGISTRY, SchemaDoc, SchemaTarget, State, StatusCode,
     Value, authorize, json, negotiate_execution_contract, parse_body, same_tenant, schema_check, validate,
-    verify_tenant_chain,
+    verify_tenant_chain_part,
 };
+use contextos_audit::AuditError;
 
 pub(super) async fn compile<S, L>(
     State(state): State<Arc<AppState<S, L>>>,
@@ -123,21 +124,63 @@ pub(super) async fn validate_schema<S, L>(
     })
 }
 
+/// How long one `GET /v1/audit/verify` may verify before it answers with where it got.
+#[derive(Clone, Copy)]
+pub(super) struct VerifyBudget(pub std::time::Duration);
+
+#[derive(serde::Deserialize)]
+pub(super) struct VerifyQuery {
+    /// `next` of the previous part: `<sequence>:<record hash>`.
+    after: Option<String>,
+}
+
+/// Verifies the caller tenant's chain. A chain too long for one request is verified in
+/// parts: `202` with `next`, and `verified` true only once the head is reached.
 pub(super) async fn audit_verify<S, L: AppendLog>(
     State(state): State<Arc<AppState<S, L>>>,
+    axum::Extension(VerifyBudget(budget)): axum::Extension<VerifyBudget>,
+    Query(query): Query<VerifyQuery>,
     headers: HeaderMap,
 ) -> ApiResult {
     let caller = authorize(&state, &headers, Some("audit:read"))?;
-    match verify_tenant_chain(state.audit.log(), &caller.tenant_id, &state.audit_keys).await {
-        Ok(entries) => {
+    let after = match query.after.as_deref() {
+        None => None,
+        Some(text) => Some(
+            text.split_once(':')
+                .and_then(|(sequence, hash)| Some((sequence.parse::<u64>().ok()?, hash)))
+                .ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::BAD_REQUEST,
+                        "after_invalid",
+                        "`after` must be the `next` of an earlier answer.",
+                    )
+                })?,
+        ),
+    };
+    let deadline = std::time::Instant::now() + budget;
+    let log = state.audit.log();
+    match verify_tenant_chain_part(log, &caller.tenant_id, &state.audit_keys, after, Some(deadline)).await {
+        Ok(part) if part.complete => {
             // A trimmed chain verifies from its anchor; the archive holds the rest.
-            let trimmed = state.audit.log().anchor(&caller.tenant_id).await.ok().flatten();
+            let trimmed = log.anchor(&caller.tenant_id).await.ok().flatten();
             let trimmed_through = trimmed.as_ref().map_or(0, |a| a.row.sequence);
             Ok(
-                axum::Json(json!({"verified": true, "entries": entries, "trimmed_through": trimmed_through}))
+                axum::Json(json!({"verified": true, "entries": part.through, "trimmed_through": trimmed_through}))
                     .into_response(),
             )
         }
+        Ok(part) => Ok((
+            StatusCode::ACCEPTED,
+            axum::Json(json!({"verified": null, "entries": part.through,
+                "next": format!("{}:{}", part.through, part.record_hash)})),
+        )
+            .into_response()),
+        // Not being able to read the log says nothing about whether it is intact.
+        Err(AuditError::Store(_)) => Err(ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "store_unavailable",
+            "The store is unavailable.",
+        )),
         Err(e) => Ok((
             StatusCode::CONFLICT,
             axum::Json(json!({"verified": false, "error": e.to_string()})),

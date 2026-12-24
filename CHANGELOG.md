@@ -34,6 +34,13 @@ minor versions may break APIs and every break is listed.
 - Single sign-on refuses tokens without `sub` or `iat`, tokens issued to another
   client (`azp`), and keys not refreshed within twice `refresh_seconds`.
   `scopes` must include `openid`.
+- `GET /v1/audit/verify` answers `202` with `next` when the chain is too long for one
+  request ([how to continue](docs/GUIDE.md#verifying-a-long-chain)), and `503` rather
+  than `409` when the store cannot be read.
+
+### Fixed
+
+- Verifying a long audit chain no longer times out.
 
 ## 0.1.0-alpha.31 - 2026-12-23
 

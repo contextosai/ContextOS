@@ -93,7 +93,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
-use contextos_audit::{AuditWriter, DecisionError, KeyRing, verify_tenant_chain};
+use contextos_audit::{AuditWriter, DecisionError, KeyRing, verify_tenant_chain_part};
 use contextos_contract::ingress::parse_strict;
 use contextos_contract::schema::{SchemaDoc, SchemaTarget, validate};
 use contextos_contract::types::{ContextPack, InvokeRequest, RunContext};
@@ -247,7 +247,10 @@ where
         .route("/v1/plan", post(crate::decision_plans::plan::<S, L>))
         .route("/v1/contracts/negotiate", post(negotiate::<S, L>))
         .route("/v1/schemas/{doc}/validate", post(validate_schema::<S, L>))
-        .route("/v1/audit/verify", get(audit_verify::<S, L>))
+        .route(
+            "/v1/audit/verify",
+            get(audit_verify::<S, L>).layer(axum::Extension(validation::VerifyBudget(request_timeout / 2))),
+        )
         .route("/v1/audit/archive", get(audit_archive::<S, L>))
         .route("/v1/audit/entries", get(audit_entries::<S, L>))
         .route("/v1/audit/keys", get(audit_keys::<S, L>))

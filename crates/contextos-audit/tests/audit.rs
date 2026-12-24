@@ -345,6 +345,43 @@ async fn append_all_keeps_entries_consecutive_and_in_order() {
 }
 
 #[tokio::test]
+async fn a_long_chain_verifies_in_parts_without_a_gap() {
+    use contextos_audit::{Verified, verify_tenant_chain_part};
+    let writer = AuditWriter::new(MemoryLog::new(), signer());
+    for i in 0..2_500_u64 {
+        writer
+            .append("tenant_long", "event", json!({"i": i}), "2026-10-20T10:00:00Z")
+            .await
+            .unwrap();
+    }
+    // A deadline already past: each part verifies one page and says where it ended.
+    let now = Some(std::time::Instant::now());
+    let mut after: Option<Verified> = None;
+    let mut ends = Vec::new();
+    while !after.as_ref().is_some_and(|v| v.complete) {
+        let from = after.as_ref().map(|v| (v.through, v.record_hash.as_str()));
+        let part = verify_tenant_chain_part(writer.log(), "tenant_long", &keys(), from, now)
+            .await
+            .unwrap();
+        ends.push(part.through);
+        after = Some(part);
+    }
+    assert_eq!(ends, [1_000, 2_000, 2_500]);
+    // A part continues only from the entry the last one verified.
+    for (sequence, hash) in [(1_000, "sha256:other"), (9_999, "sha256:other")] {
+        assert!(
+            verify_tenant_chain_part(writer.log(), "tenant_long", &keys(), Some((sequence, hash)), None)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(
+        verify_tenant_chain(writer.log(), "tenant_long", &keys()).await.unwrap(),
+        2_500
+    );
+}
+
+#[tokio::test]
 async fn a_rolling_rotation_records_one_rotation_entry() {
     use contextos_audit::{AuditSigner, AuditWriter, KeyRing, ROTATION_KIND, verify_tenant_chain};
     let log = Arc::new(MemoryLog::new());

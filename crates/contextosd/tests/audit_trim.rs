@@ -239,7 +239,7 @@ async fn a_segment_that_does_not_read_back_as_the_store_holds_it_is_kept() {
     assert_eq!(trimmed_through(&s).await, 200);
 }
 
-async fn serve(log: Arc<MemoryLog>) -> String {
+async fn serve(log: Arc<MemoryLog>, request_timeout: Duration) -> String {
     let config = Config::parse(&format!(
         r#"
         [server]
@@ -272,7 +272,7 @@ async fn serve(log: Arc<MemoryLog>) -> String {
         None,
     )
     .unwrap();
-    let app = router(state, Duration::from_secs(5));
+    let app = router(state, request_timeout);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -293,7 +293,7 @@ async fn reads_of_a_trimmed_range_answer_gone_and_verification_starts_at_the_anc
     log.trim(TENANT, 3, &third.record_hash, r#"{"segment":"audit/x.manifest.json"}"#)
         .await
         .unwrap();
-    let base = serve(log).await;
+    let base = serve(log, Duration::from_secs(5)).await;
     let http = reqwest::Client::new();
     let get = |path: &str| http.get(format!("{base}{path}")).bearer_auth("reader-key").send();
     let gone = get("/v1/audit/entries").await.unwrap();
@@ -318,6 +318,55 @@ async fn reads_of_a_trimmed_range_answer_gone_and_verification_starts_at_the_anc
     assert_eq!(verified, json!({"verified": true, "entries": 5, "trimmed_through": 3}));
     let archive: Value = get("/v1/audit/archive").await.unwrap().json().await.unwrap();
     assert_eq!(archive["trimmed_through"], 3);
+}
+
+/// A log too long to verify within one request is verified over several, and is called
+/// verified only once its head is reached.
+#[tokio::test]
+async fn a_log_too_long_for_one_request_is_verified_in_parts() {
+    const ENTRIES: u64 = 20_000;
+    let log = Arc::new(MemoryLog::new());
+    let writer = AuditWriter::new(log.clone(), AuditSigner::from_seed("audit-1", [5; 32]));
+    for n in 0..ENTRIES {
+        writer
+            .append(TENANT, "tool_called", json!({"n": n}), &at(DAY0))
+            .await
+            .unwrap();
+    }
+    let base = serve(log, Duration::from_millis(600)).await;
+    let http = reqwest::Client::new();
+    let get = |after: String| {
+        let url = format!("{base}/v1/audit/verify{after}");
+        http.get(url).bearer_auth("reader-key").send()
+    };
+    let (mut after, mut through, mut parts) = (String::new(), 0, 0);
+    loop {
+        let answer = get(after).await.unwrap();
+        let status = answer.status();
+        let body: Value = answer.json().await.unwrap();
+        parts += 1;
+        // A part that ends on the last entry leaves only "nothing follows" to the next.
+        assert!(body["entries"].as_u64().unwrap() > through || through == ENTRIES);
+        through = body["entries"].as_u64().unwrap();
+        if status == 200 {
+            assert_eq!(
+                body,
+                json!({"verified": true, "entries": ENTRIES, "trimmed_through": 0})
+            );
+            break;
+        }
+        assert_eq!((status.as_u16(), &body["verified"]), (202, &Value::Null), "{body}");
+        after = format!("?after={}", body["next"].as_str().unwrap());
+    }
+    assert!(
+        parts > 1,
+        "one part verified everything: the log is too short for this test"
+    );
+
+    assert_eq!(get("?after=nonsense".into()).await.unwrap().status(), 400);
+    let elsewhere = get("?after=5000:sha256:other".into()).await.unwrap();
+    assert_eq!(elsewhere.status(), 409);
+    assert_eq!(elsewhere.json::<Value>().await.unwrap()["verified"], false);
 }
 
 /// An object's bytes and the Object Lock mode and retain-until date it was written with.
