@@ -7,7 +7,7 @@ import { ActionHost, Toasts } from "./actions";
 import { useWorkloadAlerts } from "./WorkloadAlerts";
 import { useInbox } from "../pages/Inbox";
 import { useApprovalRequests } from "../pages/ApprovalRequests";
-import { Badge, ErrorNote } from "./ui";
+import { Badge, ErrorNote, titleWindow } from "./ui";
 import { Icon } from "./Icon";
 import { Navigation, Overlay, Search } from "./Navigation";
 
@@ -62,7 +62,7 @@ export function Shell() {
   useEffect(() => {
     main.current?.scrollTo(0, 0);
     main.current?.focus({ preventScroll: true });
-    document.title = (main.current?.querySelector("h1")?.textContent || "Governance") + " · ContextOS Tower";
+    titleWindow(main.current?.querySelector("h1"));
   }, [pathname]);
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {

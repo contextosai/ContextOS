@@ -48,10 +48,34 @@ struct Host<'a, S, L> {
     visible: Visible,
 }
 
+impl<S, L> Host<'_, S, L> {
+    /// The key of the agent a model or a person named, by its key or its id alone.
+    /// Otherwise what to tell the model, so it does not report an agent as missing.
+    fn agent_key(&self, name: &str) -> Result<String, Value> {
+        let keys = || self.snap.views.iter().map(|v| v.key.as_str());
+        if keys().any(|k| k == name) {
+            return Ok(name.to_owned());
+        }
+        let named: Vec<&str> = keys()
+            .filter(|k| k.split_once('/').is_some_and(|(_, id)| id == name))
+            .collect();
+        match named[..] {
+            [key] => Ok(key.to_owned()),
+            [] => Err(json!({"error": "no agent has this key or id; find it with list_agents and `query`"})),
+            _ => Err(json!({"error": "several agents have this id; use one key", "keys": named})),
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl<S: DocumentStore + 'static, L: AppendLog + 'static> jobs::Tools for Host<'_, S, L> {
     async fn call(&self, name: &str, input: &Value) -> Value {
-        let s = |k: &str| input[k].as_str().map(str::to_owned);
+        // Models send "" for a filter they do not use, although null is offered.
+        let s = |k: &str| input[k].as_str().filter(|v| !v.is_empty()).map(str::to_owned);
+        let agent = match s("agent").map(|name| self.agent_key(&name)).transpose() {
+            Ok(agent) => agent,
+            Err(unresolved) => return unresolved,
+        };
         match name {
             "fleet_summary" => {
                 let fleet = self.tower.fleet.read().await;
@@ -80,16 +104,16 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> jobs::Tools for Host<'_
                         .collect::<Vec<_>>()
                 )
             }
-            "get_agent" => match self.snap.views.iter().find(|v| Some(&v.key) == s("agent").as_ref()) {
+            "get_agent" => match self.snap.views.iter().find(|v| Some(&v.key) == agent.as_ref()) {
                 Some(v) => json!({"facts": governance::facts(v), "requirement": v.requirement,
                     "findings": self.snap.findings.iter().filter(|f| f.agent.as_deref() == Some(&v.key)).collect::<Vec<_>>(),
                     "anomalies": self.snap.anomalies.iter().filter(|a| a.agent == v.key).collect::<Vec<_>>()}),
-                None => json!({"error": "no such agent"}),
+                None => json!({"error": "name an agent"}),
             },
             "list_findings" => {
                 let q = FindingQuery {
                     severity: s("severity"),
-                    agent: s("agent"),
+                    agent,
                     rule: s("rule"),
                     include_waived: Some(false),
                     ..FindingQuery::default()
@@ -98,7 +122,7 @@ impl<S: DocumentStore + 'static, L: AppendLog + 'static> jobs::Tools for Host<'_
             }
             "search_runs" => {
                 let q = RunQuery {
-                    agent: s("agent"),
+                    agent,
                     status: s("status"),
                     capability: s("capability"),
                     refused: input["refused_only"].as_bool(),

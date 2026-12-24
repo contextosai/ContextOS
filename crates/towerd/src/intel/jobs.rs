@@ -56,7 +56,7 @@ pub fn analyst_tools() -> Vec<Value> {
         tool(
             "get_agent",
             "Full facts for one agent (see the facts guide), its findings and its anomalies.",
-            json!({"agent": {"type": "string", "description": "agent key"}}),
+            json!({"agent": {"type": "string", "description": "agent key (tenant/id) or id"}}),
             &["agent"],
         ),
         tool(

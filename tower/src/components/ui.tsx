@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { short } from "../lib/format";
 import type { Severity } from "../lib/types";
@@ -267,12 +267,20 @@ export function HBars({ rows, plane, empty }: { rows: [string, number][]; plane?
   );
 }
 
+/** Names the browser window after the page's heading. */
+export function titleWindow(heading: Element | null | undefined) {
+  document.title = (heading?.textContent || "Governance") + " · ContextOS Tower";
+}
+
 export function PageHead({ title, sub, crumbs, actions }: { title: ReactNode; sub?: ReactNode; crumbs?: ReactNode; actions?: ReactNode }) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  // Every render: a page names itself only once its data has loaded.
+  useEffect(() => titleWindow(heading.current));
   return (
     <div className="page-head">
       <div className="grow">
         {crumbs && <div className="crumbs">{crumbs}</div>}
-        <h1>{title}</h1>
+        <h1 ref={heading}>{title}</h1>
         {sub && <p className="sub">{sub}</p>}
       </div>
       {actions && <div className="row wrap">{actions}</div>}

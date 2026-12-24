@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { apiAll } from "../lib/paging";
 import { ago, n } from "../lib/format";
@@ -65,7 +65,9 @@ export function Agents() {
                 {rows.map((a) => (
                   <tr key={a.key} className="link" onClick={() => navigate(`/agents/${encodeURIComponent(a.key)}`)}>
                     <td>
-                      <div className="mono">{a.key}</div>
+                      <Link className="mono" to={`/agents/${encodeURIComponent(a.key)}`} onClick={(e) => e.stopPropagation()}>
+                        {a.key}
+                      </Link>
                       <div className="small muted ellipsis" style={{ maxWidth: 340 }}>
                         {a.purpose ?? "no declared purpose"}
                       </div>

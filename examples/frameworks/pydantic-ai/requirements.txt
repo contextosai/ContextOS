@@ -1,1 +1,3 @@
 pydantic-ai-slim[openai,anthropic]==2.58.0
+# 2.x made BetaMessageParam a union, which this pydantic-ai-slim cannot construct.
+anthropic<2

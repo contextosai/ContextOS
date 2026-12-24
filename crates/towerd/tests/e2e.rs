@@ -539,3 +539,31 @@ async fn findings_are_tracked_assigned_and_alerted_once() {
     assert_eq!(event["type"], "io.contextos.agent_finding.opened");
     assert!(event["data"]["finding_id"].is_string());
 }
+
+#[tokio::test]
+async fn the_analyst_finds_an_agent_by_its_id_alone() {
+    let rt = runtime().await;
+    let model = Arc::new(Scripted::new(vec![
+        Scripted::tool("get_agent", json!({"agent": "agt_support"})),
+        Scripted::tool("get_agent", json!({"agent": "agt_nobody"})),
+        Scripted::tool(
+            "list_agents",
+            json!({"query": "", "required_profile": "", "lifecycle": ""}),
+        ),
+        Scripted::text("Done."),
+    ]));
+    let (base, _) = tower(&rt, Some(model.clone())).await;
+    let question = Some(json!({"question": "How many runs did agt_support make?"}));
+    let (status, out) = call(&base, "POST", "/api/ask", "viewer", question).await;
+    assert_eq!(status, 200, "{out}");
+    let requests = model.requests.lock().unwrap();
+    let answers: Vec<&str> = requests[3]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|m| m["content"][0]["content"].as_str())
+        .collect();
+    assert!(answers[0].contains("tenant_acme_prod/agt_support"), "{}", answers[0]);
+    assert!(answers[1].contains("find it with list_agents"), "{}", answers[1]);
+    assert!(answers[2].contains("tenant_acme_prod/agt_support"), "{}", answers[2]);
+}

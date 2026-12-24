@@ -87,7 +87,11 @@ export function Cases() {
                     <td>
                       <Badge tone={r.severity === "critical" || r.severity === "high" ? "bad" : "warn"}>{r.severity}</Badge>
                     </td>
-                    <td>{r.title}</td>
+                    <td>
+                      <button className="text" aria-pressed={selected === r.id}>
+                        {r.title}
+                      </button>
+                    </td>
                     <td className="small faint">
                       {r.owner} · {ago(r.opened_at)}
                     </td>

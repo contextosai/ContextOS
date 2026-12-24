@@ -41,6 +41,12 @@ minor versions may break APIs and every break is listed.
 ### Fixed
 
 - Verifying a long audit chain no longer times out.
+- Tower: the page of an agent with a dot in its name survives a reload; agents, cases
+  and spend rows open from the keyboard; the window is named after the agent; role
+  names stay whole on a phone.
+- Ask Tower finds an agent by its id as well as by its full key.
+- The Pydantic AI example pins `anthropic<2`: a newer one failed before the first
+  model call.
 
 ## 0.1.0-alpha.31 - 2026-12-23
 
