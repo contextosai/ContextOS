@@ -9,7 +9,9 @@ use std::time::Duration;
 
 use contextos_audit::archive::{SegmentManifest, verify_segments};
 use contextos_audit::{AuditEntry, AuditSigner, AuditWriter, KeyRing, verify_chain, verify_tenant_chain};
-use contextos_store::{AppendLog, DocKey, DocKind, DocumentStore, MemoryLog, MemoryStore};
+use contextos_store::{
+    AppendLog, AppendRow, DocKey, DocKind, DocumentStore, LogRow, MemoryLog, MemoryStore, StoreError,
+};
 use contextosd::audit_archive::{Archiver, AuditArchiveConfig, cursor, status};
 use contextosd::audit_archive_store::Destination;
 use contextosd::auth::hash_api_key;
@@ -239,7 +241,7 @@ async fn a_segment_that_does_not_read_back_as_the_store_holds_it_is_kept() {
     assert_eq!(trimmed_through(&s).await, 200);
 }
 
-async fn serve(log: Arc<MemoryLog>, request_timeout: Duration) -> String {
+async fn serve<L: AppendLog + 'static>(log: L, request_timeout: Duration) -> String {
     let config = Config::parse(&format!(
         r#"
         [server]
@@ -363,10 +365,51 @@ async fn a_log_too_long_for_one_request_is_verified_in_parts() {
         "one part verified everything: the log is too short for this test"
     );
 
-    assert_eq!(get("?after=nonsense".into()).await.unwrap().status(), 400);
-    let elsewhere = get("?after=5000:sha256:other".into()).await.unwrap();
+    // A mangled `next` is the caller's mistake, not a chain that does not verify.
+    for mangled in ["nonsense", "5000:sha256:cut-short", "5000"] {
+        assert_eq!(get(format!("?after={mangled}")).await.unwrap().status(), 400);
+    }
+    let elsewhere = get(format!("?after=5000:sha256:{}", "0".repeat(64))).await.unwrap();
     assert_eq!(elsewhere.status(), 409);
     assert_eq!(elsewhere.json::<Value>().await.unwrap()["verified"], false);
+}
+
+/// A log whose reads fail with the error it holds.
+struct Unreadable(StoreError);
+
+impl AppendLog for Unreadable {
+    fn head(&self, _: &str) -> impl Future<Output = Result<Option<LogRow>, StoreError>> + Send {
+        std::future::ready(Err(self.0.clone()))
+    }
+
+    fn append_batch(&self, _: &str, _: &[AppendRow]) -> impl Future<Output = Result<(), StoreError>> + Send {
+        std::future::ready(Err(self.0.clone()))
+    }
+
+    fn range(&self, _: &str, _: u64, _: usize) -> impl Future<Output = Result<Vec<LogRow>, StoreError>> + Send {
+        std::future::ready(Err(self.0.clone()))
+    }
+}
+
+/// An outage is not tampering, and an entry the store can no longer decode is not an
+/// outage.
+#[tokio::test]
+async fn an_outage_answers_503_and_a_corrupt_entry_409() {
+    for (error, expected) in [
+        (StoreError::Backend("connection refused".into()), 503),
+        (StoreError::Integrity, 409),
+    ] {
+        let base = serve(Unreadable(error), Duration::from_secs(5)).await;
+        let answer = reqwest::Client::new()
+            .get(format!("{base}/v1/audit/verify"))
+            .bearer_auth("reader-key")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), expected);
+        let body: Value = answer.json().await.unwrap();
+        assert_eq!(body["verified"] == false, expected == 409, "{body}");
+    }
 }
 
 /// An object's bytes and the Object Lock mode and retain-until date it was written with.

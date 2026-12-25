@@ -5,6 +5,8 @@ use super::{
     verify_tenant_chain_part,
 };
 use contextos_audit::AuditError;
+use contextos_contract::canonical::is_sha256_digest;
+use contextos_store::StoreError;
 
 pub(super) async fn compile<S, L>(
     State(state): State<Arc<AppState<S, L>>>,
@@ -148,6 +150,8 @@ pub(super) async fn audit_verify<S, L: AppendLog>(
         Some(text) => Some(
             text.split_once(':')
                 .and_then(|(sequence, hash)| Some((sequence.parse::<u64>().ok()?, hash)))
+                // A mangled `next` must not read as a chain that does not verify.
+                .filter(|(sequence, hash)| *sequence > 0 && is_sha256_digest(hash))
                 .ok_or_else(|| {
                     ApiError::new(
                         StatusCode::BAD_REQUEST,
@@ -162,12 +166,9 @@ pub(super) async fn audit_verify<S, L: AppendLog>(
     match verify_tenant_chain_part(log, &caller.tenant_id, &state.audit_keys, after, Some(deadline)).await {
         Ok(part) if part.complete => {
             // A trimmed chain verifies from its anchor; the archive holds the rest.
-            let trimmed = log.anchor(&caller.tenant_id).await.ok().flatten();
-            let trimmed_through = trimmed.as_ref().map_or(0, |a| a.row.sequence);
-            Ok(
-                axum::Json(json!({"verified": true, "entries": part.through, "trimmed_through": trimmed_through}))
-                    .into_response(),
-            )
+            Ok(axum::Json(json!({"verified": true, "entries": part.through,
+                "trimmed_through": part.trimmed_through}))
+            .into_response())
         }
         Ok(part) => Ok((
             StatusCode::ACCEPTED,
@@ -175,8 +176,9 @@ pub(super) async fn audit_verify<S, L: AppendLog>(
                 "next": format!("{}:{}", part.through, part.record_hash)})),
         )
             .into_response()),
-        // Not being able to read the log says nothing about whether it is intact.
-        Err(AuditError::Store(_)) => Err(ApiError::new(
+        // Not being able to read the log says nothing about whether it is intact. An entry
+        // that was read and does not decode (`Integrity`) does: that is a broken chain.
+        Err(AuditError::Store(StoreError::Backend(_))) => Err(ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "store_unavailable",
             "The store is unavailable.",

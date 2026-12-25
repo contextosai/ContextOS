@@ -17,6 +17,8 @@ pub struct Verified {
     pub record_hash: String,
     /// Whether `through` is the head of the chain.
     pub complete: bool,
+    /// The archived entry the log now starts after; 0 when nothing was trimmed.
+    pub trimmed_through: u64,
 }
 
 fn entry(row: LogRow, tenant_id: &str) -> Result<AuditEntry, AuditError> {
@@ -25,6 +27,16 @@ fn entry(row: LogRow, tenant_id: &str) -> Result<AuditEntry, AuditError> {
         return Err(AuditError::Malformed);
     }
     Ok(entry)
+}
+
+/// The log's anchor, its own hash and signature checked; `None` if nothing was trimmed.
+async fn anchor<L: AppendLog>(log: &L, tenant_id: &str, keys: &KeyRing) -> Result<Option<AuditEntry>, AuditError> {
+    let Some(kept) = log.anchor(tenant_id).await? else {
+        return Ok(None);
+    };
+    let entry = entry(kept.row, tenant_id)?;
+    verify_entry(&entry, keys, 0)?;
+    Ok(Some(entry))
 }
 
 /// Reads and verifies a tenant's whole chain: from genesis, or from the log's anchor
@@ -39,7 +51,8 @@ pub async fn verify_tenant_chain<L: AppendLog>(log: &L, tenant_id: &str, keys: &
 /// Verifies a tenant's chain until `deadline`, always at least one page, and says how
 /// far it got. `after` continues from an earlier part: the sequence and record hash it
 /// ended on. The stored entry there must still have that hash and verify by itself, so
-/// parts that each succeed cover the chain without a gap.
+/// parts that each succeed cover the chain without a gap. Entries archived and trimmed
+/// meanwhile are not a gap: verification goes on from the log's new anchor.
 pub async fn verify_tenant_chain_part<L: AppendLog>(
     log: &L,
     tenant_id: &str,
@@ -47,27 +60,45 @@ pub async fn verify_tenant_chain_part<L: AppendLog>(
     after: Option<(u64, &str)>,
     deadline: Option<Instant>,
 ) -> Result<Verified, AuditError> {
-    let trimmed = log.anchor(tenant_id).await?.map(|kept| kept.row);
-    let trimmed_through = trimmed.as_ref().map_or(0, |row| row.sequence);
-    let start = match after {
-        // Entries at or below the anchor are archived: go on from the anchor.
-        Some((sequence, record_hash)) if sequence > trimmed_through => {
-            let row = log.range(tenant_id, sequence, 1).await?.into_iter().next();
-            let row = row.filter(|row| row.sequence == sequence && row.record_hash == record_hash);
-            Some(row.ok_or(AuditError::Malformed)?)
+    let mut last = anchor(log, tenant_id, keys).await?;
+    let mut trimmed_through = last.as_ref().map_or(0, |e| e.sequence);
+    // The entry the last part ended on is read again as the first of this one, unless
+    // it is archived by now.
+    let mut expected = after.filter(|(sequence, _)| *sequence >= trimmed_through);
+    if let (Some((sequence, record_hash)), Some(kept)) = (expected, &last)
+        && sequence == kept.sequence
+    {
+        if kept.record_hash != record_hash {
+            return Err(AuditError::Malformed);
         }
-        _ => trimmed,
-    };
-    let mut last = start.map(|row| entry(row, tenant_id)).transpose()?;
-    if let Some(first) = &last {
-        verify_entry(first, keys, 0)?;
+        expected = None;
     }
     loop {
-        let from = match &last {
-            Some(entry) => entry.sequence.checked_add(1).ok_or(AuditError::Malformed)?,
-            None => 1,
+        let from = match (expected, &last) {
+            (Some((sequence, _)), _) => sequence,
+            (None, Some(entry)) => entry.sequence.checked_add(1).ok_or(AuditError::Malformed)?,
+            (None, None) => 1,
         };
-        let rows = log.range(tenant_id, from, PAGE).await?;
+        let limit = if expected.is_some() { 1 } else { PAGE };
+        let rows = log.range(tenant_id, from, limit).await?;
+        if rows.first().is_some_and(|row| row.sequence > from) {
+            // Entries are missing. Either the archiver trimmed them since the anchor was
+            // read, and the anchor now covers them, or the chain has a gap.
+            let kept = anchor(log, tenant_id, keys).await?.filter(|e| e.sequence >= from);
+            let kept = kept.ok_or(AuditError::Malformed)?;
+            trimmed_through = kept.sequence;
+            last = Some(kept);
+            expected = None;
+            continue;
+        }
+        if let Some((sequence, record_hash)) = expected.take() {
+            let row = rows.into_iter().next();
+            let row = row.filter(|row| row.sequence == sequence && row.record_hash == record_hash);
+            let first = entry(row.ok_or(AuditError::Malformed)?, tenant_id)?;
+            verify_entry(&first, keys, 0)?;
+            last = Some(first);
+            continue;
+        }
         let complete = rows.len() < PAGE;
         let entries = rows
             .into_iter()
@@ -80,6 +111,7 @@ pub async fn verify_tenant_chain_part<L: AppendLog>(
                 through: last.as_ref().map_or(0, |e| e.sequence),
                 record_hash: last.map(|e| e.record_hash).unwrap_or_default(),
                 complete,
+                trimmed_through,
             });
         }
     }

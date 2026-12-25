@@ -11,7 +11,7 @@ use contextos_contract::types::{
     RunContext,
 };
 use contextos_kernel::{CompileDeps, ContextPackCompiler};
-use contextos_store::{AppendLog, MemoryLog};
+use contextos_store::{AppendLog, AppendRow, LogAnchor, LogRow, MemoryLog, StoreError};
 use serde_json::{Value, json};
 
 fn signer() -> AuditSigner {
@@ -379,6 +379,85 @@ async fn a_long_chain_verifies_in_parts_without_a_gap() {
         verify_tenant_chain(writer.log(), "tenant_long", &keys()).await.unwrap(),
         2_500
     );
+}
+
+/// A log whose archiver trims through `at` just before the read numbered `on`.
+struct TrimmedMidway {
+    log: MemoryLog,
+    reads: std::sync::atomic::AtomicUsize,
+    on: usize,
+    at: u64,
+}
+
+impl AppendLog for TrimmedMidway {
+    async fn head(&self, tenant: &str) -> Result<Option<LogRow>, StoreError> {
+        self.log.head(tenant).await
+    }
+
+    async fn append_batch(&self, tenant: &str, rows: &[AppendRow]) -> Result<(), StoreError> {
+        self.log.append_batch(tenant, rows).await
+    }
+
+    async fn range(&self, tenant: &str, from: u64, limit: usize) -> Result<Vec<LogRow>, StoreError> {
+        if self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == self.on {
+            let row = self.log.range(tenant, self.at, 1).await?.remove(0);
+            self.log.trim(tenant, self.at, &row.record_hash, "{}").await?;
+        }
+        self.log.range(tenant, from, limit).await
+    }
+
+    async fn anchor(&self, tenant: &str) -> Result<Option<LogAnchor>, StoreError> {
+        self.log.anchor(tenant).await
+    }
+}
+
+#[tokio::test]
+async fn entries_trimmed_during_verification_are_not_a_gap() {
+    use contextos_audit::verify_tenant_chain_part;
+    // The trim lands before the first page, between two pages, and, for a later part,
+    // before the entry it continues from is read again.
+    for (on, continues) in [(1, false), (2, false), (1, true)] {
+        let writer = AuditWriter::new(MemoryLog::new(), signer());
+        for i in 0..2_500_u64 {
+            writer
+                .append("tenant_long", "event", json!({"i": i}), "2026-10-20T10:00:00Z")
+                .await
+                .unwrap();
+        }
+        let hash = writer.log().range("tenant_long", 1_000, 1).await.unwrap()[0]
+            .record_hash
+            .clone();
+        let log = MemoryLog::new();
+        let rows = writer.log().range("tenant_long", 1, 2_500).await.unwrap();
+        let rows: Vec<AppendRow> = rows
+            .into_iter()
+            .map(|r| AppendRow {
+                sequence: r.sequence,
+                record_hash: r.record_hash,
+                text: r.body.to_string(),
+            })
+            .collect();
+        log.append_batch("tenant_long", &rows).await.unwrap();
+        let log = TrimmedMidway {
+            log,
+            reads: 0.into(),
+            on,
+            at: 1_800,
+        };
+        let after = continues.then_some((1_000, hash.as_str()));
+        let part = verify_tenant_chain_part(&log, "tenant_long", &keys(), after, None)
+            .await
+            .unwrap();
+        assert_eq!((part.through, part.complete), (2_500, true));
+        assert_eq!(part.trimmed_through, 1_800);
+        // The anchor itself is compared too when a part continues from it.
+        let other = Some((1_800, "sha256:other"));
+        assert!(
+            verify_tenant_chain_part(&log, "tenant_long", &keys(), other, None)
+                .await
+                .is_err()
+        );
+    }
 }
 
 #[tokio::test]

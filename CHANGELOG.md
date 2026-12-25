@@ -40,7 +40,8 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
-- Verifying a long audit chain no longer times out.
+- Verifying a long audit chain no longer times out, and entries the archiver trims
+  meanwhile no longer read as a broken chain.
 - Tower: the page of an agent with a dot in its name survives a reload; agents, cases
   and spend rows open from the keyboard; the window is named after the agent; role
   names stay whole on a phone.
