@@ -411,10 +411,30 @@
     "/v1/audit/verify": {
       "get": {
         "operationId": "audit_verify",
-        "summary": "Verify the caller tenant's signed audit chain",
+        "summary": "Verify the caller tenant's signed audit chain; a chain too long for one request is verified in parts",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "`next` of the previous part: continue after that entry",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "The chain verifies; `entries` is its length",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditVerification"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Intact so far, and not finished: repeat with `after` set to `next`",
             "content": {
               "application/json": {
                 "schema": {
@@ -8529,10 +8549,19 @@
                   "report_evidence": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["report_sha256", "manifest_sha256"],
+                    "required": [
+                      "report_sha256",
+                      "manifest_sha256"
+                    ],
                     "properties": {
-                      "report_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
-                      "manifest_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}
+                      "report_sha256": {
+                        "type": "string",
+                        "pattern": "^sha256:[0-9a-f]{64}$"
+                      },
+                      "manifest_sha256": {
+                        "type": "string",
+                        "pattern": "^sha256:[0-9a-f]{64}$"
+                      }
                     }
                   },
                   "report_ref": {
@@ -9744,6 +9773,30 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "The chain verifies from this archived entry, kept as the store's anchor (0: from genesis)"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "verified",
+              "entries",
+              "next"
+            ],
+            "properties": {
+              "verified": {
+                "type": "null",
+                "description": "Undecided: the head of the chain is not reached yet"
+              },
+              "entries": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The last entry verified so far"
+              },
+              "next": {
+                "type": "string",
+                "description": "Pass as `after` to continue"
               }
             }
           },
@@ -11897,7 +11950,9 @@
                     "null"
                   ]
                 },
-                "report_required": {"type": "boolean"},
+                "report_required": {
+                  "type": "boolean"
+                },
                 "signature_required": {
                   "type": "boolean"
                 },

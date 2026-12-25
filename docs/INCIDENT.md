@@ -42,7 +42,9 @@ When in doubt, start one level higher and lower it once contained.
    past authorization completes.
 3. **Preserve evidence** before changing anything else: the audit chain and the
    affected runs' evidence (see *Evidence*). Do not erase content under investigation.
-4. **Check the trail is intact**: `GET /v1/audit/verify`. A failure is Sev 1 on its own.
+4. **Check the trail is intact**: `GET /v1/audit/verify`. `409` is Sev 1 on its own. `202`
+   means intact so far: continue with `?after=<next>` until `200`
+   ([how](GUIDE.md#verifying-a-long-chain)).
 5. **Communicate** scope, containment and next update time.
 
 ## Containment

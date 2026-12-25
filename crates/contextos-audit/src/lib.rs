@@ -7,6 +7,7 @@ pub mod decision;
 pub mod evaluation_signature;
 pub mod incident;
 pub mod pack_signature;
+pub mod verification;
 pub mod workload_signature;
 pub mod workload_window;
 
@@ -16,6 +17,8 @@ pub use chain::{
     verify_spine,
 };
 pub use decision::{DecisionDraft, DecisionError, assemble_decision, decision_record_hash, replay_packet};
+
+pub use verification::{Verified, verify_tenant_chain, verify_tenant_chain_part};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -516,54 +519,6 @@ fn entry_text(
     text.push_str(payload_text);
     text.push_str(&placeholder[at + "\"payload\":null".len()..]);
     Ok(text)
-}
-
-/// Reads and verifies a tenant's whole chain: from genesis, or from the log's anchor
-/// once its archived prefix was trimmed (the anchor entry's own hash and signature are
-/// checked first). Returns the head's sequence.
-pub async fn verify_tenant_chain<L: AppendLog>(log: &L, tenant_id: &str, keys: &KeyRing) -> Result<u64, AuditError> {
-    const PAGE: usize = 1_000;
-    let mut anchor: Option<AuditEntry> = match log.anchor(tenant_id).await? {
-        Some(kept) => {
-            let entry: AuditEntry = serde_json::from_value(kept.row.body).map_err(|_| AuditError::Malformed)?;
-            if entry.tenant_id != tenant_id
-                || entry.sequence != kept.row.sequence
-                || entry.record_hash != kept.row.record_hash
-            {
-                return Err(AuditError::Malformed);
-            }
-            verify_entry(&entry, keys, 0)?;
-            Some(entry)
-        }
-        None => None,
-    };
-    let mut from = anchor.as_ref().map_or(1, |a| a.sequence + 1);
-    loop {
-        let rows = log.range(tenant_id, from, PAGE).await?;
-        if rows.is_empty() {
-            return Ok(anchor.map_or(0, |a| a.sequence));
-        }
-        let entries: Vec<AuditEntry> = rows
-            .into_iter()
-            .map(|row| {
-                let entry: AuditEntry = serde_json::from_value(row.body).map_err(|_| AuditError::Malformed)?;
-                if entry.tenant_id != tenant_id
-                    || entry.sequence != row.sequence
-                    || entry.record_hash != row.record_hash
-                {
-                    return Err(AuditError::Malformed);
-                }
-                Ok(entry)
-            })
-            .collect::<Result<_, _>>()?;
-        verify_chain(&entries, anchor.as_ref(), keys)?;
-        from = entries
-            .last()
-            .map(|e| e.sequence.checked_add(1).ok_or(AuditError::Malformed))
-            .transpose()?
-            .unwrap_or(from);
-        anchor = entries.into_iter().last();
-    }
 }
 
 #[cfg(test)]

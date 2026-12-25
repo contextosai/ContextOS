@@ -532,7 +532,7 @@ and scopes a restrictive rule to any of them.
 | `POST /v1/runs/{run_id}/compensate` | `dispatch` | Compensate the run's effects newest first (saga) |
 | `POST /v1/runs/{run_id}/operations/{operation_id}/outcome` | `outcome:report` | A witness's signed observation that an applied effect reached its postcondition |
 | `POST /v1/guarantees/{id}/imports` | `exposure:import` | Import exposure created outside ContextOS into a shared guarantee (one way) |
-| `GET /v1/audit/verify` | `audit:read` | Verify the tenant's signed audit chain |
+| `GET /v1/audit/verify` | `audit:read` | Verify the tenant's signed audit chain; a long one in parts (see [Verifying a long chain](#verifying-a-long-chain)) |
 | `GET /metrics`, `/healthz`, `/readyz` | – | Operations |
 
 Tool-call results use `contextos.tool_result.v1`:
@@ -863,6 +863,19 @@ keep_days = 183        # default; less is refused outside development
   `trimmed_through`. On PostgreSQL the anchor only moves forward, and the audit log's
   immutability trigger lets a trim delete rows at or below its tenant's anchor and
   nothing else (migration `0005_audit_trim.sql`).
+- <a id="verifying-a-long-chain"></a>**Verifying a long chain.** One request verifies for
+  half of `[server] request_timeout_ms`, then answers `202` with `"verified": null`, how
+  far it got and `next`; repeat with `?after=<next>` until the answer is `200`
+  (`"verified": true`) or `409` (the chain does not verify). Only `200` says the whole
+  chain is intact. A store that cannot be read is `503`, not a broken chain.
+
+  ```sh
+  after=""
+  while :; do
+    r=$(curl -sG "$URL/v1/audit/verify" -H "authorization: Bearer $KEY" ${after:+--data-urlencode "after=$after"})
+    after=$(jq -r '.next // empty' <<<"$r"); [ -n "$after" ] || break
+  done; jq . <<<"$r"
+  ```
 - **Reading a trimmed range.** `GET /v1/audit/entries` answers `410 audit_trimmed`
   for a `from` at or below the anchor, with `trimmed_through`, the anchor entry and its
   segment in `error.detail`; page from `trimmed_through + 1`, and read older entries

@@ -72,7 +72,14 @@ async fn serves_the_build_with_a_strict_policy_and_client_routes() {
     let route = http.get(format!("{base}/tower/runs/run_1")).send().await.unwrap();
     assert_eq!(route.status(), 200);
     assert!(route.text().await.unwrap().contains("<title>Tower</title>"));
+    // An agent may have a dot in its name; its page still loads.
+    for named in ["/tower/agents/acme%2Frefund.bot", "/tower/agents/agent-v1.2"] {
+        let page = http.get(format!("{base}{named}")).send().await.unwrap();
+        assert_eq!(page.status(), 200, "{named}");
+        assert_eq!(page.headers()["content-type"], "text/html; charset=utf-8");
+    }
     for missing in [
+        "/tower/favicon.ico",
         "/tower/assets/missing.js",
         "/tower/%2e%2e/Cargo.toml",
         "/tower/..%2fCargo.toml",

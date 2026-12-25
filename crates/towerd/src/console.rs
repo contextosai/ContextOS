@@ -102,12 +102,28 @@ impl Console {
         self.files.keys().map(String::as_str)
     }
 
-    /// A built file; any other path without an extension is a client-side route and
-    /// gets the application page.
+    /// Whether `path` can only mean a file: it has an extension and lies at the top or
+    /// in one of the build's folders. Elsewhere a dot belongs to a name in a
+    /// client-side route, such as the agent `refund.bot`.
+    fn names_a_file(&self, path: &str) -> bool {
+        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+        let top = folder.split('/').next().unwrap_or_default();
+        name.contains('.')
+            && (top.is_empty()
+                || top.starts_with('.')
+                || self
+                    .files
+                    .keys()
+                    .any(|f| f.split_once('/').is_some_and(|(t, _)| t == top)))
+    }
+
+    /// A built file; any path that does not name a file is a client-side route and gets
+    /// the application page.
     fn serve(&self, path: &str) -> Response {
         let found = self.files.get(path).or_else(|| {
-            let last = path.rsplit('/').next().unwrap_or_default();
-            (!last.contains('.')).then(|| self.files.get("index.html")).flatten()
+            (!self.names_a_file(path))
+                .then(|| self.files.get("index.html"))
+                .flatten()
         });
         let Some((kind, body)) = found else {
             return StatusCode::NOT_FOUND.into_response();

@@ -34,6 +34,20 @@ minor versions may break APIs and every break is listed.
 - Single sign-on refuses tokens without `sub` or `iat`, tokens issued to another
   client (`azp`), and keys not refreshed within twice `refresh_seconds`.
   `scopes` must include `openid`.
+- `GET /v1/audit/verify` answers `202` with `next` when the chain is too long for one
+  request ([how to continue](docs/GUIDE.md#verifying-a-long-chain)), and `503` rather
+  than `409` when the store cannot be read.
+
+### Fixed
+
+- Verifying a long audit chain no longer times out, and entries the archiver trims
+  meanwhile no longer read as a broken chain.
+- Tower: the page of an agent with a dot in its name survives a reload; agents, cases
+  and spend rows open from the keyboard; the window is named after the agent; role
+  names stay whole on a phone.
+- Ask Tower finds an agent by its id as well as by its full key.
+- The Pydantic AI example pins `anthropic<2`: a newer one failed before the first
+  model call.
 
 ## 0.1.0-alpha.31 - 2026-12-23
 

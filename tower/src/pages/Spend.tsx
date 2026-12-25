@@ -1,4 +1,4 @@
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, download, enc } from "../lib/api";
@@ -142,7 +142,13 @@ function Row({ row, group, onOpen }: { row: SpendRow; group: SpendGroup; onOpen:
   return (
     <tr className={group === "agent" ? "link" : ""} onClick={onOpen}>
       <td>
-        <div className="mono">{row.key}</div>
+        {group === "agent" ? (
+          <Link className="mono" to={`/agents/${encodeURIComponent(row.key)}`} onClick={(e) => e.stopPropagation()}>
+            {row.key}
+          </Link>
+        ) : (
+          <div className="mono">{row.key}</div>
+        )}
         {group === "agent" && (
           <div className="small muted">
             {row.owner ? `${row.owner} · ${row.team}` : row.team}

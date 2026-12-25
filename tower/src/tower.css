@@ -113,6 +113,8 @@ button.danger:hover:not(:disabled) { background: var(--bad); filter: brightness(
 button.ghost { background: transparent; border-color: transparent; }
 button.ghost:hover:not(:disabled) { background: var(--sunken); }
 button.small { padding: 4px 9px; font-size: 12px; }
+button.text { padding: 0; border: 0; min-height: 0; background: none; font: inherit; color: inherit; text-align: left; white-space: normal; }
+button.text:hover:not(:disabled) { background: none; text-decoration: underline; }
 input, select, textarea { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 7px; padding: 7px 10px; min-width: 0; }
 textarea { font-family: var(--mono); font-size: 12.5px; width: 100%; min-height: 160px; resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; border-color: transparent; }
@@ -289,6 +291,7 @@ a:hover .kpi { border-color: var(--border-strong); }
   .kv { grid-template-columns: minmax(0, 1fr); }
   .seg { max-width: 100%; overflow-x: auto; }
   .chip, .badge, button, .btn { white-space: normal; }
+  .badge { overflow-wrap: break-word; } /* a cell is never narrower than the longest word */
   .hbar { grid-template-columns: minmax(65px, 36%) 1fr 40px; }
 }
 @media(prefers-reduced-motion: reduce) {
