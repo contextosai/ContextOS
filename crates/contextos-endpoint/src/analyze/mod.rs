@@ -10,13 +10,17 @@
 mod admin;
 mod bindings;
 mod carried;
+mod clients;
 mod cloud;
+mod control;
 mod curl;
 mod fs;
 mod git;
 mod inject;
 mod interp;
+mod launched;
 mod net;
+mod outputs;
 mod publish;
 pub mod resource_id;
 mod runs;
@@ -161,12 +165,16 @@ pub(crate) struct Facts {
     pub fetches: bool,
     /// It runs code read from standard input.
     pub executes_stdin: bool,
+    /// Hosts its standard output is redirected to (`> /dev/tcp/host/port`).
+    pub prints_to: Vec<String>,
     /// Its standard output is redirected to a file.
     pub stdout_redirected: bool,
 }
 
 /// Deepest nesting of `sh -c` and substitutions analysed.
 const MAX_DEPTH: usize = 6;
+/// Most programs that start one another on one command (`sudo nice env …`) analysed.
+const MAX_WRAPPED: usize = 24;
 
 /// Analyses a command line.
 #[must_use]
@@ -206,9 +214,12 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
     let mut locals = words::Locals::default();
     let mut scope = ctx.clone();
     let mut printed: Vec<String> = Vec::new();
+    let mut outputs = carried::Outputs::default();
+    // `cat key | sh -c '…'`: the script's commands read what the shell was given.
+    let outer = ctx.carried.stdin().to_vec();
     for pipeline in &script.pipelines {
-        let mut tainted: Vec<String> = Vec::new();
-        let mut fetched = false;
+        let (mut tainted, mut fetched) = pipeline.input.map(|i| outputs.of(i)).unwrap_or_default();
+        let mut prints = Vec::new();
         let count = pipeline.commands.len();
         for (i, command) in pipeline.commands.iter().enumerate() {
             let ctx = &scope;
@@ -232,8 +243,28 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
                 out.merge(sub);
             }
             scope.carried.substitute(substituted);
+            let piped = i > 0 || pipeline.input.is_some();
+            scope.carried.feed(if piped { tainted.clone() } else { outer.clone() });
+            // `K=$(cat key) sh -c '…'`: only this command sees the assignment.
+            let mut own = scope.clone();
+            if !command.argv.is_empty() {
+                own.carried.assign(
+                    command
+                        .env
+                        .iter()
+                        .map(|(n, v)| (n.clone(), carried::sources(v, &scope)))
+                        .collect(),
+                );
+            }
             let ctx = &scope;
-            let facts = simple_into(command, ctx, &cwd, out, depth);
+            let facts = simple_into(command, &own, &cwd, out, depth);
+            for host in &facts.prints_to {
+                for source in tainted.iter().chain(&nested_sources).chain(&facts.sources) {
+                    if source != "network" {
+                        out.flow(source, Sink::Network(host.clone()), Evidence::Declared);
+                    }
+                }
+            }
             for host in &facts.sinks {
                 for source in tainted.iter().chain(&nested_sources) {
                     if source != "network" {
@@ -248,7 +279,7 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
                     }
                 }
             }
-            if facts.executes_stdin && i > 0 {
+            if facts.executes_stdin && piped {
                 if fetched {
                     out.op(OpKind::ExecuteDownloaded, None, Evidence::Declared);
                 } else {
@@ -259,11 +290,11 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
             if nested_sources.iter().any(|s| s == "network") && command.program().is_some_and(runs_code) {
                 out.op(OpKind::ExecuteDownloaded, None, Evidence::Declared);
             }
-            if i > 0
-                && !pipeline.commands[i - 1]
+            let nothing = i > 0
+                && pipeline.commands[i - 1]
                     .program()
-                    .is_some_and(|p| matches!(p, "echo" | "true" | ":"))
-            {
+                    .is_some_and(|p| matches!(p, "echo" | "true" | ":"));
+            if piped && !nothing {
                 for host in &facts.pipes_to {
                     out.op(OpKind::NetworkUpload, Some(host.clone()), Evidence::Declared);
                 }
@@ -276,11 +307,13 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
                     out.flow(source, Sink::Transcript, Evidence::Declared);
                 }
                 printed.extend(tainted.iter().cloned());
+                prints.clone_from(&tainted);
             }
             let assigned = carried::assigned(command, ctx, &facts);
             last = facts;
             scope.carried.assign(assigned);
         }
+        outputs.push(prints, fetched);
     }
     // Whatever reads this script's output reads every source it printed, whichever
     // command of a pipeline read it (`$(cat key | base64)`).
@@ -306,7 +339,13 @@ pub(crate) fn is_shell(program: &str) -> bool {
 
 /// Analyses one simple command (after unwrapping) into `out`.
 pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, depth: usize) -> Facts {
-    if let Some(inner) = wrap::unwrap(simple, out) {
+    if depth > MAX_WRAPPED {
+        out.op(OpKind::DynamicCode, None, Evidence::Unresolved);
+        out.unresolved("commands nested too deeply to analyse");
+        return Facts::default();
+    }
+    if let Some((inner, dir)) = wrap::unwrap(simple, ctx, cwd, out) {
+        let cwd = dir.as_deref().unwrap_or(cwd);
         if inner.argv.is_empty() {
             // `exec > file`, `exec 3<> file`: the redirections stay open for the rest
             // of the shell, so each is judged as the write or read it enables.
@@ -343,6 +382,9 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
     if admin::command(simple, &program, ctx, out) {
         return facts;
     }
+    control::analyze(&program, simple, ctx, cwd, out);
+    clients::analyze(&program, simple, ctx, cwd, out, &mut facts);
+    launched::text(&program, simple, ctx, cwd, out, depth, &mut facts);
     match program.as_str() {
         "git" => git::analyze(simple, ctx, cwd, out, &mut facts, depth),
         "curl" | "wget" | "http" | "https" | "xh" | "nc" | "ncat" | "netcat" | "socat" | "telnet" | "scp" | "sftp"
@@ -351,6 +393,14 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
         | "docker" | "podman" | "npm" | "pnpm" | "yarn" | "cargo" | "twine" | "gem" | "poetry" | "mvn" | "gradle"
         | "gh" | "fly" | "flyctl" | "vercel" | "netlify" | "firebase" | "serverless" | "sls" | "heroku" => {
             cloud::analyze(&program, simple, ctx, cwd, out, &mut facts);
+            if simple
+                .argv
+                .get(1)
+                .is_some_and(|w| matches!(w.text.as_str(), "exec" | "x" | "dlx" | "run"))
+                && matches!(program.as_str(), "npm" | "pnpm" | "yarn" | "poetry")
+            {
+                launched::arguments(&program, simple, ctx, cwd, out, depth);
+            }
         }
         "python" | "python3" | "node" | "perl" | "ruby" | "php" | "deno" | "bun" | "osascript" | "Rscript" => {
             if program == "perl" {
@@ -388,6 +438,7 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
         }
         "make" | "gmake" | "just" | "task" | "rake" | "ant" | "bazel" | "go" | "npx" | "bunx" | "pnpx" => {
             out.op(OpKind::OpaqueScript, Some(program.clone()), Evidence::Declared);
+            launched::arguments(&program, simple, ctx, cwd, out, depth);
         }
         _ if program_word.text.contains('/') => {
             out.op(
@@ -397,7 +448,13 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
             );
             admin::script(&program_word.text, ctx, cwd, out);
         }
-        _ => fs::analyze(&program, simple, ctx, cwd, out, &mut facts),
+        _ => {
+            outputs::analyze(&program, simple, ctx, cwd, out);
+            if let Some(inner) = launched::arguments(&program, simple, ctx, cwd, out, depth) {
+                return inner;
+            }
+            fs::analyze(&program, simple, ctx, cwd, out, &mut facts);
+        }
     }
     facts
 }

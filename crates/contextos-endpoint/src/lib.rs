@@ -29,6 +29,8 @@ pub mod drift;
 mod egress_tests;
 pub mod engine;
 pub mod evaluator;
+#[cfg(test)]
+mod evasion_tests;
 pub mod executor;
 pub mod fleet;
 pub mod grant;

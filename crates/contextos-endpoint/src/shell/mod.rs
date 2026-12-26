@@ -11,8 +11,10 @@
 //! command that may run.
 
 mod braces;
+mod groups;
 mod lexer;
 
+use groups::{Groups, Kind};
 use lexer::{Lexer, Token};
 
 /// Deepest nesting of substitutions read; deeper text is reported unparsed.
@@ -78,10 +80,11 @@ pub struct Simple {
 }
 
 impl Simple {
-    /// The program name without its directory.
+    /// The program name without its directory or Windows' `.exe`.
     #[must_use]
     pub fn program(&self) -> Option<&str> {
-        self.argv.first().map(|w| w.text.rsplit('/').next().unwrap_or(&w.text))
+        let name = self.argv.first()?.text.rsplit('/').next()?;
+        Some(name.strip_suffix(".exe").filter(|n| !n.is_empty()).unwrap_or(name))
     }
 
     fn is_empty(&self) -> bool {
@@ -93,6 +96,9 @@ impl Simple {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Pipeline {
     pub commands: Vec<Simple>,
+    /// The earlier pipelines (from, to) whose output the first command reads: those of
+    /// a compound command piped to it, or what is piped to the one it is in.
+    pub input: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -163,13 +169,16 @@ fn parse_at(source: &str, depth: usize) -> Script {
 }
 
 const KEYWORDS: &[&str] = &[
-    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "function",
+    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "function", "esac", "coproc",
 ];
 
 fn build(tokens: Vec<Token>, depth: usize, script: &mut Script) {
     let mut pipeline = Pipeline::default();
     let mut current = Simple::default();
     let mut pending_redirect: Option<(Option<u32>, RedirOp)> = None;
+    let mut groups = Groups::default();
+    // The last token was `|`, and the last word was `function`.
+    let (mut piped, mut named) = (false, false);
     let flush = |current: &mut Simple, pipeline: &mut Pipeline| {
         let done = std::mem::take(current);
         if !done.is_empty() {
@@ -197,6 +206,10 @@ fn build(tokens: Vec<Token>, depth: usize, script: &mut Script) {
                             current.redirects.push(Redirect { fd, op, target });
                         }
                     }
+                    groups.redirect_input(&current, script);
+                    continue;
+                }
+                if std::mem::take(&mut named) {
                     continue;
                 }
                 if current.argv.is_empty() {
@@ -205,19 +218,48 @@ fn build(tokens: Vec<Token>, depth: usize, script: &mut Script) {
                         current.env.push((name, value));
                         continue;
                     }
-                    if !plain.quoted && KEYWORDS.contains(&plain.text.as_str()) {
-                        continue;
+                    if !plain.quoted {
+                        let text = plain.text.as_str();
+                        if let Some(kind) = groups::opens(text) {
+                            groups.open(kind, piped, &mut pipeline, script);
+                        } else if let Some(kind) = groups::closes(text) {
+                            groups.close(kind, &mut pipeline, script);
+                        }
+                        named = text == "function";
+                        if KEYWORDS.contains(&text) {
+                            piped = false;
+                            continue;
+                        }
                     }
                 }
+                piped = false;
+                groups.closed = None;
                 current.argv.extend(expand_word(word));
             }
             Token::Redir(fd, op) => pending_redirect = Some((fd, op)),
-            Token::Pipe => flush(&mut current, &mut pipeline),
+            Token::Pipe => {
+                flush(&mut current, &mut pipeline);
+                pipeline.input = groups.closed.take().or(pipeline.input);
+                piped = true;
+            }
+            // A pipeline goes on over the end of a line after its `|`.
+            Token::Newline if piped => {}
             Token::Sep | Token::Newline => {
                 flush(&mut current, &mut pipeline);
-                if !pipeline.commands.is_empty() {
-                    script.pipelines.push(std::mem::take(&mut pipeline));
-                }
+                groups.push(&mut pipeline, script);
+                pipeline.input = None;
+                groups.closed = None;
+                piped = false;
+            }
+            Token::Open => {
+                flush(&mut current, &mut pipeline);
+                groups.open(Kind::Paren, piped, &mut pipeline, script);
+                piped = false;
+            }
+            Token::Close => {
+                flush(&mut current, &mut pipeline);
+                groups.close(Kind::Paren, &mut pipeline, script);
+                piped = false;
             }
         }
     }
@@ -225,9 +267,7 @@ fn build(tokens: Vec<Token>, depth: usize, script: &mut Script) {
         script.unparsed.push("redirection without a target".into());
     }
     flush(&mut current, &mut pipeline);
-    if !pipeline.commands.is_empty() {
-        script.pipelines.push(pipeline);
-    }
+    groups.push(&mut pipeline, script);
 }
 
 /// The words one word brace-expands to; a word with too many is kept whole and
@@ -246,9 +286,18 @@ fn expand_word(word: Word) -> Vec<Word> {
     }
 }
 
-/// `NAME=value` with a valid unquoted name.
+/// `NAME=value` or `NAME+=value` with a valid unquoted name.
 fn assignment(word: &Word) -> Option<(String, Word)> {
     let (name, value) = word.text.split_once('=')?;
+    if let Some(name) = name.strip_suffix('+') {
+        // Added to what the variable holds, which only the shell knows.
+        let whole = Word {
+            text: format!("{name}=${{{name}}}{value}"),
+            dynamic: true,
+            ..word.clone()
+        };
+        return assignment(&whole);
+    }
     let valid = !name.is_empty()
         && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');

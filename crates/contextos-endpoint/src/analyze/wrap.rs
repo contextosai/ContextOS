@@ -1,9 +1,9 @@
 //! Programs that only run the command they are given (`nohup`, `timeout`, `sudo`,
 //! `xargs`, `strace` …), and program words that hold a whole command line.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::{Analysis, Context, Facts, interp::run_script};
+use super::{Analysis, Context, Facts, interp::run_script, words};
 use crate::observation::{Evidence, OpKind};
 use crate::paths::resolve;
 use crate::shell::{Simple, Word};
@@ -36,11 +36,31 @@ const WRAPPERS: &[&str] = &[
     "torsocks",
     "proxychains",
     "proxychains4",
+    "taskset",
+    "chrt",
+    "arch",
+    "setarch",
+    "xcrun",
+    "chroot",
+    "unshare",
+    "systemd-run",
+    "fakeroot",
+    "prlimit",
+    "sshpass",
+    "entr",
 ];
 
 /// Options of wrappers that take a value.
 fn option_takes_value(program: &str, option: &str) -> bool {
     match program {
+        "taskset" => option == "-p",
+        "xcrun" => matches!(option, "--sdk" | "-sdk" | "--toolchain" | "-toolchain"),
+        "systemd-run" => matches!(
+            option,
+            "-p" | "-u" | "-t" | "-H" | "-M" | "--unit" | "--property" | "--slice"
+        ),
+        "sshpass" => matches!(option, "-p" | "-f" | "-d" | "-P"),
+        "arch" => matches!(option, "-arch" | "-e" | "-d"),
         "sudo" => matches!(option, "-u" | "-g" | "-C" | "-h" | "-p" | "-U" | "-r" | "-t" | "-D"),
         "env" => matches!(option, "-u" | "-C" | "-S"),
         "nice" => option == "-n",
@@ -63,8 +83,14 @@ fn option_takes_value(program: &str, option: &str) -> bool {
     }
 }
 
-/// The command a wrapper runs, with what wrapping it means.
-pub(super) fn unwrap(simple: &Simple, out: &mut Analysis) -> Option<Simple> {
+/// The command a wrapper runs and the directory it runs in when the wrapper changes it
+/// (`env -C`, `sudo -D`), with what wrapping it means.
+pub(super) fn unwrap(
+    simple: &Simple,
+    ctx: &Context<'_>,
+    cwd: &Path,
+    out: &mut Analysis,
+) -> Option<(Simple, Option<PathBuf>)> {
     let program = simple.program()?;
     if !WRAPPERS.contains(&program) {
         return None;
@@ -79,10 +105,20 @@ pub(super) fn unwrap(simple: &Simple, out: &mut Analysis) -> Option<Simple> {
         ..Simple::default()
     };
     let mut rest = simple.argv.iter().skip(1).peekable();
-    let mut skip_positional = usize::from(matches!(program, "timeout" | "gtimeout"));
+    let mut skip_positional = usize::from(matches!(
+        program,
+        "timeout" | "gtimeout" | "taskset" | "chrt" | "chroot"
+    ));
+    let mut dir = None;
+    let moved = |word: &Word| {
+        words::known(word, ctx, cwd).map_or_else(
+            || PathBuf::from(words::UNKNOWN_CWD),
+            |w| resolve(&w.text, cwd, ctx.home.as_deref()).lexical,
+        )
+    };
     let mut replace: Option<String> = None;
     let mut exec = false;
-    while let Some(word) = rest.peek() {
+    while let Some(word) = rest.peek().copied() {
         let t = word.text.as_str();
         if t == "--" {
             rest.next();
@@ -98,8 +134,17 @@ pub(super) fn unwrap(simple: &Simple, out: &mut Analysis) -> Option<Simple> {
                 replace = replace.or_else(|| xargs_replace(t, rest.peek().map(|w| w.text.as_str())));
             }
             exec |= program == "watch" && matches!(t, "-x" | "--exec");
-            if option_takes_value(program, t) {
-                rest.next();
+            let chdir = matches!((program, t), ("env", "-C") | ("sudo", "-D")) || t == "--chdir";
+            if let Some(inline) = t.strip_prefix("--chdir=") {
+                dir = Some(moved(&Word {
+                    text: inline.into(),
+                    ..word.clone()
+                }));
+            } else if chdir || option_takes_value(program, t) {
+                let value = rest.next();
+                if chdir {
+                    dir = value.map(moved);
+                }
             }
             continue;
         }
@@ -109,7 +154,7 @@ pub(super) fn unwrap(simple: &Simple, out: &mut Analysis) -> Option<Simple> {
                     k.to_string(),
                     Word {
                         text: v.into(),
-                        ..(*word).clone()
+                        ..word.clone()
                     },
                 ));
             }
@@ -134,7 +179,7 @@ pub(super) fn unwrap(simple: &Simple, out: &mut Analysis) -> Option<Simple> {
     if program == "env" && inner.argv.is_empty() {
         return None;
     }
-    Some(inner)
+    Some((inner, dir))
 }
 
 /// The replacement string of `xargs -I R`, `-IR`, `-i[R]`, `--replace[=R]`.

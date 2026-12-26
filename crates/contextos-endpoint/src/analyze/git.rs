@@ -303,6 +303,7 @@ pub(super) fn analyze(
             out.op(OpKind::DiscardWork, Some(sub.text.clone()), Evidence::Declared);
         }
         "config" => {
+            super::inject::stored_config(&rest, ctx, cwd, out, depth);
             if rest.iter().any(|w| w.text.eq_ignore_ascii_case("core.hooksPath")) {
                 out.op(OpKind::GitSkipHooks, Some("core.hooksPath".into()), Evidence::Declared);
             }

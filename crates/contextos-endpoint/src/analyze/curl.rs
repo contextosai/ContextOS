@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::carried::{send, variables_in};
 use super::fs::credential_name;
-use super::net::{UNRESOLVED, file_word, host_resource, payload, sends_stdin, sink_host};
+use super::net::{UNRESOLVED, file_word, host_resource, payload, saved, sends_stdin, sink_host};
 use super::{Analysis, Context, Facts, write_target};
 use crate::observation::{Evidence, OpKind, Sink};
 use crate::shell::{Simple, Word};
@@ -72,6 +72,72 @@ const CURL_VALUED: &[&str] = &[
     "-y",
     "-Y",
     "-z",
+    "-h",
+    "--output-dir",
+    "--dump-header",
+    "--trace",
+    "--trace-ascii",
+    "--stderr",
+    "--etag-save",
+    "--etag-compare",
+    "--hsts",
+    "--alt-svc",
+    "--libcurl",
+    "--unix-socket",
+    "--abstract-unix-socket",
+    "--variable",
+    "--preproxy",
+    "--socks4",
+    "--socks4a",
+    "--socks5",
+    "--socks5-hostname",
+    "--interface",
+    "--limit-rate",
+    "--max-filesize",
+    "--max-redirs",
+    "--retry-delay",
+    "--retry-max-time",
+    "--connect-to",
+    "--dns-servers",
+    "--doh-url",
+    "--aws-sigv4",
+    "--proto",
+    "--proto-default",
+    "--quote",
+    "--pass",
+    "--capath",
+    "--cert-type",
+    "--key-type",
+    "--ciphers",
+    "--pinnedpubkey",
+    "--netrc-file",
+];
+/// curl options naming a file it writes.
+const CURL_WRITES: &[&str] = &[
+    "-o",
+    "--output",
+    "-c",
+    "--cookie-jar",
+    "-D",
+    "--dump-header",
+    "--trace",
+    "--trace-ascii",
+    "--stderr",
+    "--etag-save",
+    "--hsts",
+    "--alt-svc",
+    "--libcurl",
+];
+/// curl options naming a proxy, which sees where requests go.
+const CURL_PROXIES: &[&str] = &[
+    "-x",
+    "--proxy",
+    "--preproxy",
+    "--socks4",
+    "--socks4a",
+    "--socks5",
+    "--socks5-hostname",
+    "--doh-url",
 ];
 /// curl options whose value authenticates or describes the request.
 const CURL_HEADERS: &[&str] = &[
@@ -102,8 +168,12 @@ fn curl_args(argv: &[Word]) -> Vec<Word> {
             .strip_prefix('-')
             .filter(|r| !r.starts_with('-') && r.len() > 1);
         let Some(bundle) = bundle.filter(|_| !value) else {
+            let mut word = word.clone();
+            if !value {
+                word.text = long_name(&word.text);
+            }
             value = !value && takes_value(&word.text);
-            out.push(word.clone());
+            out.push(word);
             continue;
         };
         for (i, c) in bundle.char_indices() {
@@ -129,6 +199,22 @@ fn curl_args(argv: &[Word]) -> Vec<Word> {
     out
 }
 
+/// A long option by its full name: curl takes any prefix that names one option
+/// (`--upload-fil`), and `--expand-NAME` is NAME with variables filled in.
+fn long_name(text: &str) -> String {
+    let text = text
+        .strip_prefix("--expand-")
+        .map_or_else(|| text.to_string(), |name| format!("--{name}"));
+    if !text.starts_with("--") || text.len() < 6 || text == "--head" || takes_value(&text) {
+        return text;
+    }
+    CURL_DATA
+        .iter()
+        .chain(CURL_VALUED)
+        .find(|o| o.starts_with(&text))
+        .map_or(text, ToString::to_string)
+}
+
 fn takes_value(option: &str) -> bool {
     CURL_DATA.contains(&option) || CURL_VALUED.contains(&option)
 }
@@ -141,6 +227,9 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
     let mut method_mutates = false;
     let mut credentials = Vec::new();
     let mut headers = Vec::new();
+    let mut files = Vec::new();
+    let mut proxies = Vec::new();
+    let mut dir = None;
     let mut i = 1;
     while i < args.len() {
         let t = args[i].text.as_str();
@@ -174,7 +263,28 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
                     "-X" | "--request" => {
                         method_mutates = !v.text.eq_ignore_ascii_case("GET") && !v.text.eq_ignore_ascii_case("HEAD");
                     }
-                    "-o" | "--output" => write_target(v, ctx, cwd, out),
+                    "--output-dir" => dir = Some(v.clone()),
+                    // `--variable name@file`
+                    "--variable" => {
+                        if let Some((_, file)) = v.text.split_once('@').filter(|(n, _)| !n.contains('=')) {
+                            files.push(Word {
+                                text: format!("@{file}"),
+                                ..v.clone()
+                            });
+                        }
+                    }
+                    "-K" | "--config" => {
+                        out.op(
+                            OpKind::DynamicCode,
+                            Some(format!("curl -K {}", v.text)),
+                            Evidence::Unresolved,
+                        );
+                        out.unresolved("`curl` reads options from a file, which may name files to send or write");
+                    }
+                    // Without a `=` it is a file of cookies.
+                    "-b" | "--cookie" if !v.text.contains('=') && !v.text.is_empty() => files.push(file_word(v)),
+                    _ if CURL_PROXIES.contains(&t) => proxies.push(v.clone()),
+                    _ if CURL_WRITES.contains(&t) => write_target(v, ctx, cwd, out),
                     "--url" => urls.push(v.clone()),
                     "-H" | "--header" | "-u" | "--user" if v.dynamic => credentials.push(v.clone()),
                     _ => {}
@@ -202,7 +312,19 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
             hosts.push((UNRESOLVED.into(), url));
         }
     }
+    for proxy in &proxies {
+        send(proxy, false, &sink_host(proxy), ctx, out);
+    }
+    let remote_name = args
+        .iter()
+        .any(|w| matches!(w.text.as_str(), "-O" | "--remote-name" | "--remote-name-all"));
     for (host, url) in &hosts {
+        if remote_name && !url.dynamic {
+            saved(url, dir.as_ref(), ctx, cwd, out);
+        }
+        for file in &files {
+            payload(file, &sink_host(url), ctx, cwd, out, facts);
+        }
         let sink = &sink_host(url);
         // Unquoted, a value known only at run time may split into further URLs.
         let named = if url.quoted { sink } else { host };
