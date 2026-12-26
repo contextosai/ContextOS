@@ -153,12 +153,12 @@ fn wget(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
     }
     for url in &urls {
         let sink = &sink_host(url);
-        send(url, false, sink, ctx, cwd, out);
+        send(url, false, sink, ctx, out);
         for word in &described {
-            send(word, true, sink, ctx, cwd, out);
+            send(word, true, sink, ctx, out);
         }
         for word in &sends {
-            send(word, false, sink, ctx, cwd, out);
+            send(word, false, sink, ctx, out);
         }
         let Some(host) = host_resource(ctx, url, out) else {
             continue;
@@ -196,11 +196,11 @@ fn httpie(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fa
     };
     let items: Vec<&&Word> = rest.collect();
     let sink = &sink_host(url);
-    send(url, false, sink, ctx, cwd, out);
+    send(url, false, sink, ctx, out);
     for item in &items {
         // `Name:value` is a header; `name=value` and `name==value` are data.
         let header = item.text.find(':').is_some_and(|c| !item.text[..c].contains('='));
-        send(item, header, sink, ctx, cwd, out);
+        send(item, header, sink, ctx, out);
     }
     let Some(host) = host_resource(ctx, url, out) else {
         return;

@@ -25,9 +25,9 @@ mod words;
 mod wrap;
 
 pub(crate) use carried::AUTHENTICATION;
+pub use carried::Carried;
 pub use net::host_of;
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::observation::{DataFlow, Evidence, OpKind, Operation, Resource, ResourceKind, Sink};
@@ -54,8 +54,8 @@ pub struct Context<'a> {
     /// Whether `$HOME`, `$USER` and the other stable variables may be expanded from
     /// `env`; false for a line that reassigns one.
     pub stable_env: bool,
-    /// Variables the line assigned from sensitive data, with the sources they hold.
-    pub tainted: BTreeMap<String, Vec<String>>,
+    /// Sensitive data the line's words hold; empty at the start of a line.
+    pub carried: Carried,
 }
 
 impl std::fmt::Debug for Context<'_> {
@@ -220,15 +220,19 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
                 continue;
             }
             let mut nested_sources = Vec::new();
+            let mut substituted = Vec::new();
             for nested in &command.nested {
                 let mut sub = Analysis::default();
                 let facts = script_into(nested, ctx, &cwd, &mut sub, depth + 1);
-                nested_sources.extend(facts.sources);
+                nested_sources.extend(facts.sources.iter().cloned());
+                substituted.push((nested.clone(), facts.sources));
                 if facts.fetches {
                     nested_sources.push("network".into());
                 }
                 out.merge(sub);
             }
+            scope.carried.substitute(substituted);
+            let ctx = &scope;
             let facts = simple_into(command, ctx, &cwd, out, depth);
             for host in &facts.sinks {
                 for source in tainted.iter().chain(&nested_sources) {
@@ -273,9 +277,9 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
                 }
                 printed.extend(tainted.iter().cloned());
             }
-            let assigned = carried::assigned(command, ctx, &cwd, &facts);
+            let assigned = carried::assigned(command, ctx, &facts);
             last = facts;
-            scope.tainted.extend(assigned);
+            scope.carried.assign(assigned);
         }
     }
     // Whatever reads this script's output reads every source it printed, whichever

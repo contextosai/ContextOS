@@ -136,7 +136,7 @@ pub fn observe(call: &ToolCall, policy: &Policy, machine: &Machine, detectors: &
         environments: &environments,
         admin_programs: machine.admin_programs.clone(),
         stable_env: true,
-        tainted: std::collections::BTreeMap::new(),
+        carried: crate::analyze::Carried::default(),
     };
     let kind = tool_kind(&call.tool);
     let mut analysis = Analysis::default();

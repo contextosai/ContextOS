@@ -206,9 +206,9 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
         let sink = &sink_host(url);
         // Unquoted, a value known only at run time may split into further URLs.
         let named = if url.quoted { sink } else { host };
-        send(url, false, sink, ctx, cwd, out);
+        send(url, false, sink, ctx, out);
         for h in &headers {
-            send(h, true, sink, ctx, cwd, out);
+            send(h, true, sink, ctx, out);
             // `-H @file` reads headers from the file.
             if h.text.starts_with('@') {
                 payload(h, sink, ctx, cwd, out, facts);
@@ -225,7 +225,7 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
                     .any(|w| matches!(w.text.as_str(), "-o" | "-O" | "--output" | "--remote-name"));
         }
         for d in &data {
-            send(d, false, sink, ctx, cwd, out);
+            send(d, false, sink, ctx, out);
             payload(d, host, ctx, cwd, out, facts);
             for name in variables_in(d) {
                 if credential_name(&name) {
@@ -243,7 +243,7 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
         for c in &credentials {
             for name in variables_in(c) {
                 // A variable the line filled from a file is judged by that file.
-                if ctx.tainted.get(&name).is_none_or(Vec::is_empty) {
+                if !ctx.carried.taints(&name) {
                     out.flow(
                         &format!("credential:{name}"),
                         Sink::Network(named.clone()),

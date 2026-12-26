@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use contextos_endpoint::analyze::{Context, analyze_command};
+use contextos_endpoint::analyze::{Carried, Context, analyze_command};
 use contextos_endpoint::paths::Catalog;
 use libfuzzer_sys::fuzz_target;
 
@@ -27,6 +27,7 @@ fuzz_target!(|data: &[u8]| {
         environments: &environments,
         admin_programs: vec!["ctx".into()],
         stable_env: true,
+        carried: Carried::default(),
     };
     let first = analyze_command(command, &ctx);
     let second = analyze_command(command, &ctx);
