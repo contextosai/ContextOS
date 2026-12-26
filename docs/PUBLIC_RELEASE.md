@@ -78,12 +78,14 @@ storage formats. The client packages go to npm from 0.1.0-alpha.12 and to PyPI f
 
 After a release is published, update `TAG` and the three archive checksums in
 `skills/contextos-guard/scripts/install_ctx.sh` from the release's `.sha256` files. The
-skill installs that release, so it always names one that is already public.
+skill installs that release, so it always names one that is already public. For the
+same reason, update `tag` in README's Quickstart then, not in the preparation PR, and
+run that block once.
 
 Two CI jobs gate every release. `upgrade` runs the previous release's binaries on
 PostgreSQL with that release's packs, then this build on the same database, and checks
 the chain verifies online and offline (`scripts/upgrade_check.py`); `quickstart` runs
-README's Quickstart as written on fresh Linux and macOS runners within ten minutes
+the source path of README's Quickstart as written on fresh Linux and macOS runners within ten minutes
 (`scripts/quickstart_from_readme.py`). After publishing a release, set the `upgrade`
 job's `PREVIOUS_RELEASE` to it.
 

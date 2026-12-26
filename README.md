@@ -1,48 +1,52 @@
 # ContextOS
 
-[![CI](https://github.com/contextosai/ContextOS/actions/workflows/ci.yml/badge.svg)](https://github.com/contextosai/ContextOS/actions/workflows/ci.yml)
+[![CI](https://github.com/contextosai/ContextOS/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/contextosai/ContextOS/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **Enforce business rules before AI agents act.**
 
-[ContextOS](https://contextosai.com/) lets each team choose its own models,
-frameworks, and tools while your organization controls what agents can do.
-It's open source and self-hosted. You keep your identity provider, approval
-services, and signing keys.
+One agent deploys during a change freeze. Another adds a new hire to the payroll
+admins. A third gets approval for a quote, then changes the price before sending it.
+**Each agent was allowed to use the tool. None should have made that call.**
 
-- **[Execution gateway](https://contextosai.com/docs/runtime/gateway)** ·
-  The Rust gateway (`contextosd`) checks each HTTP or MCP tool call against the
-  authorized task, team policies, and shared limits. It can allow the call,
-  block it, or pause for approval.
-- **[Fleet governance](https://contextosai.com/docs/runtime/tower)** ·
-  Tower shows which agents ran across connected deployments, who owns them,
-  and what they did. Operators can stop new actions. Auditors can verify
-  signed records offline with the `ctx` CLI.
-- **[Open execution contract](https://contextosai.com/docs/implementation/execution-contract)** ·
-  Versioned [schemas](schemas) and [conformance tests](conformance/README.md)
-  let you implement the same rules for authority, approvals, and outcomes in
-  your own runtime.
+[ContextOS](https://contextosai.com/) is an open-source gateway that you run between
+your agents and their tools. It checks each HTTP or MCP tool call against the task,
+your team's rules, and shared limits. Then it allows the call, blocks it, or pauses it
+for approval, and keeps a signed record.
 
-[Quickstart](#quickstart) · [Connect an agent](#connect-an-agent) · [Deployment](#deploy-across-teams) · [Guide](docs/GUIDE.md) · [Releases](https://github.com/contextosai/ContextOS/releases)
+**[Try the Agent Failure Lab](https://contextosai.com/lab)** to replay five failures
+in your browser, or [run the gateway locally](#quickstart) without Rust or an account.
+
+[Use cases](#where-it-applies) · [Quickstart](#quickstart) · [How it works](#how-it-works) · [Connect an agent](#connect-an-agent) · [Deployment](#deploy-across-teams) · [Guide](docs/GUIDE.md) · [Releases](https://github.com/contextosai/ContextOS/releases) · [Discussions](https://github.com/contextosai/ContextOS/discussions)
 
 > **Alpha** · The current release is [v0.1.0-alpha.31](docs/releases/v0.1.0-alpha.31.md).
 > APIs and storage formats can change. Review the [changelog](CHANGELOG.md)
 > and [security policy](SECURITY.md) before deploying.
 
+<!-- DEMO RECORDING GOES HERE: a real terminal capture of ./examples/onboarding/run.sh,
+     15 seconds or less and 800 KB or less, with alt text that describes the output. -->
+
 ## Where it applies
 
-| Team | What the agent is asked to do | A rule the team can enforce |
+| Team | What can go wrong | What ContextOS does |
 |---|---|---|
-| Cloud & SRE | Deploy a service | Keep staging changes [out of production](docs/GUIDE.md#effects-aimed-at-another-environment) and enforce [change freezes](docs/GUIDE.md#change-freezes-and-out-of-hours-windows). |
-| Finance & procurement | Place orders in an ERP system | Enforce [one project budget](docs/SHARED_GUARANTEES.md) across concurrent agents and purchasing tools. |
-| Privacy & compliance | Share regulated records with a vendor | Restrict which tools, vendors, and regions can receive [classified data](docs/GUIDE.md#regulated-data-categories-and-where-they-may-go). |
-| Software engineering | Delegate changes to coding agents | [Limit each agent's permissions](docs/GUIDE.md#delegating-to-child-runs-subagent-lanes) and [cap model usage](docs/GUIDE.md#usage-ceilings-across-runs). |
-| HR & IT | Set up a new employee | Grant access only to the [groups named in the request](docs/GUIDE.md#bind-the-run-to-what-the-principal-asked). |
-| Sales & customer success | Send a proposal | Require [fresh approval](docs/GUIDE.md#4-integrate-your-services) if the agent changes the recipient or quoted price. |
-| Operations & logistics | Book a shipment | [Detect duplicate requests](docs/GUIDE.md#the-same-request-from-another-run) and check the carrier's records after a timeout. |
+| Cloud & SRE | An agent working on staging changes production, or deploys during a freeze. | Keeps changes in the [right environment](docs/GUIDE.md#effects-aimed-at-another-environment) and enforces [change freezes](docs/GUIDE.md#change-freezes-and-out-of-hours-windows). |
+| Finance & procurement | Two agents each place an order that fits the budget. Together, they overspend. | Reserves each order against [one shared budget](docs/SHARED_GUARANTEES.md) before it's placed. |
+| HR & IT | An agent setting up a new hire also gives them payroll access. | Allows only the [groups named in the request](docs/GUIDE.md#bind-the-run-to-what-the-principal-asked). |
+| Sales & customer success | The agent changes the price or recipient after a proposal is approved. | Requires [a new approval](docs/GUIDE.md#4-integrate-your-services), because each one covers a single exact action. |
+| Privacy & compliance | An agent sends regulated records to a vendor that isn't cleared for them. | Limits which tools, vendors, and regions can receive [classified data](docs/GUIDE.md#regulated-data-categories-and-where-they-may-go). |
+| Software engineering | Coding agents get more access than the task needs, or run up the model bill. | [Limits each agent's permissions](docs/GUIDE.md#delegating-to-child-runs-subagent-lanes) and [caps model usage](docs/GUIDE.md#usage-ceilings-across-runs). |
+| Operations & logistics | The same request arrives twice, and two shipments are booked. | [Detects the duplicate](docs/GUIDE.md#the-same-request-from-another-run) before the second booking. |
+| Customer support | A refund times out, so the agent sends it again. | Holds the first refund as unknown until [the provider's records or an operator](docs/GUIDE.md#reconciling-unknown-effects) settle it. |
+| Platform & security | An MCP tool changes after your team reviewed it. | Checks [pinned tools](docs/GUIDE.md#when-a-dependency-fails) regularly, and refuses calls once it finds a changed schema. |
 
-Configure these policies for your own tools with the [control templates](deploy/profiles/controls/README.md)
-and [workload guides](docs/USE_CASES.md).
+You choose which rules apply to each tool. Start from the [control templates](deploy/profiles/controls/README.md)
+or the [workload guides](docs/USE_CASES.md).
+
+**Why not build these checks into each tool?** If an action only writes to a database
+you own, a transaction is simpler, so use one. But it can't tell you whether an order
+that timed out reached the supplier, or hold several systems to one budget.
+[See how the two approaches compare](docs/WHY_NOT_A_TRANSACTION.md).
 
 ## Quickstart
 
@@ -50,21 +54,25 @@ and [workload guides](docs/USE_CASES.md).
 IT can grant team access immediately. Procurement needs Finance to approve
 the laptop order.
 
-The demo runs the real gateway locally with a scripted agent, simulated
-business systems, and a simulated reviewer. No model key or company account
-is required.
+The demo runs the real gateway on your machine with a scripted agent, simulated
+business systems, and a simulated reviewer. You don't need Rust, a model key, or an
+account.
 
-Use Bash and Python 3.9+ on macOS with Apple silicon or Linux on x86-64 or ARM64
-with glibc 2.28+. A source checkout uses [the pinned Rust toolchain](rust-toolchain.toml).
-The first build takes a few minutes.
+You need Bash, Python 3.9+, and macOS on Apple silicon or Linux on x86-64 or ARM64
+with glibc 2.28+. The download is about 35 MB, and the demo takes a few seconds.
 
 ```sh
-git clone https://github.com/contextosai/ContextOS.git
-cd ContextOS
-./examples/onboarding/run.sh
+tag=v0.1.0-alpha.31
+os=$(uname -s | sed 's/Darwin/apple-darwin/; s/Linux/unknown-linux-gnu/')
+name=contextos-$tag-$(uname -m | sed 's/arm64/aarch64/')-$os
+url=https://github.com/contextosai/ContextOS/releases/download/$tag/$name.tar.gz
+curl -fL -O "$url" -O "$url.sha256" &&
+  { sha256sum -c "$name.tar.gz.sha256" 2>/dev/null || shasum -a 256 -c "$name.tar.gz.sha256"; } &&
+  tar -xzf "$name.tar.gz" && cd "$name" &&
+  ./examples/onboarding/run.sh
 ```
 
-Watch what happens when the agent changes the group or the laptop model.
+Watch what happens when the agent changes the group or the laptop model:
 
 ```text
 ALLOWED   Added emp_42 to design.
@@ -75,14 +83,27 @@ ALLOWED   Procurement received the approved standard laptop order.
 BLOCKED   A second run tried to add the same membership.
 ```
 
-**Only two calls reach the tools.** The script checks the arguments received
-by the directory and Procurement, stops the gateway, and verifies the signed
-audit trail offline. Follow the [walkthrough](examples/onboarding/README.md)
-to inspect the rules and the receipt in `receipts/onboarding/`.
+**Only two calls reach the tools.** The script checks the arguments that the directory
+and Procurement received, then verifies the signed audit trail offline. The
+[walkthrough](examples/onboarding/README.md) explains the rules and the receipt.
 
-**Without Rust** · If your [verified release archive](docs/VERIFY_RELEASE.md)
-includes `examples/onboarding`, run `./examples/onboarding/run.sh` from the
-unpacked directory.
+**Next, try a shared limit.** Run `./examples/shared-guarantees/run.sh` from the same
+directory. Two agents compete for one limit, then a third loses the provider's
+response. [See what each step shows](examples/shared-guarantees/README.md).
+
+**Check who built the archive.** The checksum catches a damaged download. The
+[provenance and signature](docs/VERIFY_RELEASE.md) show that it came from this
+repository's release workflow.
+
+**Build from source.** This uses [the pinned Rust toolchain](rust-toolchain.toml),
+and the first build takes a few minutes.
+
+```sh
+git clone https://github.com/contextosai/ContextOS.git
+cd ContextOS
+./examples/onboarding/run.sh
+./examples/shared-guarantees/run.sh
+```
 
 ## How it works
 
@@ -106,6 +127,21 @@ flowchart LR
    ContextOS holds the reservation until a [provider query or operator review](docs/GUIDE.md#reconciling-unknown-effects)
    resolves it. The gateway signs each audit entry with Ed25519 and links it
    to the previous entry.
+
+ContextOS has three parts:
+
+- **[Execution gateway](https://contextosai.com/docs/runtime/gateway)** ·
+  The Rust gateway (`contextosd`) checks each HTTP or MCP tool call against the
+  authorized task, team policies, and shared limits. It can allow the call,
+  block it, or pause for approval.
+- **[Fleet governance](https://contextosai.com/docs/runtime/tower)** ·
+  Tower shows which agents ran across connected deployments, who owns them,
+  and what they did. Operators can stop new actions. Auditors can verify
+  signed records offline with the `ctx` CLI.
+- **[Open execution contract](https://contextosai.com/docs/implementation/execution-contract)** ·
+  Versioned [schemas](schemas) and [conformance tests](conformance/README.md)
+  let you implement the same rules for authority, approvals, and outcomes in
+  your own runtime.
 
 **Enforcement depends on the call path.** Give provider credentials to the
 gateway and [restrict direct access](docs/integrations/egress.md) from agents.
@@ -161,6 +197,8 @@ to named owners and a recovery exercise before expanding.
 - **Developers** · [Glossary](docs/GLOSSARY.md) · [Pack authoring](skills/contextos-pack-authoring/SKILL.md) · [Architecture decisions](docs/adr) · [Verified properties](docs/verification/PROPERTIES.md)
 
 ## Contributing and support
+
+If ContextOS is useful to you, a star helps other agent builders find it.
 
 See [Contributing](CONTRIBUTING.md) for the development setup and tests, and
 [Governance](GOVERNANCE.md) for how decisions are made. Ask questions in
