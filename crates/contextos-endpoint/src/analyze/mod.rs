@@ -14,6 +14,7 @@ mod clients;
 mod cloud;
 mod control;
 mod curl;
+mod find;
 mod fs;
 mod git;
 mod inject;
@@ -452,6 +453,10 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
             outputs::analyze(&program, simple, ctx, cwd, out);
             if let Some(inner) = launched::arguments(&program, simple, ctx, cwd, out, depth) {
                 return inner;
+            }
+            if matches!(program.as_str(), "find" | "gfind") {
+                find::analyze(simple, ctx, cwd, out, depth, &mut facts);
+                return facts;
             }
             fs::analyze(&program, simple, ctx, cwd, out, &mut facts);
         }

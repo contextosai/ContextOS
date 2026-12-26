@@ -2,9 +2,7 @@
 
 use std::path::Path;
 
-use super::{
-    Analysis, Context, Facts, carried, clients, display, path_resource, sensitive_read, simple_into, write_target,
-};
+use super::{Analysis, Context, Facts, carried, clients, display, path_resource, sensitive_read, write_target};
 use crate::observation::{Evidence, OpKind};
 use crate::paths::resolve;
 use crate::shell::{RedirOp, Simple, Word, has_flag, operands, option_joined, option_value};
@@ -111,7 +109,6 @@ pub(super) fn analyze(
                 delete(word, recursive, ctx, cwd, out);
             }
         }
-        "find" => find(simple, ctx, cwd, out, facts),
         "cp" | "mv" | "install" | "ln" | "rsync_local" => {
             // `-t DIR` / `--target-directory=DIR` names the destination first.
             let named = option_value(simple, Some("t"), "target-directory")
@@ -465,51 +462,5 @@ fn keygen(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
             ..file.clone()
         };
         write_target(&public, ctx, cwd, out);
-    }
-}
-
-/// `find`: `-delete` deletes what it matches; `-exec`/`-execdir` run a command on it.
-fn find(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
-    let args = &simple.argv;
-    let start = args
-        .iter()
-        .skip(1)
-        .find(|w| !w.text.starts_with('-') && !matches!(w.text.as_str(), "(" | ")" | "!"))
-        .cloned()
-        .unwrap_or(Word {
-            text: ".".into(),
-            ..Word::default()
-        });
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].text.as_str() {
-            "-delete" => delete(&start, true, ctx, cwd, out),
-            "-exec" | "-execdir" | "-ok" | "-okdir" => {
-                let inner: Vec<Word> = args[i + 1..]
-                    .iter()
-                    .take_while(|w| !matches!(w.text.as_str(), ";" | "+"))
-                    .map(|w| {
-                        if w.text == "{}" {
-                            Word {
-                                text: start.text.clone(),
-                                glob: true,
-                                ..w.clone()
-                            }
-                        } else {
-                            w.clone()
-                        }
-                    })
-                    .collect();
-                i += inner.len();
-                let inner = Simple {
-                    argv: inner,
-                    ..Simple::default()
-                };
-                let inner_facts = simple_into(&inner, ctx, cwd, out, 1);
-                facts.sources.extend(inner_facts.sources);
-            }
-            _ => {}
-        }
-        i += 1;
     }
 }

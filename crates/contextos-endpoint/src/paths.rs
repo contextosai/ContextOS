@@ -171,17 +171,27 @@ const PROTECTED_SYSTEM: &[&str] = &[
 /// A glob over one path component: `*` and `?` only.
 #[must_use]
 pub fn glob_match(pattern: &str, text: &str) -> bool {
-    fn go(p: &[char], t: &[char]) -> bool {
-        match p.split_first() {
-            None => t.is_empty(),
-            Some(('*', rest)) => (0..=t.len()).any(|i| go(rest, &t[i..])),
-            Some(('?', rest)) => !t.is_empty() && go(rest, &t[1..]),
-            Some((c, rest)) => t.first() == Some(c) && go(rest, &t[1..]),
-        }
-    }
     let p: Vec<char> = pattern.chars().collect();
     let t: Vec<char> = text.chars().collect();
-    go(&p, &t)
+    let (mut i, mut j) = (0, 0);
+    // Where to resume when a match fails: after the last `*`, one character further on.
+    // Only the last one is ever retried, so a pattern of many `*` costs no more.
+    let mut retry: Option<(usize, usize)> = None;
+    while j < t.len() {
+        if p.get(i) == Some(&'*') {
+            retry = Some((i + 1, j));
+            i += 1;
+        } else if p.get(i).is_some_and(|c| *c == '?' || *c == t[j]) {
+            i += 1;
+            j += 1;
+        } else if let Some((after, at)) = retry {
+            retry = Some((after, at + 1));
+            (i, j) = (after, at + 1);
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
 }
 
 /// A glob over a whole path: `**` matches any number of components.
