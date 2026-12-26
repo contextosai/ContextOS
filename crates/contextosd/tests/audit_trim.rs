@@ -242,6 +242,10 @@ async fn a_segment_that_does_not_read_back_as_the_store_holds_it_is_kept() {
 }
 
 async fn serve<L: AppendLog + 'static>(log: L, request_timeout: Duration) -> String {
+    serve_with(Arc::new(MemoryStore::new()), log, request_timeout).await
+}
+
+async fn serve_with<L: AppendLog + 'static>(store: Arc<MemoryStore>, log: L, request_timeout: Duration) -> String {
     let config = Config::parse(&format!(
         r#"
         [server]
@@ -267,7 +271,7 @@ async fn serve<L: AppendLog + 'static>(log: L, request_timeout: Duration) -> Str
     .unwrap();
     let state = build_state(
         &config,
-        Arc::new(MemoryStore::new()),
+        store,
         log,
         AuditSigner::from_seed("audit-1", [5; 32]),
         HashMap::new(),
@@ -372,6 +376,29 @@ async fn a_log_too_long_for_one_request_is_verified_in_parts() {
     let elsewhere = get(format!("?after=5000:sha256:{}", "0".repeat(64))).await.unwrap();
     assert_eq!(elsewhere.status(), 409);
     assert_eq!(elsewhere.json::<Value>().await.unwrap()["verified"], false);
+}
+
+/// A chain whose last entries were deleted still links up; that they were archived
+/// shows they existed.
+#[tokio::test]
+async fn a_chain_cut_before_its_last_archived_entry_does_not_verify() {
+    for (archived, expected) in [(5, 200), (6, 409)] {
+        let store = Arc::new(MemoryStore::new());
+        let body = json!({"next_sequence": archived + 1, "previous_manifest": null, "last_record_hash": null,
+            "segments": 1, "last_sealed_at": null, "pending": null});
+        let key = DocKey::new(TENANT, DocKind::DeliveryCursor, "audit_archive");
+        store.create(&key, &body).await.unwrap();
+        let log = Arc::new(MemoryLog::new());
+        let writer = AuditWriter::new(log.clone(), AuditSigner::from_seed("audit-1", [5; 32]));
+        for n in 0..5 {
+            let payload = json!({"n": n});
+            writer.append(TENANT, "tool_called", payload, &at(DAY0)).await.unwrap();
+        }
+        let base = serve_with(store, log, Duration::from_secs(5)).await;
+        let url = format!("{base}/v1/audit/verify");
+        let answer = reqwest::Client::new().get(url).bearer_auth("reader-key").send().await;
+        assert_eq!(answer.unwrap().status(), expected);
+    }
 }
 
 /// A log whose reads fail with the error it holds.

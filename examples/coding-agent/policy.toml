@@ -158,6 +158,7 @@ capture = "redacted"
 # Whether a developer may pause enforcement (`ctx endpoint pause --minutes N
 # --reason "..."`), and for how long. While paused the policy runs in shadow mode:
 # decisions are journaled, not enforced, and Tower sees who paused, until when, why.
+# Outside the individual profile a pause needs a listed approver's signature.
 # [pause]
 # allowed = true
 # max_minutes = 60

@@ -36,10 +36,21 @@ minor versions may break APIs and every break is listed.
   `scopes` must include `openid`.
 - `GET /v1/audit/verify` answers `202` with `next` when the chain is too long for one
   request ([how to continue](docs/GUIDE.md#verifying-a-long-chain)), and `503` rather
-  than `409` when the store cannot be read.
+  than `409` when the store cannot be read. A chain that ends before its last archived
+  entry answers `409`.
+- **Pausing endpoint protection needs an approver's signature** outside the
+  `individual` profile, and wherever approvers are listed or the policy requires
+  signatures: `ctx endpoint pause` signs as `approve` does, and an unsigned
+  `pause.json` has no effect ([details](docs/integrations/claude-code.md#pause-protection)).
 
 ### Fixed
 
+- The endpoint's shell analysis follows a credential file into a request's headers,
+  user and URL, through shell variables and pipelines inside `$(…)`, for `curl`,
+  `wget` and HTTPie. It reads bundled `curl` options (`-sT key`, `-d@key`), and treats
+  `openssl s_client` as a connection that sends its standard input. A token file may
+  still authenticate to an allowed host; clear other hosts with
+  `[network] secret_hosts`.
 - Verifying a long audit chain no longer times out, and entries the archiver trims
   meanwhile no longer read as a broken chain.
 - Tower: the page of an agent with a dot in its name survives a reload; agents, cases

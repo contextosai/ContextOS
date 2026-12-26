@@ -139,6 +139,12 @@ pub fn parse(source: &str) -> Script {
     parse_at(source, 0)
 }
 
+/// The scripts a dynamic word's text substitutes (`$(…)`, backquotes, `<(…)`).
+#[must_use]
+pub fn substitutions(text: &str) -> Vec<Script> {
+    lexer::nested_subs(text).iter().map(|s| parse(s)).collect()
+}
+
 fn parse_at(source: &str, depth: usize) -> Script {
     let mut script = Script::default();
     if depth > MAX_DEPTH {

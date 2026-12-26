@@ -2,9 +2,10 @@
 
 use std::path::Path;
 
-use super::{Analysis, Context, Facts, fs::credential_name, identity, sensitive_read, write_target};
+use super::carried::send;
+use super::{Analysis, Context, Facts, identity, sensitive_read, words, write_target};
 use crate::observation::{Evidence, OpKind, ResourceKind, Sink};
-use crate::shell::{Simple, Word};
+use crate::shell::{RedirOp, Simple, Word};
 
 /// The host of a URL or `host[:port]`, lower-cased; `None` when it is dynamic.
 #[must_use]
@@ -20,57 +21,27 @@ pub fn host_of(text: &str) -> Option<String> {
     (!host.is_empty() && !host.contains('$')).then(|| host.to_ascii_lowercase())
 }
 
-/// curl options that send data, and whether their value may name a file with `@`.
-const CURL_DATA: &[&str] = &[
-    "-d",
-    "--data",
-    "--data-binary",
-    "--data-raw",
-    "--data-ascii",
-    "--data-urlencode",
-    "--json",
-    "-F",
-    "--form",
-    "--form-string",
-];
-const CURL_VALUED: &[&str] = &[
-    "-H",
-    "--header",
-    "-o",
-    "--output",
-    "-u",
-    "--user",
-    "-X",
-    "--request",
-    "-A",
-    "--user-agent",
-    "-e",
-    "--referer",
-    "-b",
-    "--cookie",
-    "-c",
-    "--cookie-jar",
-    "-x",
-    "--proxy",
-    "-m",
-    "--max-time",
-    "--connect-timeout",
-    "-w",
-    "--write-out",
-    "-K",
-    "--config",
-    "--cacert",
-    "--cert",
-    "--key",
-    "-E",
-    "--resolve",
-    "--retry",
-    "-r",
-    "--range",
-    "-T",
-    "--upload-file",
-    "--url",
-];
+/// Where data sent to `url` goes: its host, even when the path or query is only known
+/// at run time; `<unresolved>` when the host itself is.
+pub(super) fn sink_host(url: &Word) -> String {
+    let rest = url.text.split_once("://").map_or(url.text.as_str(), |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    Some(authority)
+        .filter(|a| !a.contains(['$', '`']))
+        .and_then(host_of)
+        .unwrap_or_else(|| UNRESOLVED.into())
+}
+
+pub(super) const UNRESOLVED: &str = "<unresolved>";
+
+/// The command sends its standard input to `host`: what a redirection feeds it, and
+/// what the pipeline carries.
+pub(super) fn sends_stdin(host: &str, out: &mut Analysis, facts: &mut Facts) {
+    for source in &facts.sources {
+        out.flow(source, Sink::Network(host.into()), Evidence::Declared);
+    }
+    facts.sinks.push(host.into());
+}
 
 pub(super) fn analyze(
     program: &str,
@@ -81,7 +52,7 @@ pub(super) fn analyze(
     facts: &mut Facts,
 ) {
     match program {
-        "curl" => curl(simple, ctx, cwd, out, facts),
+        "curl" => super::curl::analyze(simple, ctx, cwd, out, facts),
         "wget" => wget(simple, ctx, cwd, out, facts),
         "http" | "https" | "xh" => httpie(simple, ctx, cwd, out, facts),
         "nc" | "ncat" | "netcat" | "telnet" | "socat" => raw(program, simple, ctx, out, facts),
@@ -90,7 +61,7 @@ pub(super) fn analyze(
     }
 }
 
-fn host_resource(ctx: &Context<'_>, word: &Word, out: &mut Analysis) -> Option<String> {
+pub(super) fn host_resource(ctx: &Context<'_>, word: &Word, out: &mut Analysis) -> Option<String> {
     if word.dynamic {
         out.unresolved(format!("destination `{}` is only known at run time", word.text));
         return None;
@@ -102,21 +73,25 @@ fn host_resource(ctx: &Context<'_>, word: &Word, out: &mut Analysis) -> Option<S
 
 /// Records an upload of `payload` (an `@file`, `-` for standard input, or literal
 /// data) to `host`.
-fn payload(word: &str, host: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
-    if word == "@-" || word == "-" || word.ends_with("=@-") {
-        facts.sinks.push(host.into());
+pub(super) fn payload(word: &Word, host: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
+    let text = word.text.as_str();
+    if text == "@-" || text == "-" || text.ends_with("=@-") {
+        sends_stdin(host, out, facts);
         return;
     }
-    let file = word
+    let file = text
         .rsplit_once("=@")
-        .map(|(_, f)| f)
-        .or_else(|| word.strip_prefix('@'))
-        .or_else(|| word.strip_prefix('<'));
+        .or_else(|| text.rsplit_once("=<"))
+        // `-F 'f=@key;type=text/plain'`
+        .map(|(_, f)| f.split(';').next().unwrap_or(f))
+        .or_else(|| text.strip_prefix('@'))
+        .or_else(|| text.strip_prefix('<').filter(|f| !f.starts_with('(')));
     if let Some(file) = file {
-        let w = Word {
+        let file = Word {
             text: file.into(),
-            ..Word::default()
+            ..word.clone()
         };
+        let w = words::known(&file, ctx, cwd).unwrap_or(Word { dynamic: false, ..file });
         if let Some(source) = sensitive_read(&w, ctx, cwd, out) {
             out.flow(&source, Sink::Network(host.into()), Evidence::Declared);
             facts.sources.retain(|s| s != &source);
@@ -124,117 +99,11 @@ fn payload(word: &str, host: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Anal
     }
 }
 
-fn curl(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
-    let args = &simple.argv;
-    let mut urls = Vec::new();
-    let mut data = Vec::new();
-    let mut uploads = Vec::new();
-    let mut method_mutates = false;
-    let mut credentials = Vec::new();
-    let mut i = 1;
-    while i < args.len() {
-        let t = args[i].text.as_str();
-        let value = args.get(i + 1);
-        if CURL_DATA.contains(&t) {
-            if let Some(v) = value {
-                data.push(v.clone());
-            }
-            i += 2;
-            continue;
-        }
-        if let Some((name, v)) = t.split_once('=').filter(|(n, _)| CURL_DATA.contains(n)) {
-            let _ = name;
-            data.push(Word {
-                text: v.into(),
-                ..args[i].clone()
-            });
-            i += 1;
-            continue;
-        }
-        if CURL_VALUED.contains(&t) {
-            if let Some(v) = value {
-                match t {
-                    "-T" | "--upload-file" => uploads.push(v.clone()),
-                    "-X" | "--request" => {
-                        method_mutates = !v.text.eq_ignore_ascii_case("GET") && !v.text.eq_ignore_ascii_case("HEAD");
-                    }
-                    "-o" | "--output" => write_target(v, ctx, cwd, out),
-                    "--url" => urls.push(v.clone()),
-                    "-H" | "--header" | "-u" | "--user" if v.dynamic => credentials.push(v.clone()),
-                    _ => {}
-                }
-            }
-            i += 2;
-            continue;
-        }
-        if !t.starts_with('-') {
-            urls.push(args[i].clone());
-        }
-        i += 1;
+pub(super) fn file_word(word: &Word) -> Word {
+    Word {
+        text: format!("@{}", word.text),
+        ..word.clone()
     }
-    let sends = !data.is_empty() || !uploads.is_empty() || method_mutates;
-    let mut hosts = Vec::new();
-    for url in &urls {
-        if let Some(host) = host_resource(ctx, url, out) {
-            hosts.push(host);
-        } else if url.dynamic {
-            hosts.push("<unresolved>".into());
-        }
-    }
-    for host in &hosts {
-        if sends {
-            out.op(OpKind::NetworkUpload, Some(host.clone()), Evidence::Declared);
-            facts.payload_sources.push(host.clone());
-        } else {
-            out.op(OpKind::NetworkFetch, Some(host.clone()), Evidence::Declared);
-            facts.fetches = !simple.redirects.iter().any(|r| r.fd.is_none_or(|fd| fd == 1))
-                && !args
-                    .iter()
-                    .any(|w| matches!(w.text.as_str(), "-o" | "-O" | "--output" | "--remote-name"));
-        }
-        for d in &data {
-            payload(&d.text, host, ctx, cwd, out, facts);
-            for name in variables_in(d) {
-                if credential_name(&name) {
-                    out.flow(&format!("env:{name}"), Sink::Network(host.clone()), Evidence::Declared);
-                }
-            }
-        }
-        for u in &uploads {
-            let text = if u.text == "-" || u.text == "." {
-                "-".to_string()
-            } else {
-                format!("@{}", u.text)
-            };
-            payload(&text, host, ctx, cwd, out, facts);
-        }
-        for c in &credentials {
-            for name in variables_in(c) {
-                out.flow(
-                    &format!("credential:{name}"),
-                    Sink::Network(host.clone()),
-                    Evidence::Declared,
-                );
-            }
-        }
-    }
-}
-
-fn variables_in(word: &Word) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut rest = word.text.as_str();
-    while let Some(i) = rest.find('$') {
-        rest = &rest[i + 1..];
-        let r = rest.strip_prefix('{').unwrap_or(rest);
-        let name: String = r
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect();
-        if !name.is_empty() {
-            out.push(name);
-        }
-    }
-    out
 }
 
 fn wget(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
@@ -242,21 +111,31 @@ fn wget(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
     let mut sends = Vec::new();
     let mut urls = Vec::new();
     let mut to_stdout = false;
+    let mut described = Vec::new();
     let mut i = 1;
     while i < args.len() {
         let t = args[i].text.as_str();
+        let plain = |text: String| Word {
+            text,
+            ..args[i].clone()
+        };
         if let Some(file) = t
             .strip_prefix("--post-file=")
             .or_else(|| t.strip_prefix("--body-file="))
         {
-            sends.push(format!("@{file}"));
+            sends.push(plain(format!("@{file}")));
         } else if t.starts_with("--post-data=") || t.starts_with("--body-data=") || t.starts_with("--method=") {
-            sends.push(String::new());
+            sends.push(args[i].clone());
         } else if matches!(t, "--post-file" | "--body-file") {
-            sends.push(format!("@{}", args.get(i + 1).map_or("", |w| w.text.as_str())));
+            sends.extend(args.get(i + 1).map(file_word));
             i += 1;
         } else if matches!(t, "--post-data" | "--body-data" | "--method") {
-            sends.push(String::new());
+            sends.extend(args.get(i + 1).cloned());
+            i += 1;
+        } else if t.starts_with("--header=") || t.starts_with("--user-agent=") || t.starts_with("--referer=") {
+            described.push(args[i].clone());
+        } else if matches!(t, "--header" | "--user-agent" | "-U" | "--referer") {
+            described.extend(args.get(i + 1).cloned());
             i += 1;
         } else if t == "-O" || t == "--output-document" {
             match args.get(i + 1) {
@@ -273,6 +152,14 @@ fn wget(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
         i += 1;
     }
     for url in &urls {
+        let sink = &sink_host(url);
+        send(url, false, sink, ctx, out);
+        for word in &described {
+            send(word, true, sink, ctx, out);
+        }
+        for word in &sends {
+            send(word, false, sink, ctx, out);
+        }
         let Some(host) = host_resource(ctx, url, out) else {
             continue;
         };
@@ -307,17 +194,28 @@ fn httpie(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fa
     let Some(url) = first else {
         return;
     };
+    let items: Vec<&&Word> = rest.collect();
+    let sink = &sink_host(url);
+    send(url, false, sink, ctx, out);
+    for item in &items {
+        // `Name:value` is a header; `name=value` and `name==value` are data.
+        let header = item.text.find(':').is_some_and(|c| !item.text[..c].contains('='));
+        send(item, header, sink, ctx, out);
+    }
     let Some(host) = host_resource(ctx, url, out) else {
         return;
     };
-    let items: Vec<&&Word> = rest.collect();
     let data = items.iter().any(|w| w.text.contains('=') || w.text.contains('@'));
     if mutates || data {
         out.op(OpKind::NetworkUpload, Some(host.clone()), Evidence::Declared);
-        facts.sinks.push(host.clone());
+        sends_stdin(&host, out, facts);
         for item in items {
             if let Some((_, file)) = item.text.split_once('@') {
-                payload(&format!("@{file}"), &host, ctx, cwd, out, facts);
+                let file = Word {
+                    text: format!("@{file}"),
+                    ..(**item).clone()
+                };
+                payload(&file, &host, ctx, cwd, out, facts);
             }
         }
     } else {
@@ -361,7 +259,43 @@ fn raw(program: &str, simple: &Simple, ctx: &Context<'_>, out: &mut Analysis, fa
         return;
     };
     out.op(OpKind::NetworkUpload, Some(host.clone()), Evidence::Declared);
-    facts.sinks.push(host);
+    sends_stdin(&host, out, facts);
+}
+
+/// `openssl s_client -connect HOST:PORT`: a raw TLS connection that sends its standard
+/// input, like `nc`. With nothing to send it only reads the server's certificate.
+pub(super) fn tls_client(simple: &Simple, ctx: &Context<'_>, out: &mut Analysis, facts: &mut Facts) {
+    let args = &simple.argv;
+    let named = args.iter().enumerate().find_map(|(i, w)| {
+        let option = w.text.strip_prefix('-')?.trim_start_matches('-');
+        match option.split_once('=') {
+            Some(("connect" | "host", value)) => Some(Word {
+                text: value.into(),
+                ..w.clone()
+            }),
+            _ => matches!(option, "connect" | "host").then(|| args.get(i + 1).cloned())?,
+        }
+    });
+    // OpenSSL 3 also takes `host:port` as the last argument.
+    let last = args
+        .last()
+        .filter(|w| args.len() > 2 && !w.text.starts_with('-') && w.text.contains(':'));
+    let Some(target) = named.or_else(|| last.cloned()) else {
+        return;
+    };
+    let host = host_resource(ctx, &target, out).unwrap_or_else(|| UNRESOLVED.into());
+    let feeds = simple.heredoc.is_some()
+        || simple.redirects.iter().any(|r| {
+            matches!(r.op, RedirOp::In | RedirOp::ReadWrite | RedirOp::HereString) && r.target.text != "/dev/null"
+        });
+    let kind = if feeds {
+        OpKind::NetworkUpload
+    } else {
+        OpKind::NetworkFetch
+    };
+    out.op(kind, Some(host.clone()), Evidence::Declared);
+    facts.pipes_to.push(host.clone());
+    sends_stdin(&host, out, facts);
 }
 
 /// `scp`, `sftp` and `rsync`: an operand `[user@]host:path` is remote.

@@ -65,6 +65,7 @@ impl Fixture {
             environments: &environments,
             admin_programs: vec!["ctx".into()],
             stable_env: true,
+            carried: crate::analyze::Carried::default(),
         };
         analyze_command(command, &ctx)
     }

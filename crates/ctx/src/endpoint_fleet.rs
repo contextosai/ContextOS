@@ -224,7 +224,8 @@ pub(crate) fn report(store: &Store, endpoint: &Endpoint) -> Result<Value, Failur
             contextos_endpoint::inventory::mcp_servers(home, codex_home, &contextos_endpoint::mcp::pins(dir))
         }),
         resources: contextos_endpoint::resources::collect(dir, now),
-        paused: contextos_endpoint::pause::active(dir, &endpoint.policy, &endpoint.source, now),
+        paused: contextos_endpoint::pause::active(dir, &endpoint.policy, &endpoint.source, now)
+            .map(contextos_endpoint::pause::Pause::reported),
         plugins,
         skills,
     };

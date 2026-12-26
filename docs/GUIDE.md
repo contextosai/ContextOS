@@ -869,6 +869,12 @@ keep_days = 183        # default; less is refused outside development
   (`"verified": true`) or `409` (the chain does not verify). Only `200` says the whole
   chain is intact. A store that cannot be read is `503`, not a broken chain.
 
+  An intact chain proves that nothing before its last entry changed, not that nothing
+  followed: someone who can delete rows can delete the newest ones. A chain that ends
+  before its last archived entry answers `409`. For the entries since, compare
+  `entries` with a record kept elsewhere: Tower pins the last entry it verified and
+  reports `history_truncated`, and an audit sink holds what it was sent.
+
   ```sh
   after=""
   while :; do

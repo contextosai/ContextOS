@@ -100,14 +100,36 @@ pub(crate) fn run(command: EndpointCommand, store: &Store) -> Result<Result<Valu
             let recovered = store.recover(now()).map_err(Failure::Usage)?;
             Ok(json!({"holds": store.holds(), "operations": store.operations(), "recovered": recovered}))
         })(),
-        EndpointCommand::Pause { minutes, reason } => (|| {
-            if let Some(answer) = ask(Verb::Pause, json!({"minutes": minutes, "reason": reason}))? {
+        EndpointCommand::Pause {
+            minutes,
+            reason,
+            signer,
+        } => (|| {
+            use contextos_endpoint::pause;
+            let mut signed = None;
+            if let Some((kid, key)) = crate::endpoint_approver::signing_key(store, &signer)? {
+                // Whoever records it checks it against the policy in force there.
+                let at = now();
+                let mut p = pause::Pause {
+                    at,
+                    until: at + u64::from(minutes) * 60,
+                    reason: reason.trim().to_owned(),
+                    by: user(),
+                    kid: None,
+                    signature: None,
+                };
+                p.sign(&kid, &key).map_err(Failure::Usage)?;
+                signed = Some(p);
+            }
+            let request = json!({"minutes": minutes, "reason": reason, "signed": signed});
+            if let Some(answer) = ask(Verb::Pause, request)? {
                 return Ok(answer);
             }
-            let endpoint = endpoint();
-            contextos_endpoint::pause::start(&store.dir, &endpoint.policy, minutes, &reason, &user(), now())
-                .map(|pause| json!({"paused": pause}))
-                .map_err(Failure::Usage)
+            let policy = &endpoint().policy;
+            let proposed = pause::propose(policy, minutes, &reason, &user(), now()).map_err(Failure::Usage)?;
+            let pause = signed.unwrap_or(proposed);
+            pause::record(&store.dir, policy, &pause, now()).map_err(Failure::Usage)?;
+            Ok(json!({"paused": pause}))
         })(),
         EndpointCommand::Resume => (|| {
             if let Some(answer) = ask(Verb::Resume, Value::Null)? {
