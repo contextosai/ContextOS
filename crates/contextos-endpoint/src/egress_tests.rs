@@ -3,7 +3,7 @@
 
 use crate::engine::tests::{Harness, POLICY};
 
-fn assert_all(h: &Harness, verdict: &str, commands: &[&str]) {
+pub(crate) fn assert_all(h: &Harness, verdict: &str, commands: &[&str]) {
     let wrong: Vec<String> = commands
         .iter()
         .map(|c| (c, h.bash(c)))

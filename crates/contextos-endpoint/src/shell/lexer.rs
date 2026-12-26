@@ -10,6 +10,10 @@ pub(super) enum Token {
     Word(Word, Vec<String>),
     Pipe,
     Sep,
+    /// `(` where a command may start.
+    Open,
+    /// `)`
+    Close,
     Redir(Option<u32>, RedirOp),
     Newline,
 }
@@ -79,10 +83,16 @@ impl Lexer {
                 }
                 '&' | ';' | '(' | ')' => {
                     self.pos += 1;
-                    while matches!(self.peek(0), Some('&' | ';')) {
-                        self.pos += 1;
+                    if matches!(c, '&' | ';') {
+                        while matches!(self.peek(0), Some('&' | ';')) {
+                            self.pos += 1;
+                        }
                     }
-                    out.push(Token::Sep);
+                    out.push(match c {
+                        '(' => Token::Open,
+                        ')' => Token::Close,
+                        _ => Token::Sep,
+                    });
                 }
                 '<' | '>' if self.peek(1) != Some('(') => {
                     let (op, strip) = self.redirect_op();

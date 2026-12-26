@@ -45,6 +45,21 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- The endpoint guard follows a credential file through compound commands (`{ …; }`,
+  `( … )`, loops, `if`, a pipeline continued on the next line), `read`, `for`, `set --`,
+  `xargs`, here-strings, open descriptors and `/dev/tcp`, and into name lookups, mail,
+  SSH, storage buckets, `gh`, Git URLs and package registries.
+- Commands are judged inside the arguments of programs the guard does not know
+  (`uv run sh -c …`, `aws-vault exec p -- …`), in `trap`, `function` bodies, `coproc`,
+  `tmux`, `expect` and AppleScript, and in the directory `env -C` and `sudo -D` choose.
+- Stopping the endpoint's process or service, or opening its socket, is an endpoint
+  administration command. Registering a login item, a `systemd` user unit or a cron job
+  is judged as a write outside the workspace or to a protected file.
+- Output options (`wget -qO`, `curl -c`, `-D`, `--output-dir`, `find -fprint`,
+  `openssl -out` …) and any unknown program that names a protected file are judged as
+  writes; `git config` is, when the value is a program Git will run.
+- Disk tools (`mkfs`, `wipefs`, `diskutil erase…`) and `rsync --delete` are deletions.
+- Programs that start one another thousands deep are refused instead of followed.
 - The endpoint's shell analysis follows a credential file into a request's headers,
   user and URL, through shell variables and pipelines inside `$(…)`, for `curl`,
   `wget` and HTTPie. It reads bundled `curl` options (`-sT key`, `-d@key`), and treats

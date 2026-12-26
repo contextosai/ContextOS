@@ -116,6 +116,12 @@ const PROTECTED_HOME: &[&str] = &[
     ".zlogin",
     ".zlogout",
     ".config/fish/config.fish",
+    ".config/fish/conf.d",
+    ".config/fish/functions",
+    // Programs started at sign-in, outside any session.
+    "Library/LaunchAgents",
+    ".config/systemd/user",
+    ".config/autostart",
     ".gitconfig",
     ".config/git/config",
     ".config/git/attributes",
@@ -153,6 +159,12 @@ const PROTECTED_SYSTEM: &[&str] = &[
     "/Library/Application Support/ClaudeCode",
     "/etc/claude-code",
     "/etc/sudoers",
+    "/etc/sudoers.d",
+    "/Library/LaunchDaemons",
+    "/Library/LaunchAgents",
+    "/etc/systemd/system",
+    "/etc/crontab",
+    "/etc/cron.d",
     "/etc/hosts",
 ];
 

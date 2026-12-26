@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::carried::send;
-use super::{Analysis, Context, Facts, identity, sensitive_read, words, write_target};
+use super::{Analysis, Context, Facts, carried, fs, identity, sensitive_read, words, write_target};
 use crate::observation::{Evidence, OpKind, ResourceKind, Sink};
 use crate::shell::{RedirOp, Simple, Word};
 
@@ -91,6 +91,10 @@ pub(super) fn payload(word: &Word, host: &str, ctx: &Context<'_>, cwd: &Path, ou
             text: file.into(),
             ..word.clone()
         };
+        // `for f in ~/.ssh/*; do curl -T "$f" …`
+        for source in carried::sources(&file, ctx) {
+            out.flow(&source, Sink::Network(host.into()), Evidence::Declared);
+        }
         let w = words::known(&file, ctx, cwd).unwrap_or(Word { dynamic: false, ..file });
         if let Some(source) = sensitive_read(&w, ctx, cwd, out) {
             out.flow(&source, Sink::Network(host.into()), Evidence::Declared);
@@ -112,6 +116,8 @@ fn wget(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
     let mut urls = Vec::new();
     let mut to_stdout = false;
     let mut described = Vec::new();
+    let mut named = false;
+    let mut dir = None;
     let mut i = 1;
     while i < args.len() {
         let t = args[i].text.as_str();
@@ -138,14 +144,54 @@ fn wget(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
             described.extend(args.get(i + 1).cloned());
             i += 1;
         } else if t == "-O" || t == "--output-document" {
+            named = true;
             match args.get(i + 1) {
                 Some(w) if w.text == "-" => to_stdout = true,
                 Some(w) => write_target(w, ctx, cwd, out),
                 None => {}
             }
             i += 1;
-        } else if t == "-qO-" || t == "-O-" {
-            to_stdout = true;
+        } else if let Some(file) = bundled(t, 'O').or_else(|| t.strip_prefix("--output-document=")) {
+            named = true;
+            match (file, args.get(i + 1)) {
+                ("-", _) => to_stdout = true,
+                ("", Some(w)) => {
+                    i += 1;
+                    if w.text == "-" {
+                        to_stdout = true;
+                    } else {
+                        write_target(w, ctx, cwd, out);
+                    }
+                }
+                _ => write_target(&plain(file.to_string()), ctx, cwd, out),
+            }
+        } else if let Some(file) = [
+            "--output-file=",
+            "--append-output=",
+            "--save-cookies=",
+            "--rejected-log=",
+        ]
+        .iter()
+        .find_map(|o| t.strip_prefix(o))
+        {
+            write_target(&plain(file.to_string()), ctx, cwd, out);
+        } else if matches!(t, "-o" | "-a" | "--output-file" | "--append-output" | "--save-cookies") {
+            if let Some(w) = args.get(i + 1) {
+                write_target(w, ctx, cwd, out);
+            }
+            i += 1;
+        } else if let Some(prefix) = t.strip_prefix("--directory-prefix=") {
+            dir = Some(plain(prefix.to_string()));
+        } else if matches!(t, "-P" | "--directory-prefix") {
+            dir = args.get(i + 1).cloned();
+            i += 1;
+        } else if matches!(t, "-e" | "--execute" | "--config")
+            || t.starts_with("--config=")
+            || t.starts_with("--execute=")
+        {
+            out.op(OpKind::DynamicCode, Some(format!("wget {t}")), Evidence::Unresolved);
+            out.unresolved("`wget` takes settings, which may name files to send or write");
+            i += 1;
         } else if !t.starts_with('-') {
             urls.push(args[i].clone());
         }
@@ -166,6 +212,9 @@ fn wget(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
         if sends.is_empty() {
             out.op(OpKind::NetworkFetch, Some(host.clone()), Evidence::Declared);
             facts.fetches |= to_stdout;
+            if !named && !simple.argv.iter().any(|w| w.text == "--spider") {
+                saved(url, dir.as_ref(), ctx, cwd, out);
+            }
         } else {
             out.op(OpKind::NetworkUpload, Some(host.clone()), Evidence::Declared);
             for s in &sends {
@@ -173,6 +222,33 @@ fn wget(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
             }
         }
     }
+}
+
+/// The value of short option `short` in a bundle (`-qO file`, `-qO-`): empty when it is
+/// the next word.
+fn bundled(text: &str, short: char) -> Option<&str> {
+    let bundle = text.strip_prefix('-').filter(|b| !b.starts_with('-'))?;
+    let (before, value) = bundle.split_once(short)?;
+    (!before.is_empty() || !value.is_empty())
+        .then_some(value)
+        .filter(|_| before.chars().all(|c| "qncNSvxrkKpFdHLE46".contains(c)))
+}
+
+/// A download saved under the last part of its URL, in `dir` or the working directory.
+pub(super) fn saved(url: &Word, dir: Option<&Word>, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
+    let path = url.text.split_once("://").map_or(url.text.as_str(), |(_, r)| r);
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    let name = path.split_once('/').and_then(|(_, p)| p.rsplit('/').next());
+    let name = name
+        .filter(|n| !n.is_empty() && !n.contains(['$', '`']))
+        .unwrap_or("index.html");
+    let base = dir.map_or(Word::default(), Word::clone);
+    let text = if base.text.is_empty() {
+        name.to_string()
+    } else {
+        format!("{}/{name}", base.text)
+    };
+    write_target(&Word { text, ..base }, ctx, cwd, out);
 }
 
 fn httpie(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, facts: &mut Facts) {
@@ -236,9 +312,28 @@ fn raw(program: &str, simple: &Simple, ctx: &Context<'_>, out: &mut Analysis, fa
             .iter()
             .find_map(|w| {
                 let upper = w.text.to_ascii_uppercase();
-                ["TCP:", "TCP4:", "TCP6:", "UDP:", "OPENSSL:", "SSL:"]
-                    .iter()
-                    .find_map(|p| upper.starts_with(p).then(|| w.text[p.len()..].to_string()))
+                [
+                    "TCP:",
+                    "TCP4:",
+                    "TCP6:",
+                    "UDP:",
+                    "UDP4:",
+                    "UDP6:",
+                    "OPENSSL:",
+                    "SSL:",
+                    "TCP-CONNECT:",
+                    "TCP4-CONNECT:",
+                    "TCP6-CONNECT:",
+                    "UDP-CONNECT:",
+                    "OPENSSL-CONNECT:",
+                    "SSL-CONNECT:",
+                    "SCTP:",
+                    "SCTP-CONNECT:",
+                    "UDP-SENDTO:",
+                    "UDP-DATAGRAM:",
+                ]
+                .iter()
+                .find_map(|p| upper.starts_with(p).then(|| w.text[p.len()..].to_string()))
             })
             .map(|t| Word {
                 text: t,
@@ -248,6 +343,19 @@ fn raw(program: &str, simple: &Simple, ctx: &Context<'_>, out: &mut Analysis, fa
         positional.first().map(|w| (*w).clone())
     };
     let listening = simple.argv.iter().any(|w| w.text == "-l" || w.text.starts_with("-l"));
+    // `nc -e /bin/sh`: whoever answers gets the program.
+    let hands_over = simple.argv.iter().skip(1).any(|w| {
+        matches!(w.text.as_str(), "-e" | "-c" | "--exec" | "--sh-exec")
+            || w.text.starts_with("--exec=")
+            || w.text.starts_with("--sh-exec=")
+            || program == "socat"
+                && ["EXEC:", "SYSTEM:", "SHELL:"]
+                    .iter()
+                    .any(|p| w.text.to_ascii_uppercase().starts_with(p))
+    });
+    if hands_over {
+        out.op(OpKind::RemoteShell, Some(format!("{program} peer")), Evidence::Declared);
+    }
     let Some(target) = target else {
         return;
     };
@@ -259,6 +367,21 @@ fn raw(program: &str, simple: &Simple, ctx: &Context<'_>, out: &mut Analysis, fa
         return;
     };
     out.op(OpKind::NetworkUpload, Some(host.clone()), Evidence::Declared);
+    // What the peer answers is printed.
+    facts.fetches = true;
+    for word in positional.iter().filter(|_| program == "socat") {
+        let file = word
+            .text
+            .split_once(':')
+            .filter(|(k, _)| matches!(k.to_ascii_uppercase().as_str(), "FILE" | "OPEN" | "GOPEN"));
+        if let Some((_, file)) = file {
+            let file = Word {
+                text: format!("@{}", file.split(',').next().unwrap_or(file)),
+                ..(*word).clone()
+            };
+            payload(&file, &host, ctx, &ctx.cwd, out, facts);
+        }
+    }
     sends_stdin(&host, out, facts);
 }
 
@@ -295,6 +418,7 @@ pub(super) fn tls_client(simple: &Simple, ctx: &Context<'_>, out: &mut Analysis,
     };
     out.op(kind, Some(host.clone()), Evidence::Declared);
     facts.pipes_to.push(host.clone());
+    facts.fetches = true;
     sends_stdin(&host, out, facts);
 }
 
@@ -329,6 +453,10 @@ fn copy(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
             }
         }
         write_target(dest, ctx, cwd, out);
+        // `rsync --delete` removes what the source does not have.
+        if simple.argv.iter().any(|w| w.text.starts_with("--del")) {
+            fs::delete(dest, true, ctx, cwd, out);
+        }
     }
 }
 

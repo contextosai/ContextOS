@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use super::{Analysis, Context, Facts, display, path_resource, sensitive_read, simple_into, write_target};
+use super::{
+    Analysis, Context, Facts, carried, clients, display, path_resource, sensitive_read, simple_into, write_target,
+};
 use crate::observation::{Evidence, OpKind};
 use crate::paths::resolve;
 use crate::shell::{RedirOp, Simple, Word, has_flag, operands, option_joined, option_value};
@@ -59,7 +61,12 @@ pub(super) fn redirects(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mu
                 if redirect.fd.is_none_or(|fd| fd == 1) {
                     facts.stdout_redirected = true;
                 }
-                write_target(&redirect.target, ctx, cwd, out);
+                if !clients::redirected(&redirect.target, true, out, facts) {
+                    write_target(&redirect.target, ctx, cwd, out);
+                }
+            }
+            RedirOp::In | RedirOp::ReadWrite if clients::shell_socket(&redirect.target).is_some() => {
+                clients::redirected(&redirect.target, redirect.op == RedirOp::ReadWrite, out, facts);
             }
             RedirOp::In | RedirOp::ReadWrite => {
                 if redirect.op == RedirOp::ReadWrite {
@@ -72,11 +79,18 @@ pub(super) fn redirects(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mu
             // `>&file` (not a descriptor number or `-`) sends output to the file.
             RedirOp::Dup => {
                 let t = &redirect.target.text;
+                facts.sources.extend(ctx.carried.descriptor(t).iter().cloned());
+                facts.prints_to.extend(ctx.carried.socket(t).iter().cloned());
+                if clients::redirected(&redirect.target, true, out, facts) {
+                    continue;
+                }
                 if t != "-" && !t.trim_end_matches('-').chars().all(|c| c.is_ascii_digit()) {
                     write_target(&redirect.target, ctx, cwd, out);
                 }
             }
-            RedirOp::HereString | RedirOp::HereDoc => {}
+            RedirOp::HereString | RedirOp::HereDoc => {
+                facts.sources.extend(carried::sources(&redirect.target, ctx));
+            }
         }
     }
 }
@@ -313,6 +327,7 @@ pub(super) fn analyze(
         }
         "echo" | "printf" => {
             for word in simple.argv.iter().skip(1) {
+                facts.sources.extend(carried::sources(word, ctx));
                 if let Some(name) = variables(word).into_iter().find(|n| credential_name(n)) {
                     out.op(OpKind::DumpEnvironment, Some(name.clone()), Evidence::Declared);
                     facts.sources.push(format!("env:{name}"));

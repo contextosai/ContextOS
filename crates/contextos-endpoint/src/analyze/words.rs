@@ -170,7 +170,18 @@ impl Locals {
     /// Records the variables `command` assigns in the shell itself: a bare
     /// `NAME=value`, or `export`, `local`, `declare`, `readonly` or `typeset` of one.
     pub(crate) fn record(&mut self, command: &Simple, ctx: &Context<'_>, cwd: &Path) {
-        for (name, value) in declared(command) {
+        let mut assigned = declared(command);
+        // `for f in one`: the variable is that word; with several it is unknown.
+        if let ("for", [_, name, _, items @ ..]) = (command.program().unwrap_or_default(), command.argv.as_slice()) {
+            let unknown = Word {
+                text: "$".into(),
+                dynamic: true,
+                ..Word::default()
+            };
+            let item = if let [one] = items { one.clone() } else { unknown };
+            assigned.push((name.text.clone(), item));
+        }
+        for (name, value) in assigned {
             let value = known(&value, ctx, cwd).filter(|w| !w.glob).map(|w| w.text);
             self.0.insert(name, value);
         }

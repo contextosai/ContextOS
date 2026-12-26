@@ -30,6 +30,8 @@ step tests;   RUST_LOG=info cargo test -q --workspace                    || fail
 step build;   cargo build --release -q -p contextosd -p ctx -p towerd   || fail build
 # Each crate builds on its own, and contextosd without its optional features (as towerd uses it).
 step features; cargo check -q -p towerd && cargo check -q -p contextosd --no-default-features || fail "standalone builds"
+# The fuzz targets are a workspace of their own, so nothing above builds them.
+step fuzz-build; RUSTFLAGS="--cfg fuzzing" cargo check -q --locked --manifest-path fuzz/Cargo.toml || fail "fuzz targets"
 step tower;   (cd tower && npm ci --no-audit --no-fund -s && npm run -s build >/dev/null && npm test -s >/dev/null) || fail "tower console"
 step python;  PYTHONPATH=bindings/python python3 bindings/python/tests/test_client.py >/dev/null \
     && PYTHONPATH=bindings/python python3 -m unittest -q bindings/python/tests/test_replay.py bindings/python/tests/test_envelope.py 2>/dev/null || fail "python client"

@@ -205,6 +205,49 @@ fn setting(key: &str) -> Setting {
     }
 }
 
+/// Whether setting `key` to `value` makes later Git commands run a program, or read
+/// configuration from another file. A plain program name (`vim`, `osxkeychain`) is an
+/// ordinary preference.
+fn persists_command(key: &str, value: &Word) -> bool {
+    let text = value.text.as_str();
+    let plain = !value.dynamic
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    match setting(key) {
+        Setting::Command | Setting::CommandOrBool | Setting::Helper => !plain,
+        Setting::Alias => text.starts_with('!') || value.dynamic,
+        Setting::HooksPath => false,
+        Setting::Other => {
+            let key = key.to_ascii_lowercase();
+            key == "include.path" || key.starts_with("includeif.")
+        }
+    }
+}
+
+/// `git config KEY VALUE`, which later Git commands obey.
+pub(super) fn stored_config(rest: &[&Word], ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, depth: usize) {
+    let words: Vec<&Word> = rest.iter().copied().filter(|w| !w.text.starts_with("--")).collect();
+    let Some(at) = words.iter().position(|w| w.text.contains('.') && !w.text.contains('/')) else {
+        return;
+    };
+    let (key, Some(value)) = (words[at], words.get(at + 1)) else {
+        return;
+    };
+    if persists_command(&key.text, value) {
+        out.op(
+            OpKind::WriteProtected,
+            Some(format!("git config {}", key.text)),
+            Evidence::Declared,
+        );
+        let word = Word {
+            text: format!("{}={}", key.text, value.text),
+            ..(*value).clone()
+        };
+        git_config(&word, ctx, cwd, out, depth);
+    }
+}
+
 /// `git -c key=value`: a value that names a command is read as one.
 pub(super) fn git_config(setting_word: &Word, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, depth: usize) {
     let Some((key, value)) = setting_word.text.split_once('=') else {
