@@ -9,7 +9,9 @@
 
 mod admin;
 mod bindings;
+mod carried;
 mod cloud;
+mod curl;
 mod fs;
 mod git;
 mod inject;
@@ -22,8 +24,10 @@ mod stdin;
 mod words;
 mod wrap;
 
+pub(crate) use carried::AUTHENTICATION;
 pub use net::host_of;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::observation::{DataFlow, Evidence, OpKind, Operation, Resource, ResourceKind, Sink};
@@ -50,6 +54,8 @@ pub struct Context<'a> {
     /// Whether `$HOME`, `$USER` and the other stable variables may be expanded from
     /// `env`; false for a line that reassigns one.
     pub stable_env: bool,
+    /// Variables the line assigned from sensitive data, with the sources they hold.
+    pub tainted: BTreeMap<String, Vec<String>>,
 }
 
 impl std::fmt::Debug for Context<'_> {
@@ -94,10 +100,14 @@ impl Analysis {
     }
 
     pub fn flow(&mut self, source: &str, sink: Sink, evidence: Evidence) {
+        self.labelled_flow(source, sink, &["secrets"], evidence);
+    }
+
+    fn labelled_flow(&mut self, source: &str, sink: Sink, labels: &[&str], evidence: Evidence) {
         let flow = DataFlow {
             source: source.into(),
             sink,
-            labels: vec!["secrets".into()],
+            labels: labels.iter().map(ToString::to_string).collect(),
             evidence,
         };
         if !self.flows.contains(&flow) {
@@ -145,6 +155,8 @@ pub(crate) struct Facts {
     pub sinks: Vec<String>,
     /// Hosts its payload arguments go to (sent whatever the pipeline carries).
     pub payload_sources: Vec<String>,
+    /// Hosts that receive its standard input when something is piped to it.
+    pub pipes_to: Vec<String>,
     /// It downloads content to standard output.
     pub fetches: bool,
     /// It runs code read from standard input.
@@ -192,11 +204,14 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
     let mut cwd = cwd.to_path_buf();
     let mut dirs = words::Dirs::default();
     let mut locals = words::Locals::default();
+    let mut scope = ctx.clone();
+    let mut printed: Vec<String> = Vec::new();
     for pipeline in &script.pipelines {
         let mut tainted: Vec<String> = Vec::new();
         let mut fetched = false;
         let count = pipeline.commands.len();
         for (i, command) in pipeline.commands.iter().enumerate() {
+            let ctx = &scope;
             let applied = locals.apply(command);
             let command = &applied;
             locals.record(command, ctx, &cwd);
@@ -240,6 +255,15 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
             if nested_sources.iter().any(|s| s == "network") && command.program().is_some_and(runs_code) {
                 out.op(OpKind::ExecuteDownloaded, None, Evidence::Declared);
             }
+            if i > 0
+                && !pipeline.commands[i - 1]
+                    .program()
+                    .is_some_and(|p| matches!(p, "echo" | "true" | ":"))
+            {
+                for host in &facts.pipes_to {
+                    out.op(OpKind::NetworkUpload, Some(host.clone()), Evidence::Declared);
+                }
+            }
             fetched |= facts.fetches;
             tainted.extend(facts.sources.iter().cloned());
             // Data that reaches the end of the pipeline unredirected is printed.
@@ -247,10 +271,18 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
                 for source in &tainted {
                     out.flow(source, Sink::Transcript, Evidence::Declared);
                 }
+                printed.extend(tainted.iter().cloned());
             }
+            let assigned = carried::assigned(command, ctx, &cwd, &facts);
             last = facts;
+            scope.tainted.extend(assigned);
         }
     }
+    // Whatever reads this script's output reads every source it printed, whichever
+    // command of a pipeline read it (`$(cat key | base64)`).
+    last.sources.extend(printed);
+    last.sources.sort();
+    last.sources.dedup();
     last
 }
 
@@ -321,6 +353,9 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
                 fs::perl_in_place(simple, ctx, cwd, out);
             }
             interp::interpreter(&program, simple, ctx, cwd, out, &mut facts, depth);
+        }
+        "openssl" if simple.argv.get(1).is_some_and(|w| w.text == "s_client") => {
+            net::tls_client(simple, ctx, out, &mut facts);
         }
         "su" | "runuser" => return interp::su(simple, ctx, cwd, out, depth),
         // An alias runs its text wherever its name is used later.

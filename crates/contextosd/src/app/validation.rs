@@ -138,7 +138,7 @@ pub(super) struct VerifyQuery {
 
 /// Verifies the caller tenant's chain. A chain too long for one request is verified in
 /// parts: `202` with `next`, and `verified` true only once the head is reached.
-pub(super) async fn audit_verify<S, L: AppendLog>(
+pub(super) async fn audit_verify<S: contextos_store::DocumentStore, L: AppendLog>(
     State(state): State<Arc<AppState<S, L>>>,
     axum::Extension(VerifyBudget(budget)): axum::Extension<VerifyBudget>,
     Query(query): Query<VerifyQuery>,
@@ -162,8 +162,30 @@ pub(super) async fn audit_verify<S, L: AppendLog>(
         ),
     };
     let deadline = std::time::Instant::now() + budget;
+    let unavailable = || {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "store_unavailable",
+            "The store is unavailable.",
+        )
+    };
+    // Read before the chain: the chain then holds at least what was archived by now.
+    let archived = crate::audit_archive::cursor(state.store.as_ref(), &caller.tenant_id)
+        .await
+        .map_err(|_| unavailable())?
+        .map_or(0, |c| c.next_sequence.saturating_sub(1));
     let log = state.audit.log();
     match verify_tenant_chain_part(log, &caller.tenant_id, &state.audit_keys, after, Some(deadline)).await {
+        // Entries prove what precedes them, not that nothing followed: a chain cut at its
+        // end verifies. The archive remembers how far it once went.
+        Ok(part) if part.complete && part.through < archived => Ok((
+            StatusCode::CONFLICT,
+            axum::Json(json!({"verified": false, "error": format!(
+                "the chain ends at entry {} and entries through {archived} were archived: its end is missing",
+                part.through
+            )})),
+        )
+            .into_response()),
         Ok(part) if part.complete => {
             // A trimmed chain verifies from its anchor; the archive holds the rest.
             Ok(axum::Json(json!({"verified": true, "entries": part.through,
@@ -178,11 +200,7 @@ pub(super) async fn audit_verify<S, L: AppendLog>(
             .into_response()),
         // Not being able to read the log says nothing about whether it is intact. An entry
         // that was read and does not decode (`Integrity`) does: that is a broken chain.
-        Err(AuditError::Store(StoreError::Backend(_))) => Err(ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "store_unavailable",
-            "The store is unavailable.",
-        )),
+        Err(AuditError::Store(StoreError::Backend(_))) => Err(unavailable()),
         Err(e) => Ok((
             StatusCode::CONFLICT,
             axum::Json(json!({"verified": false, "error": e.to_string()})),

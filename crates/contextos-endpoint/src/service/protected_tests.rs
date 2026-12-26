@@ -289,6 +289,41 @@ fn approval(digest: &str) -> Value {
     json!({"action_digest": digest, "granted_by": "dev", "granted_at": now(), "expires_at": now() + 600})
 }
 
+/// The agent's user may ask the service for a pause, from code the hook does not read
+/// too: only one an approver signed stops enforcement.
+#[test]
+fn an_agents_user_cannot_pause_protection_unsigned() {
+    use crate::fleet::DeviceKey;
+    let policy = format!(
+        "profile = \"managed\"\n[service]\nagent_uids = [{}]\n[pause]\nallowed = true\n{POLICY}",
+        agent_uid()
+    );
+    let h = Harness::new("prot-pause", &policy);
+    let s = protected_service(&h);
+    let request = |signed: Value| json!({"minutes": 10, "reason": "debugging the build", "signed": signed});
+    let unsigned = ask(&s, agent_uid(), Verb::Pause, request(Value::Null));
+    assert_eq!(code(&unsigned), "refused", "{unsigned:?}");
+    let key = DeviceKey::from_seed([3; 32]);
+    let trust = json!({"approvers": [{"kid": "maria", "public_key": key.public_key()}]});
+    let trust: crate::engine::Trust = serde_json::from_value(trust).unwrap();
+    crate::store::Store::new(h.state.clone()).write_trust(&trust).unwrap();
+    let mut pause = crate::pause::Pause {
+        at: now(),
+        until: now() + 600,
+        reason: "debugging the build".into(),
+        by: "maria".into(),
+        kid: Some("maria".into()),
+        signature: None,
+    };
+    assert_eq!(
+        code(&ask(&s, agent_uid(), Verb::Pause, request(json!(pause)))),
+        "refused"
+    );
+    pause.sign("maria", &key).unwrap();
+    let signed = ask(&s, agent_uid(), Verb::Pause, request(json!(pause)));
+    assert!(signed.ok, "{signed:?}");
+}
+
 #[test]
 fn an_agents_user_cannot_grant_itself_authority_unsigned() {
     let approver = me() + 4;

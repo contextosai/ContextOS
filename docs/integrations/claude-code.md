@@ -300,6 +300,16 @@ Evidence is required. Once approvers are listed, a reconciliation must be signed
 one (it asks for the passphrase, like `approve`), and the record is kept under
 `reconciled/`.
 
+### Pause protection
+
+With `[pause] allowed = true` in the policy, `ctx endpoint pause --minutes 30 --reason
+"…"` runs the policy in shadow mode until the pause ends or `ctx endpoint resume`:
+decisions are journaled and not enforced, and Tower sees the pause. A pause lifts every
+rule at once and the agent runs as you, so outside the `individual` profile, and
+wherever approvers are listed or `require_signed` is set, it must be signed by a listed
+approver. The command asks for the passphrase, as `approve` does; a `pause.json` without
+that signature has no effect.
+
 ### What each profile guarantees
 
 A profile is a set of guarantees. `ctx endpoint status` lists them under

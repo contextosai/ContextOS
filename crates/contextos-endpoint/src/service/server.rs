@@ -378,15 +378,24 @@ impl Service {
     }
 
     fn pause(&self, peer: Peer, body: &Value, now: u64) -> Result<Value, Refusal> {
+        let refused = |e: String| Refusal::new("refused", e);
+        // One an approver signed is recorded as signed.
+        if let Some(signed) = body.get("signed").filter(|s| !s.is_null()) {
+            let pause: crate::pause::Pause =
+                serde_json::from_value(signed.clone()).map_err(|e| Refusal::new("malformed", e.to_string()))?;
+            crate::pause::record(&self.dir, &self.read().policy, &pause, now).map_err(refused)?;
+            return Ok(json!({"paused": pause}));
+        }
         let minutes = body["minutes"]
             .as_u64()
             .and_then(|m| u32::try_from(m).ok())
             .unwrap_or(0);
         let reason = body["reason"].as_str().unwrap_or_default();
         let by = format!("uid:{}", peer.uid);
-        crate::pause::start(&self.dir, &self.read().policy, minutes, reason, &by, now)
-            .map(|pause| json!({"paused": pause}))
-            .map_err(|e| Refusal::new("refused", e))
+        let policy = &self.read().policy;
+        let pause = crate::pause::propose(policy, minutes, reason, &by, now).map_err(refused)?;
+        crate::pause::record(&self.dir, policy, &pause, now).map_err(refused)?;
+        Ok(json!({"paused": pause}))
     }
 
     fn revoke(&self, peer: Peer, body: &Value, now: u64) -> Result<Value, Refusal> {

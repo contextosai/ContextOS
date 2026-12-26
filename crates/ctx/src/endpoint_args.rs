@@ -200,12 +200,15 @@ pub enum EndpointCommand {
     /// Hold every claimed operation past its deadline, from any session.
     Recover,
     /// Stop enforcing for a while, if the organization's policy allows it
-    /// (`[pause]`): decisions are still journaled, and Tower sees the pause.
+    /// (`[pause]`): decisions are still journaled, and Tower sees the pause. Needs an
+    /// approver's signature wherever an approval does.
     Pause {
         #[arg(long)]
         minutes: u32,
         #[arg(long)]
         reason: String,
+        #[command(flatten)]
+        signer: Signer,
     },
     /// End a pause.
     Resume,

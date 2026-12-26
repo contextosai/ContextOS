@@ -65,6 +65,7 @@ impl Fixture {
             environments: &environments,
             admin_programs: vec!["ctx".into()],
             stable_env: true,
+            tainted: std::collections::BTreeMap::new(),
         };
         analyze_command(command, &ctx)
     }

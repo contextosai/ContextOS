@@ -349,6 +349,8 @@ mod tests {
             until: 1900,
             reason: "debugging the build".into(),
             by: "ana".into(),
+            kid: None,
+            signature: None,
         });
         let (events, drifted) = between(Some(&stored(&plain, &[])), &paused);
         assert_eq!(names(&events), ["protection_paused"]);

@@ -501,3 +501,20 @@ fn with_approvers_trusted_only_signed_grants_count() {
     store.approve(&approval()).unwrap();
     assert_eq!(h.bash(command), "ask");
 }
+
+/// Without its trust file a signed policy cannot be verified: every action but reads is
+/// denied, and no approval in the state directory brings one back.
+#[test]
+fn a_signed_policy_without_its_trust_file_fails_closed() {
+    let h = Harness::new("trust-gone", POLICY);
+    let seed = [7u8; 32];
+    let bundle = crate::bundle::Bundle::sign(Policy::default(), "tower", "k1", &seed, super::now(), 3600);
+    let trust = json!({"keys": [{"kid": "k1", "public_key": crate::bundle::public_key(&seed)}]});
+    let source = || super::load_policy(&h.state).1;
+    std::fs::write(h.state.join("policy.bundle.json"), serde_json::to_vec(&bundle).unwrap()).unwrap();
+    std::fs::write(h.state.join("trust.json"), trust.to_string()).unwrap();
+    assert!(matches!(source(), PolicySource::Signed { .. }));
+    std::fs::remove_file(h.state.join("trust.json")).unwrap();
+    assert!(matches!(source(), PolicySource::Invalid { .. }));
+    assert_eq!(h.bash("touch a.txt"), "deny");
+}

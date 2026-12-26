@@ -506,6 +506,9 @@ fn flows(obs: &ActionObservation, policy: &Policy, view: &SessionView, d: &mut D
                             format!("sends {} to {host}", flow.source),
                         );
                     }
+                } else if flow.labels.iter().any(|l| l == crate::analyze::AUTHENTICATION) && policy.host_allowed(host) {
+                    // A token file that authenticates to an allowed host, as a
+                    // credential from the environment may.
                 } else if sensitive_source(&flow.source) && !policy.secret_host(host) {
                     d.add(
                         "secret_egress",

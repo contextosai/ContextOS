@@ -133,6 +133,33 @@ fn variables(word: &Word, ctx: &Context<'_>, cwd: &Path) -> Option<Word> {
     })
 }
 
+/// The variables `command` assigns in the shell itself: a bare `NAME=value`, or
+/// `export`, `local`, `declare`, `readonly` or `typeset` of one.
+pub(super) fn declared(command: &Simple) -> Vec<(String, Word)> {
+    match command.program() {
+        None => command.env.clone(),
+        Some("export" | "local" | "declare" | "readonly" | "typeset") => command
+            .argv
+            .iter()
+            .skip(1)
+            .filter_map(|w| {
+                let (name, value) = w.text.split_once('=')?;
+                let valid = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                valid.then(|| {
+                    (
+                        name.to_string(),
+                        Word {
+                            text: value.into(),
+                            ..w.clone()
+                        },
+                    )
+                })
+            })
+            .collect(),
+        Some(_) => Vec::new(),
+    }
+}
+
 /// Variables a line assigns before using them (`d=~/.contextos; echo x > $d/f`): a
 /// value known when analysed is substituted into later words; one that is not keeps
 /// those words dynamic.
@@ -143,29 +170,7 @@ impl Locals {
     /// Records the variables `command` assigns in the shell itself: a bare
     /// `NAME=value`, or `export`, `local`, `declare`, `readonly` or `typeset` of one.
     pub(crate) fn record(&mut self, command: &Simple, ctx: &Context<'_>, cwd: &Path) {
-        let declared: Vec<(String, Word)> = match command.program() {
-            None => command.env.clone(),
-            Some("export" | "local" | "declare" | "readonly" | "typeset") => command
-                .argv
-                .iter()
-                .skip(1)
-                .filter_map(|w| {
-                    let (name, value) = w.text.split_once('=')?;
-                    let valid = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-                    valid.then(|| {
-                        (
-                            name.to_string(),
-                            Word {
-                                text: value.into(),
-                                ..w.clone()
-                            },
-                        )
-                    })
-                })
-                .collect(),
-            Some(_) => return,
-        };
-        for (name, value) in declared {
+        for (name, value) in declared(command) {
             let value = known(&value, ctx, cwd).filter(|w| !w.glob).map(|w| w.text);
             self.0.insert(name, value);
         }
