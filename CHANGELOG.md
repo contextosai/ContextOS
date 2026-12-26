@@ -58,8 +58,12 @@ minor versions may break APIs and every break is listed.
 - Output options (`wget -qO`, `curl -c`, `-D`, `--output-dir`, `find -fprint`,
   `openssl -out` …) and any unknown program that names a protected file are judged as
   writes; `git config` is, when the value is a program Git will run.
+- `find . -name '*.tmp' -delete` is no longer denied as deleting the repository: a name
+  filter before the action narrows what is judged. Every path given to `find` is judged,
+  not only the first.
 - Disk tools (`mkfs`, `wipefs`, `diskutil erase…`) and `rsync --delete` are deletions.
-- Programs that start one another thousands deep are refused instead of followed.
+- Programs that start one another thousands deep, `find -exec` included, are refused
+  instead of followed.
 - The endpoint's shell analysis follows a credential file into a request's headers,
   user and URL, through shell variables and pipelines inside `$(…)`, for `curl`,
   `wget` and HTTPie. It reads bundled `curl` options (`-sT key`, `-d@key`), and treats
