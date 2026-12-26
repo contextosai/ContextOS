@@ -390,21 +390,21 @@ jobs:
             --set-file tower.config=deploy/towerd.platform.toml --set tower.ingress.enabled=true \
             --set tower.ingress.host=tower.example.com --set tower.ingress.tlsSecretName=tower-cert \
             --set-json 'tower.ingressFrom=[{"podSelector":{"matchLabels":{"app":"ingress"}}}]' \
-            | ./kubeconform -strict -summary
-          helm template t deploy/helm/contextosd | ./kubeconform -strict -summary -skip ServiceMonitor
+            | scripts/kubeconform-retry.sh -strict -summary
+          helm template t deploy/helm/contextosd | scripts/kubeconform-retry.sh -strict -summary -skip ServiceMonitor
           helm template t deploy/helm/contextosd --set autoscaling.enabled=true \
             --set-json 'packs={"support.json":{"pack_meta":{}}}' \
             --set-json 'networkPolicy.egressTo=[{"to":[{"ipBlock":{"cidr":"10.0.0.0/8"}}]}]' \
-            | ./kubeconform -strict -summary -skip ServiceMonitor
+            | scripts/kubeconform-retry.sh -strict -summary -skip ServiceMonitor
           helm template t deploy/helm/contextosd --set serviceMonitor.enabled=true --set prometheusRule.enabled=true \
-            | ./kubeconform -strict -summary -skip ServiceMonitor,PrometheusRule
+            | scripts/kubeconform-retry.sh -strict -summary -skip ServiceMonitor,PrometheusRule
           helm template t deploy/helm/contextosd --set prometheusRule.enabled=true --show-only templates/prometheusrule.yaml \
             | grep -q 'alert: ContextOSSharedGuaranteeSaturated'
           helm template t deploy/helm/contextosd --set migration.enabled=true --set migration.secretName=owner \
-            | ./kubeconform -strict -summary -skip ServiceMonitor
+            | scripts/kubeconform-retry.sh -strict -summary -skip ServiceMonitor
           helm template t deploy/helm/contextosd --set packSync.enabled=true \
             --set packSync.repo=https://git.example.com/acme/packs.git --set packSync.secretName=pack-repo \
-            | ./kubeconform -strict -summary -skip ServiceMonitor
+            | scripts/kubeconform-retry.sh -strict -summary -skip ServiceMonitor
           helm template t deploy/helm/contextosd --set packSync.enabled=true --set packSync.repo=https://git.example.com/p.git \
             --show-only templates/deployment.yaml | grep -q -- '--one-time'
           ! helm template t deploy/helm/contextosd --set packSync.enabled=true >/dev/null 2>&1
@@ -418,13 +418,13 @@ jobs:
           helm template t deploy/helm/contextosd --set ingress.enabled=true \
             --set-json 'ingress.hosts=["ctx.example.com"]' \
             --set-json 'ingress.tls=[{"secretName":"ctx-tls","hosts":["ctx.example.com"]}]' \
-            | ./kubeconform -strict -summary -skip ServiceMonitor
+            | scripts/kubeconform-retry.sh -strict -summary -skip ServiceMonitor
           ! helm template t deploy/helm/contextosd --set ingress.enabled=true >/dev/null 2>&1
           helm template t deploy/helm/contextosd \
             --set-json 'extraVolumes=[{"name":"corp-ca","configMap":{"name":"corp-ca"}}]' \
             --set-json 'extraVolumeMounts=[{"name":"corp-ca","mountPath":"/etc/contextos/ca","readOnly":true}]' \
             --set-json 'extraEnv=[{"name":"CONTEXTOS_CA_BUNDLE","value":"/etc/contextos/ca/ca.pem"}]' \
-            | tee rendered.yaml | ./kubeconform -strict -summary -skip ServiceMonitor
+            | tee rendered.yaml | scripts/kubeconform-retry.sh -strict -summary -skip ServiceMonitor
           grep -q 'CONTEXTOS_CA_BUNDLE' rendered.yaml && grep -q 'mountPath: /etc/contextos/ca' rendered.yaml
           # Agent egress: the agents' pods reach contextosd, DNS and allowTo only, and
           # contextosd admits them; an empty selector (every pod, contextosd too) is refused.
@@ -432,7 +432,7 @@ jobs:
           helm template t deploy/helm/contextosd --set agentEgress.enabled=true --set agentEgress.namespace=agents \
             --set-json 'agentEgress.podSelector={"matchLabels":{"app.kubernetes.io/component":"agent"}}' \
             --set-json 'agentEgress.allowTo=[{"to":[{"ipBlock":{"cidr":"10.20.0.0/16"}}],"ports":[{"port":443}]}]' \
-            | tee agents.yaml | ./kubeconform -strict -summary -skip ServiceMonitor
+            | tee agents.yaml | scripts/kubeconform-retry.sh -strict -summary -skip ServiceMonitor
           yq ea -o=json '[.]' agents.yaml | python3 deploy/helm/check_agent_egress.py
           ! helm template t deploy/helm/contextosd --set agentEgress.enabled=true 2>/dev/null
       - name: Check and unit-test the alerting rules

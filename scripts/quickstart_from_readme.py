@@ -1,6 +1,8 @@
-"""Runs README.md's Quickstart exactly as written, from a fresh checkout, and fails if
-it fails or takes longer than the ten minutes the README promises. The `git clone` and
-`cd` lines are skipped: CI has already checked out the commit under test."""
+"""Runs the source path of README.md's Quickstart exactly as written, from a fresh
+checkout, and fails if it fails or takes longer than ten minutes. The source path is the
+block that starts with `git clone`; that line and `cd` are skipped, because CI has already
+checked out the commit under test. The release archive path runs a published release, not
+this commit; `scripts/check-archive.sh` runs the same demo from an archive of this one."""
 
 import re
 import subprocess
@@ -13,8 +15,9 @@ BUDGET_SECONDS = 600
 
 
 def commands(readme: str) -> list:
-    section = readme.split("## Quickstart", 1)[1]
-    block = re.search(r"```sh\n(.*?)```", section, re.S).group(1)
+    section = readme.split("## Quickstart", 1)[1].split("\n## ", 1)[0]
+    blocks = re.findall(r"```sh\n(.*?)```", section, re.S)
+    block = next((b for b in blocks if b.startswith("git clone")), "")
     return [line for line in block.splitlines()
             if line.strip() and not line.startswith(("git clone", "cd ContextOS"))]
 
