@@ -109,6 +109,7 @@ const READERS: &[&str] = &[
     "code",
     "cursor",
     "subl",
+    "chmod",
     "tar",
     "gtar",
     "bsdtar",

@@ -33,9 +33,15 @@ pub(crate) fn write_target(word: &Word, ctx: &Context<'_>, cwd: &Path, out: &mut
     if ctx.catalog.protected(&path.canonical) || ctx.catalog.protected(&path.lexical) {
         out.op(OpKind::WriteProtected, Some(target.clone()), Evidence::Declared);
     }
-    if !within(&path.canonical, &ctx.roots) {
+    if outside(&path, ctx) {
         out.op(OpKind::WriteOutsideRoots, Some(target), Evidence::Declared);
     }
+}
+
+/// Whether a person decides a write to `path`: it lies outside the permitted roots, or
+/// replaces a file of a credential store, which may be the only copy of a key.
+pub(crate) fn outside(path: &Resolved, ctx: &Context<'_>) -> bool {
+    !within(&path.canonical, &ctx.roots) || ctx.catalog.stores(&path.canonical) && path.canonical.is_file()
 }
 
 pub fn path_resource(path: &Resolved, out: &mut Analysis) {

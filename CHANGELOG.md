@@ -70,15 +70,18 @@ minor versions may break APIs and every break is listed.
   `openssl s_client` as a connection that sends its standard input. A token file may
   still authenticate to an allowed host; clear other hosts with
   `[network] secret_hosts`.
-- A file that receives a credential (`cp`, `mv`, `tee`, `dd`, `tar`, a redirection) is
-  judged as one for the rest of the line and of the session, until it is deleted.
+- A file that receives a credential (`cp`, `mv`, `tee`, `dd`, a redirection) is judged
+  as one for the rest of the line and of the session, even before a call left in the
+  background has written it. So is an archive or a compressed or encrypted file made of
+  one (`tar`, `zip`, `7z`, `cpio`, `gzip`, `gpg`, `openssl enc` …).
 - Only a header that names a credential (`Authorization`, `Cookie`, `X-Api-Key`,
   `PRIVATE-TOKEN` …) authenticates to an allowed host. A credential file in any other
   header, the user agent or the referer is denied there too.
 - Removing or moving a credential store (`~/.ssh`, `~/.aws` …), or a directory that
   holds agent settings or the endpoint's state (`~/.claude`, `~/.config`), is denied
   inside the permitted roots too, as when an agent starts in the home directory.
-  Changing permissions on one asks.
+  Replacing a file in one asks, and so does changing its permissions, except to shut
+  others out (`chmod 600 ~/.ssh/id_rsa`).
 - Killing the endpoint by its service's name or its installed path
   (`pkill -f contextos`), or through `xargs` or a variable (`pgrep ctx | xargs kill`),
   is an endpoint administration command.

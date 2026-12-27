@@ -8,6 +8,7 @@
 //! later commands of its pipeline, and the command consuming a substitution, send.
 
 mod admin;
+mod archive;
 mod bindings;
 mod carried;
 mod clients;
@@ -35,7 +36,7 @@ pub(crate) use carried::AUTHENTICATION;
 pub use carried::Carried;
 pub use net::host_of;
 pub use targets::path_resource;
-pub(crate) use targets::{display, sensitive_read, write_target};
+pub(crate) use targets::{display, outside, sensitive_read, write_target};
 
 use std::path::{Path, PathBuf};
 
