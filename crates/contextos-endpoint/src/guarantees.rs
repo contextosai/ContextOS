@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::coverage::Status;
 use crate::engine::PolicySource;
 use crate::executor::{Confinement, Route};
-use crate::policy::{Policy, Profile};
+use crate::policy::{Policy, Profile, Verdict};
 use crate::posture::CheckState;
 
 pub const GUARANTEES_SCHEMA: &str = "contextos.endpoint.guarantees.v1";
@@ -223,8 +223,18 @@ pub fn evaluate(policy: &Policy, source: &PolicySource, now: u64, facts: &Facts)
             Passed,
             format!("shell commands run through the executor ({confinement:?})"),
         )
-    } else {
+    } else if policy.profile == HighAssurance {
         (Failed, "shell commands are not confined: they are refused".into())
+    } else {
+        let code = match policy.opaque_script() {
+            Verdict::Allow => "run unread, with the user's full rights",
+            Verdict::Ask => "ask, and run with the user's full rights once approved",
+            Verdict::Deny => "are refused",
+        };
+        (
+            Failed,
+            format!("shell commands are not confined: scripts and build tools {code} ([rules] opaque_script)"),
+        )
     };
     add("confined_execution", HighAssurance, FailClosed, confined);
     let restricted = if sandboxed {

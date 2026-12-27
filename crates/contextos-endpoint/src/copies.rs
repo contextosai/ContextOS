@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::decide::Decision;
 use crate::observation::{DataFlow, Sink};
 use crate::store::{SessionState, read_json, safe};
 
@@ -14,6 +15,20 @@ pub struct Copied {
     pub path: PathBuf,
     /// The call that wrote it, which is not judged by its own effect when read again.
     pub tool_call_id: String,
+}
+
+/// Says in each reason that refuses to send one of `copies` why the file counts and what
+/// to do. An entry is not dropped when a command removes or overwrites the file: commands
+/// are judged before they run, and one left in the background may write it again.
+pub(crate) fn explain(decision: &mut Decision, copies: &[PathBuf]) {
+    for reason in decision.reasons.iter_mut().filter(|r| r.code == "secret_egress") {
+        let sent = reason.detail.strip_prefix("sends ").and_then(|d| d.rsplit_once(" to "));
+        if sent.is_some_and(|(path, _)| copies.iter().any(|c| Path::new(path).starts_with(c))) {
+            reason.detail.push_str(
+                " (a credential was copied there earlier in the session; keep other data in a file of another name)",
+            );
+        }
+    }
 }
 
 /// Copies kept per session.

@@ -80,8 +80,12 @@ minor versions may break APIs and every break is listed.
 - Removing or moving a credential store (`~/.ssh`, `~/.aws` …), or a directory that
   holds agent settings or the endpoint's state (`~/.claude`, `~/.config`), is denied
   inside the permitted roots too, as when an agent starts in the home directory.
-  Replacing a file in one asks, and so does changing its permissions, except to shut
-  others out (`chmod 600 ~/.ssh/id_rsa`).
+  Replacing a file in one asks, as does unpacking an archive or copying a directory's
+  contents into one or into a directory that holds one. So does changing permissions,
+  except to shut others out (`chmod 600 ~/.ssh/id_rsa`).
+- `ctx endpoint status` reports the verdict on code the hook cannot read
+  (`policy.opaque_script`). Outside `high_assurance`, `confined_execution` no longer says
+  that unconfined commands are refused when they run.
 - Killing the endpoint by its service's name or its installed path
   (`pkill -f contextos`), or through `xargs` or a variable (`pgrep ctx | xargs kill`),
   is an endpoint administration command.

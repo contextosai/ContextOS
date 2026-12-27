@@ -380,7 +380,9 @@ fn status(store: &Store, cwd: &Path) -> Value {
             "confinement": endpoint.policy.executor.effective_confinement(), "confinement_setting": endpoint.policy.executor.confinement,
             // Hook coverage says the agent's calls are decided; this says whether what
             // the hook cannot read (scripts, build tools, inline code) runs confined.
-            "opaque_code": if endpoint.policy.executor.confines_opaque_code() { "confined" } else { "unconfined" }},
+            "opaque_code": if endpoint.policy.executor.confines_opaque_code() { "confined" } else { "unconfined" },
+            // Whether it runs at all: `allow` with `unconfined` is unread and unbounded.
+            "opaque_script": endpoint.policy.opaque_script()},
         "integrations": integrations,
         "device": contextos_endpoint::fleet::load_device(&store.dir).ok().flatten().map(|d| json!({"device_id": d.device_id, "tower": d.tower})),
         "holds": store.holds(),

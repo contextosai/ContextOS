@@ -39,9 +39,14 @@ pub(crate) fn write_target(word: &Word, ctx: &Context<'_>, cwd: &Path, out: &mut
 }
 
 /// Whether a person decides a write to `path`: it lies outside the permitted roots, or
-/// replaces a file of a credential store, which may be the only copy of a key.
+/// may replace a file of a credential store, which may be the only copy of a key. What is
+/// unpacked into a directory has names the command does not give, so a directory that is
+/// in a store, or holds one or the agent's settings, counts.
 pub(crate) fn outside(path: &Resolved, ctx: &Context<'_>) -> bool {
-    !within(&path.canonical, &ctx.roots) || ctx.catalog.stores(&path.canonical) && path.canonical.is_file()
+    let path = &path.canonical;
+    !within(path, &ctx.roots)
+        || path.is_file() && ctx.catalog.stores(path)
+        || path.is_dir() && ctx.catalog.guards(path, false)
 }
 
 pub fn path_resource(path: &Resolved, out: &mut Analysis) {

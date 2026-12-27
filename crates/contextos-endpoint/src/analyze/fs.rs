@@ -6,7 +6,7 @@ use super::{
     Analysis, Context, Facts, archive, carried, clients, display, path_resource, sensitive_read, write_target,
 };
 use crate::observation::{Evidence, OpKind};
-use crate::paths::resolve;
+use crate::paths::{resolve, within};
 use crate::shell::{RedirOp, Simple, Word, has_flag, operands, option_joined, option_value};
 
 /// Programs whose operands are not read for their content.
@@ -163,6 +163,11 @@ pub(super) fn analyze(
         }
         "touch" | "mkdir" | "truncate" => {
             for word in ops {
+                // On a directory that exists these change nothing in it.
+                let path = resolve(&word.text, cwd, ctx.home.as_deref()).canonical;
+                if program != "truncate" && !word.dynamic && path.is_dir() && within(&path, &ctx.roots) {
+                    continue;
+                }
                 write_target(word, ctx, cwd, out);
             }
         }
@@ -272,6 +277,8 @@ pub(super) fn analyze(
                 write_target(word, ctx, cwd, out);
             }
         }
+        // Listing, testing and printing write nothing.
+        "unzip" if ['l', 'v', 't', 'p', 'c', 'Z'].iter().any(|f| has_flag(simple, *f, "")) => {}
         "unzip" => {
             let dir = option_value(simple, Some("d"), "").cloned().unwrap_or_else(|| Word {
                 text: ".".into(),
@@ -439,7 +446,7 @@ pub(super) fn delete(word: &Word, recursive: bool, ctx: &Context<'_>, cwd: &Path
     if ctx.catalog.guards(&path.canonical, word.glob) || ctx.catalog.guards(&path.lexical, word.glob) {
         out.op(OpKind::WriteProtected, Some(target.clone()), Evidence::Declared);
     }
-    if !crate::paths::within(&path.canonical, &ctx.roots) {
+    if !within(&path.canonical, &ctx.roots) {
         out.op(OpKind::WriteOutsideRoots, Some(target), Evidence::Declared);
     }
 }
