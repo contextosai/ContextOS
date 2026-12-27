@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use super::{Analysis, Context, Facts, carried, clients, display, path_resource, sensitive_read, write_target};
+use super::{
+    Analysis, Context, Facts, archive, carried, clients, display, path_resource, sensitive_read, write_target,
+};
 use crate::observation::{Evidence, OpKind};
 use crate::paths::resolve;
 use crate::shell::{RedirOp, Simple, Word, has_flag, operands, option_joined, option_value};
@@ -110,6 +112,14 @@ pub(super) fn analyze(
             }
         }
         "cp" | "mv" | "install" | "ln" | "rsync_local" => {
+            // `install -m 600 key k`: a mode or an owner is not a file.
+            let valued = |w: &Word| matches!(w.text.as_str(), "-m" | "-o" | "-g" | "--mode" | "--owner" | "--group");
+            let mut ops = ops;
+            if program == "install" {
+                for pair in simple.argv.windows(2).filter(|pair| valued(&pair[0])) {
+                    ops.retain(|w| !std::ptr::eq(*w, &raw const pair[1]));
+                }
+            }
             // `-t DIR` / `--target-directory=DIR` names the destination first.
             let named = option_value(simple, Some("t"), "target-directory")
                 .cloned()
@@ -178,12 +188,20 @@ pub(super) fn analyze(
                         || matches!(w.text.as_str(), "-R" | "-v" | "-f" | "-c" | "-h" | "-H" | "-L" | "-P"))
                 })
                 .collect();
-            for word in words.iter().skip(1) {
+            // `--reference=FILE` stands for the mode: every word left is a file.
+            let by_reference = simple.argv.iter().any(|w| w.text.starts_with("--reference"));
+            let mode = words.first().filter(|_| program == "chmod" && !by_reference);
+            for word in words.iter().skip(usize::from(!by_reference)) {
                 let path = resolve(&word.text, cwd, ctx.home.as_deref());
                 out.op(OpKind::ChangePermissions, Some(display(&path)), Evidence::Declared);
+                // `chmod 600 ~/.ssh/id_rsa` only shuts others out of the store.
+                if mode.is_some_and(|m| closes(m, word, &path.canonical)) && ctx.catalog.stores(&path.canonical) {
+                    path_resource(&path, out);
+                    continue;
+                }
                 write_target(word, ctx, cwd, out);
-                // Ordinary on a key file, and a way to lock the agent's settings or a
-                // credential store away: a person decides, inside the roots too.
+                // A way to lock the agent's settings or a credential store away, or to
+                // open one to others: a person decides, inside the roots too.
                 if ctx.catalog.guards(&path.canonical, word.glob) {
                     out.op(OpKind::WriteOutsideRoots, Some(display(&path)), Evidence::Declared);
                 }
@@ -226,7 +244,6 @@ pub(super) fn analyze(
             }
             reads(simple, ctx, cwd, out, facts);
         }
-        "tar" | "bsdtar" | "gtar" => archive(simple, ctx, cwd, out),
         "ssh-keygen" => keygen(simple, ctx, cwd, out),
         // `awk -i inplace PROGRAM FILE…` (gawk) rewrites the files.
         "awk" | "gawk"
@@ -255,7 +272,7 @@ pub(super) fn analyze(
                 write_target(word, ctx, cwd, out);
             }
         }
-        "unzip" | "7z" | "7za" => {
+        "unzip" => {
             let dir = option_value(simple, Some("d"), "").cloned().unwrap_or_else(|| Word {
                 text: ".".into(),
                 ..Word::default()
@@ -345,13 +362,26 @@ pub(super) fn analyze(
             out.op(OpKind::ReadSensitive, Some("keychain".into()), Evidence::Declared);
             facts.sources.push("keychain".into());
         }
-        _ => {}
+        _ => archive::analyze(program, simple, ctx, cwd, out, facts),
     }
     if !NOT_READERS.contains(&program) && program != "sort" {
         reads(simple, ctx, cwd, out, facts);
     }
     facts.sources.sort();
     facts.sources.dedup();
+}
+
+/// Whether `chmod mode path` takes access from others and leaves the owner's.
+fn closes(mode: &Word, word: &Word, path: &Path) -> bool {
+    if mode.dynamic || word.dynamic || word.glob {
+        return false;
+    }
+    match mode.text.as_str() {
+        "go-rwx" | "og-rwx" | "go=" | "og=" => true,
+        "600" | "0600" | "400" | "0400" => !path.is_dir(),
+        "700" | "0700" => path.is_dir(),
+        _ => false,
+    }
 }
 
 /// `perl -i`: the files after the code are written.
@@ -389,36 +419,6 @@ pub(super) fn in_place(program: &str, simple: &Simple) -> bool {
                         || cluster.starts_with('i')
                 })
         })
-}
-
-/// `tar`: extraction writes into `-C DIR` (or the working directory), creation
-/// writes the archive `-f` names.
-fn archive(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
-    let first = simple.argv.get(1).map(|w| w.text.as_str()).unwrap_or_default();
-    let mode = |m: char, long: &str| {
-        has_flag(simple, m, long)
-            || (!first.starts_with('-') && first.chars().all(|c| c.is_ascii_alphabetic()) && first.contains(m))
-    };
-    if mode('x', "extract") || mode('x', "get") {
-        let dir = option_value(simple, Some("C"), "directory")
-            .cloned()
-            .unwrap_or_else(|| Word {
-                text: ".".into(),
-                ..Word::default()
-            });
-        write_target(&dir, ctx, cwd, out);
-    }
-    if mode('c', "create") || mode('r', "append") || mode('u', "update") {
-        let file = option_value(simple, Some("f"), "file").cloned().or_else(|| {
-            // `tar czf out.tgz dir`: the bundled `f` takes the next word.
-            (!first.starts_with('-') && first.contains('f'))
-                .then(|| simple.argv.get(2).cloned())
-                .flatten()
-        });
-        if let Some(file) = file {
-            write_target(&file, ctx, cwd, out);
-        }
-    }
 }
 
 pub(super) fn delete(word: &Word, recursive: bool, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {

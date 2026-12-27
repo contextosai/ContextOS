@@ -19,7 +19,8 @@ pub struct Copied {
 /// Copies kept per session.
 const MAX_COPIES: usize = 512;
 
-/// The files that received a credential in earlier calls of `session` and still exist.
+/// The files that received a credential in earlier calls of `session`. One that does not
+/// exist counts too: a call left in the background may not have written it yet.
 #[must_use]
 pub fn copies(state_dir: &Path, session: &str, tool_call_id: Option<&str>) -> Vec<PathBuf> {
     let path = state_dir.join("sessions").join(safe(session)).join("state.json");
@@ -28,10 +29,7 @@ pub fn copies(state_dir: &Path, session: &str, tool_call_id: Option<&str>) -> Ve
         .copies
         .into_iter()
         .filter(|c| Some(c.tool_call_id.as_str()) != tool_call_id);
-    earlier
-        .map(|c| c.path)
-        .filter(|p| p.symlink_metadata().is_ok())
-        .collect()
+    earlier.map(|c| c.path).collect()
 }
 
 impl SessionState {

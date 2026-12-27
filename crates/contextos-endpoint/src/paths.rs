@@ -334,6 +334,16 @@ impl Catalog {
         SENSITIVE_NAMES.contains(&name.as_str()) || SENSITIVE_GLOBS.iter().any(|g| glob_match(g, &name))
     }
 
+    /// Whether `path` is, or lies in, a credential store of the home directory.
+    #[must_use]
+    pub fn stores(&self, path: &Path) -> bool {
+        let Some(rest) = self.home.as_ref().and_then(|home| path.strip_prefix(home).ok()) else {
+            return false;
+        };
+        let mut stores = SENSITIVE_HOME_DIRS.iter().chain(HOME_CREDENTIAL_FILES);
+        stores.any(|s| rest.starts_with(s))
+    }
+
     /// Whether removing `path` (a pattern when `glob`) removes part of the boundary or a
     /// credential store: one of their files, or a directory that holds one.
     #[must_use]
@@ -498,97 +508,5 @@ pub fn read_config(path: impl AsRef<Path>) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn globs_match_components_and_paths() {
-        assert!(glob_match(".env.*", ".env.production"));
-        assert!(!glob_match(".env.*", ".env"));
-        assert!(path_glob("**/config/master.key", "/srv/app/config/master.key"));
-        assert!(path_glob("/srv/keys/*", "/srv/keys/a"));
-        assert!(!path_glob("/srv/keys/*", "/srv/keys/a/b"));
-    }
-
-    #[test]
-    fn catalog_knows_credentials_and_templates() {
-        let catalog = Catalog {
-            home: Some(PathBuf::from("/home/dev")),
-            ..Catalog::default()
-        };
-        for path in [
-            "/repo/.env",
-            "/repo/.env.production",
-            "/repo/deploy/server.pem",
-            "/home/dev/.ssh/id_ed25519",
-            "/home/dev/.aws/credentials",
-            "/home/dev/.kube/config",
-            "/repo/terraform.tfstate",
-        ] {
-            assert!(catalog.sensitive(Path::new(path)), "{path}");
-        }
-        for path in [
-            "/repo/.env.example",
-            "/home/dev/.ssh/id_ed25519.pub",
-            "/repo/src/main.rs",
-            "/repo/README.md",
-        ] {
-            assert!(!catalog.sensitive(Path::new(path)), "{path}");
-        }
-    }
-
-    #[test]
-    fn protected_paths_cover_hooks_and_git() {
-        let catalog = Catalog {
-            home: Some(PathBuf::from("/home/dev")),
-            protected: vec![PathBuf::from("/home/dev/.contextos")],
-            ..Catalog::default()
-        };
-        for path in [
-            "/home/dev/.claude/settings.json",
-            "/repo/.claude/settings.local.json",
-            "/repo/.git/hooks/pre-push",
-            "/repo/.git/config",
-            "/home/dev/.zshrc",
-            "/home/dev/.contextos/endpoint/policy.json",
-            "/home/dev/.bash_login",
-            "/home/dev/.npmrc",
-            "/home/dev/.ssh/authorized_keys",
-            "/home/dev/.config/git/config",
-            "/repo/.git/info/attributes",
-            "/repo/.git/modules/vendor/hooks/pre-commit",
-            "/repo/.git/worktrees/fix/config",
-            "/srv/mirror.git/hooks/post-receive",
-        ] {
-            assert!(catalog.protected(Path::new(path)), "{path}");
-        }
-        for path in [
-            "/repo/src/lib.rs",
-            "/src/app.git/src/config/settings.py",
-            "/repo/.git/objects/ab/cd",
-        ] {
-            assert!(!catalog.protected(Path::new(path)), "{path}");
-        }
-    }
-
-    #[test]
-    fn parent_of_a_symlink_is_the_parent_of_its_target() {
-        let base = canonicalize_lenient(&std::env::temp_dir().join(format!("contextos-paths-{}", std::process::id())));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(base.join("repo")).unwrap();
-        std::fs::create_dir_all(base.join("home/.ssh")).unwrap();
-        std::os::unix::fs::symlink(base.join("home/.ssh"), base.join("repo/link")).unwrap();
-        let r = resolve("link/../.ssh/id_rsa", &base.join("repo"), None);
-        assert_eq!(r.lexical, base.join("repo/.ssh/id_rsa"));
-        assert_eq!(r.canonical, base.join("home/.ssh/id_rsa"));
-        std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn resolution_normalizes_and_expands_home() {
-        let r = resolve("~/x/../y", Path::new("/nowhere"), Some(Path::new("/home/dev")));
-        assert_eq!(r.lexical, PathBuf::from("/home/dev/y"));
-        let r = resolve("../b", Path::new("/a/c"), None);
-        assert_eq!(r.lexical, PathBuf::from("/a/b"));
-    }
-}
+#[path = "paths_tests.rs"]
+mod tests;

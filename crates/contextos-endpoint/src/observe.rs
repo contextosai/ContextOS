@@ -10,7 +10,7 @@ use crate::observation::{
     ActionObservation, Evidence, ExecutionContext, Identity, OBSERVATION_SCHEMA, OpKind, Provenance, Resource,
     ResourceKind, Sink, ToolKind, action_digest,
 };
-use crate::paths::{Catalog, repository_root, resolve, within};
+use crate::paths::{Catalog, repository_root, resolve};
 use crate::policy::Policy;
 use crate::secrets::Detectors;
 
@@ -270,7 +270,7 @@ fn write(path: &str, ctx: &Context<'_>, out: &mut Analysis) {
     if ctx.catalog.protected(&resolved.canonical) || ctx.catalog.protected(&resolved.lexical) {
         out.op(OpKind::WriteProtected, Some(target.clone()), Evidence::Declared);
     }
-    if !within(&resolved.canonical, &ctx.roots) {
+    if crate::analyze::outside(&resolved, ctx) {
         out.op(OpKind::WriteOutsideRoots, Some(target), Evidence::Declared);
     }
 }
