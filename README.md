@@ -19,7 +19,7 @@ in your browser, or [run the gateway locally](#quickstart) without Rust or an ac
 
 [Use cases](#where-it-applies) · [Quickstart](#quickstart) · [How it works](#how-it-works) · [Connect an agent](#connect-an-agent) · [Deployment](#deploy-across-teams) · [Guide](docs/GUIDE.md) · [Releases](https://github.com/contextosai/ContextOS/releases) · [Discussions](https://github.com/contextosai/ContextOS/discussions)
 
-> **Alpha** · The current release is [v0.1.0-alpha.31](docs/releases/v0.1.0-alpha.31.md).
+> **Alpha** · The current release is [v0.1.0-alpha.32](docs/releases/v0.1.0-alpha.32.md).
 > APIs and storage formats can change. Review the [changelog](CHANGELOG.md)
 > and [security policy](SECURITY.md) before deploying.
 

@@ -5,6 +5,12 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+## 0.1.0-alpha.32 - 2026-12-27
+
+[Upgrade notes](docs/releases/v0.1.0-alpha.32.md). A replicated Tower for several teams,
+and a coding-agent guard that follows credentials through the shell. **Stop every older
+Tower replica before upgrading.**
+
 ### Added
 
 - [Self-hosted platform](docs/PLATFORM.md) with an opt-in replicated Tower
@@ -95,6 +101,9 @@ minor versions may break APIs and every break is listed.
   and spend rows open from the keyboard; the window is named after the agent; role
   names stay whole on a phone.
 - Ask Tower finds an agent by its id as well as by its full key.
+- Tower: approval amounts use each currency's own decimals. A request for 58,000 yen was
+  shown as `580.00 JPY`. The approval dialog repeats the amount and every argument of
+  the call, and the decision buttons stay in view on a phone.
 - The Pydantic AI example pins `anthropic<2`: a newer one failed before the first
   model call.
 

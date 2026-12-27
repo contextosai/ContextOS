@@ -26,7 +26,7 @@ config: |
 
   [support]
   implementation_id = "contextos-rs"
-  implementation_version = "0.1.0-alpha.31"
+  implementation_version = "0.1.0-alpha.32"
   profiles = ["contextos.core"]
   controls = ["identity.authenticated", "authority.scoped", "policy.fail_visible", "context.integrity", "audit.correlated"]
 
@@ -175,7 +175,7 @@ affinity: {}
 topologySpreadConstraints: []
 spreadReplicas: true
 
-# Optional governance plane. Use the image built from this checkout and supply
+# Optional governance plane. Needs an image from alpha.32 or later; supply
 # --set-file tower.config=... with a checked, credential-free TOML file.
 tower:
   enabled: false

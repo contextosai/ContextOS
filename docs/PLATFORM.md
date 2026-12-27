@@ -29,9 +29,8 @@ when stopped.
 ## Deploy the platform
 
 Use the [gateway chart](../deploy/helm/contextosd/README.md) with Kubernetes
-1.30 or later. Tower is opt-in. Use the same image for both services, built
-from this checkout or a release containing the platform commands. The
-alpha.31 release image predates these changes.
+1.30 or later. Tower is opt-in. Use the same image for both services, from
+alpha.32 or later. Earlier release images lack the platform commands.
 
 1. **Prepare the gateway.** Start with your existing gateway values and
    [production configuration](../deploy/contextosd.example.toml). Configure
