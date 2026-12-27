@@ -336,7 +336,7 @@ impl Endpoint {
             if obs.consequential() {
                 state.remember(Source::Agent, &format!("{} {}", obs.tool, summarize(&obs)), now);
             }
-            state.decisions += 1;
+            state.decided(&obs.flows, &tool_call_id, policy.mode == Mode::Enforce && decision.verdict == Verdict::Deny);
             let enforce = policy.mode == Mode::Enforce;
             journal.record(json!({
                 "kind": "decision",

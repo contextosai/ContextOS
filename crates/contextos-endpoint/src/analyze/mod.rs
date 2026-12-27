@@ -23,21 +23,25 @@ mod launched;
 mod net;
 mod outputs;
 mod publish;
+mod received;
 pub mod resource_id;
 mod runs;
 mod stdin;
+mod targets;
 mod words;
 mod wrap;
 
 pub(crate) use carried::AUTHENTICATION;
 pub use carried::Carried;
 pub use net::host_of;
+pub use targets::path_resource;
+pub(crate) use targets::{display, sensitive_read, write_target};
 
 use std::path::{Path, PathBuf};
 
 use crate::observation::{DataFlow, Evidence, OpKind, Operation, Resource, ResourceKind, Sink};
-use crate::paths::{Catalog, Resolved, resolve, within};
-use crate::shell::{Script, Simple, Word, parse};
+use crate::paths::{Catalog, resolve};
+use crate::shell::{Script, Simple, parse};
 
 /// Maps a resolved identity (a Kubernetes context, an AWS profile) to the name of
 /// an environment, as the policy configures.
@@ -78,6 +82,8 @@ pub struct Analysis {
     pub resources: Vec<Resource>,
     pub flows: Vec<DataFlow>,
     pub unresolved: Vec<String>,
+    /// Every file written, in order and with repeats (see [`received`]).
+    written: Vec<String>,
 }
 
 impl Analysis {
@@ -142,6 +148,7 @@ impl Analysis {
         for u in other.unresolved {
             self.unresolved(u);
         }
+        self.written.extend(other.written);
     }
 
     /// Whether the analysis contains an operation of `kind`.
@@ -210,6 +217,7 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
         out.unresolved("commands nested too deeply to analyse");
         return last;
     }
+    control::kills_found(script, ctx, out);
     let mut cwd = cwd.to_path_buf();
     let mut dirs = words::Dirs::default();
     let mut locals = words::Locals::default();
@@ -234,7 +242,7 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
             let mut nested_sources = Vec::new();
             let mut substituted = Vec::new();
             for nested in &command.nested {
-                let mut sub = Analysis::default();
+                let mut sub = received::known_to(out);
                 let facts = script_into(nested, ctx, &cwd, &mut sub, depth + 1);
                 nested_sources.extend(facts.sources.iter().cloned());
                 substituted.push((nested.clone(), facts.sources));
@@ -258,7 +266,9 @@ pub(crate) fn script_into(script: &Script, ctx: &Context<'_>, cwd: &Path, out: &
                 );
             }
             let ctx = &scope;
+            let written = out.written.len();
             let facts = simple_into(command, &own, &cwd, out, depth);
+            received::record(command, &facts, &tainted, written, &own, out);
             for host in &facts.prints_to {
                 for source in tainted.iter().chain(&nested_sources).chain(&facts.sources) {
                     if source != "network" {
@@ -462,83 +472,6 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
         }
     }
     facts
-}
-
-pub(crate) fn display(path: &Resolved) -> String {
-    path.canonical.to_string_lossy().into_owned()
-}
-
-/// Records a write to `word` (a path argument), with what the policy needs.
-pub(crate) fn write_target(word: &Word, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) {
-    if matches!(
-        word.text.as_str(),
-        "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/tty" | "-"
-    ) {
-        return;
-    }
-    let Some(word) = words::known(word, ctx, cwd).filter(|w| !w.glob) else {
-        out.op(OpKind::WriteFile, Some(word.text.clone()), Evidence::Unresolved);
-        out.unresolved(format!("write target `{}` is only known at run time", word.text));
-        return;
-    };
-    let path = resolve(&word.text, cwd, ctx.home.as_deref());
-    let target = display(&path);
-    out.op(OpKind::WriteFile, Some(target.clone()), Evidence::Declared);
-    path_resource(&path, out);
-    if ctx.catalog.protected(&path.canonical) || ctx.catalog.protected(&path.lexical) {
-        out.op(OpKind::WriteProtected, Some(target.clone()), Evidence::Declared);
-    }
-    if !within(&path.canonical, &ctx.roots) {
-        out.op(OpKind::WriteOutsideRoots, Some(target), Evidence::Declared);
-    }
-}
-
-pub fn path_resource(path: &Resolved, out: &mut Analysis) {
-    out.resource(Resource {
-        kind: ResourceKind::Path,
-        value: path.lexical.to_string_lossy().into_owned(),
-        canonical: Some(path.canonical.to_string_lossy().into_owned()),
-        environment: None,
-        evidence: Evidence::Observed,
-    });
-}
-
-/// If `word` names a sensitive file, records the read and returns its path.
-pub(crate) fn sensitive_read(word: &Word, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis) -> Option<String> {
-    if word.text.starts_with('-') && word.text.len() > 1 {
-        return None;
-    }
-    let Some(word) = &words::known(word, ctx, cwd) else {
-        // Only known at run time: it may name a credential file, so it is a source
-        // whose printing and egress the policy judges.
-        if word.text == "<stdin>" {
-            return None;
-        }
-        out.op(OpKind::ReadSensitive, Some(word.text.clone()), Evidence::Unresolved);
-        out.unresolved(format!("reads `{}`, known only at run time", word.text));
-        return Some(format!("`{}`", word.text));
-    };
-    let text = word.text.trim_start_matches('@');
-    if text.is_empty() || text.contains("://") {
-        return None;
-    }
-    let path = resolve(text, cwd, ctx.home.as_deref());
-    let hit = if word.glob {
-        // `cat .env*`: judge the pattern by its file name.
-        path.lexical.file_name().is_some_and(|n| {
-            ctx.catalog
-                .sensitive(&path.lexical.with_file_name(n.to_string_lossy().replace('*', "x")))
-        })
-    } else {
-        ctx.catalog.sensitive(&path.canonical) || ctx.catalog.sensitive(&path.lexical)
-    };
-    if !hit {
-        return None;
-    }
-    let target = display(&path);
-    out.op(OpKind::ReadSensitive, Some(target.clone()), Evidence::Declared);
-    path_resource(&path, out);
-    Some(target)
 }
 
 /// The environment of a resolved identity, from the policy or, failing that, a name

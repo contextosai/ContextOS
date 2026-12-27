@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::carried::{send, variables_in};
+use super::carried::{credential_header, send, variables_in};
 use super::fs::credential_name;
 use super::net::{UNRESOLVED, file_word, host_resource, payload, saved, sends_stdin, sink_host};
 use super::{Analysis, Context, Facts, write_target};
@@ -290,7 +290,12 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
                     _ => {}
                 }
                 if CURL_HEADERS.contains(&t) {
-                    headers.push(v.clone());
+                    let authenticates = match t {
+                        "-H" | "--header" | "--proxy-header" => credential_header(&v.text),
+                        "-A" | "--user-agent" | "-e" | "--referer" => false,
+                        _ => true,
+                    };
+                    headers.push((v.clone(), authenticates));
                 } else if t == "--url-query" {
                     data.push(v.clone());
                 }
@@ -329,8 +334,8 @@ pub(super) fn analyze(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut 
         // Unquoted, a value known only at run time may split into further URLs.
         let named = if url.quoted { sink } else { host };
         send(url, false, sink, ctx, out);
-        for h in &headers {
-            send(h, true, sink, ctx, out);
+        for (h, authenticates) in &headers {
+            send(h, *authenticates, sink, ctx, out);
             // `-H @file` reads headers from the file.
             if h.text.starts_with('@') {
                 payload(h, sink, ctx, cwd, out, facts);

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::carried::send;
+use super::carried::{credential_header, send};
 use super::net::{host_of, payload, sends_stdin, sink_host};
 use super::{Analysis, Context, Facts, sensitive_read};
 use crate::observation::{Evidence, OpKind, Sink};
@@ -191,7 +191,7 @@ fn github(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fa
     let args = &simple.argv;
     for (i, word) in args.iter().enumerate().skip(1) {
         let before = args[i - 1].text.as_str();
-        let header = matches!(before, "-H" | "--header");
+        let header = matches!(before, "-H" | "--header") && credential_header(&word.text);
         send(word, header, sink, ctx, out);
         let stdin = word.text == "-" || word.text.ends_with("=@-");
         if stdin {

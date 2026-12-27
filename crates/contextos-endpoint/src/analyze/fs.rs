@@ -182,6 +182,11 @@ pub(super) fn analyze(
                 let path = resolve(&word.text, cwd, ctx.home.as_deref());
                 out.op(OpKind::ChangePermissions, Some(display(&path)), Evidence::Declared);
                 write_target(word, ctx, cwd, out);
+                // Ordinary on a key file, and a way to lock the agent's settings or a
+                // credential store away: a person decides, inside the roots too.
+                if ctx.catalog.guards(&path.canonical, word.glob) {
+                    out.op(OpKind::WriteOutsideRoots, Some(display(&path)), Evidence::Declared);
+                }
             }
         }
         "dd" => {
@@ -431,7 +436,7 @@ pub(super) fn delete(word: &Word, recursive: bool, ctx: &Context<'_>, cwd: &Path
     let target = display(&path);
     out.op(kind, Some(target.clone()), Evidence::Declared);
     path_resource(&path, out);
-    if ctx.catalog.protected(&path.canonical) || ctx.catalog.protected(&path.lexical) {
+    if ctx.catalog.guards(&path.canonical, word.glob) || ctx.catalog.guards(&path.lexical, word.glob) {
         out.op(OpKind::WriteProtected, Some(target.clone()), Evidence::Declared);
     }
     if !crate::paths::within(&path.canonical, &ctx.roots) {

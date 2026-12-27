@@ -1,0 +1,55 @@
+//! Files a session's calls copied a credential to. Each is judged as one for the rest of
+//! the session, so splitting `cp key k; curl -T k …` over two calls changes nothing.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::observation::{DataFlow, Sink};
+use crate::store::{SessionState, read_json, safe};
+
+/// A file a call was let write a credential into.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Copied {
+    pub path: PathBuf,
+    /// The call that wrote it, which is not judged by its own effect when read again.
+    pub tool_call_id: String,
+}
+
+/// Copies kept per session.
+const MAX_COPIES: usize = 512;
+
+/// The files that received a credential in earlier calls of `session` and still exist.
+#[must_use]
+pub fn copies(state_dir: &Path, session: &str, tool_call_id: Option<&str>) -> Vec<PathBuf> {
+    let path = state_dir.join("sessions").join(safe(session)).join("state.json");
+    let state = read_json::<SessionState>(&path).ok().flatten().unwrap_or_default();
+    let earlier = state
+        .copies
+        .into_iter()
+        .filter(|c| Some(c.tool_call_id.as_str()) != tool_call_id);
+    earlier
+        .map(|c| c.path)
+        .filter(|p| p.symlink_metadata().is_ok())
+        .collect()
+}
+
+impl SessionState {
+    /// Counts a decision and, unless the call was `denied`, keeps the files it copies a
+    /// credential to. `flows` with a `secret:` source are text the agent wrote itself.
+    pub fn decided(&mut self, flows: &[DataFlow], tool_call_id: &str, denied: bool) {
+        self.decisions += 1;
+        for flow in flows.iter().filter(|f| !denied && !f.source.starts_with("secret:")) {
+            if let Sink::File(path) = &flow.sink {
+                let path = PathBuf::from(path);
+                self.copies.retain(|c| c.path != path);
+                self.copies.push(Copied {
+                    path,
+                    tool_call_id: tool_call_id.into(),
+                });
+            }
+        }
+        let over = self.copies.len().saturating_sub(MAX_COPIES);
+        self.copies.drain(..over);
+    }
+}

@@ -19,6 +19,9 @@ pub mod approver;
 pub mod authority;
 pub mod bundle;
 pub mod confine;
+mod copies;
+#[cfg(test)]
+mod copies_tests;
 pub mod coverage;
 pub mod decide;
 pub mod dispatch;
