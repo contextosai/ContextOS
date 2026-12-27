@@ -404,7 +404,9 @@ status` means every tool call is decided; it does not mean that what the hook ca
 read runs bounded. Scripts, `make` and `npm run` targets, and code generated at run
 time run with your full rights unless every shell command goes through the executor
 (`route = "shell"`) under the macOS sandbox, bubblewrap on Linux, or a container
-`wrapper`. `status` reports this as `policy.opaque_code`: `confined` or `unconfined`.
+`wrapper`. `status` reports this as `policy.opaque_code`: `confined` or `unconfined`,
+and as `policy.opaque_script` whether such code runs (`allow`), asks or is denied.
+`unconfined` with `allow`, the default under `managed`, means it runs unread.
 
 On Linux, install bubblewrap (`apt install bubblewrap`, `dnf install bubblewrap`) and
 route shell commands through the executor:

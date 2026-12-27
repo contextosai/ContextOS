@@ -55,6 +55,11 @@ impl Endpoint {
     #[must_use]
     pub fn judge(&self, obs: &ActionObservation, view: &SessionView, now: u64) -> Decision {
         let mut decision = decide(obs, &self.policy, view, now);
+        if decision.reasons.iter().any(|r| r.code == "secret_egress") {
+            let call = obs.identity.tool_call_id.as_deref();
+            let copies = crate::copies::copies(&self.machine.state_dir, &obs.identity.session_id, call);
+            crate::copies::explain(&mut decision, &copies);
+        }
         self.apply_source(obs, &mut decision, now);
         self.policy.agents.check(&obs.identity.agent, &mut decision);
         decision

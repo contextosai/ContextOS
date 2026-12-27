@@ -5,6 +5,7 @@ use std::path::Path;
 use super::carried::{credential_header, send};
 use super::{Analysis, Context, Facts, carried, fs, identity, sensitive_read, words, write_target};
 use crate::observation::{Evidence, OpKind, ResourceKind, Sink};
+use crate::paths::resolve;
 use crate::shell::{RedirOp, Simple, Word};
 
 /// The host of a URL or `host[:port]`, lower-cased; `None` when it is dynamic.
@@ -452,12 +453,38 @@ fn copy(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
                 out.op(OpKind::NetworkFetch, Some(host), Evidence::Declared);
             }
         }
-        write_target(dest, ctx, cwd, out);
+        for landing in landings(sources, dest, ctx, cwd) {
+            write_target(&landing, ctx, cwd, out);
+        }
         // `rsync --delete` removes what the source does not have.
         if simple.argv.iter().any(|w| w.text.starts_with("--del")) {
             fs::delete(dest, true, ctx, cwd, out);
         }
     }
+}
+
+/// What a copy of `sources` to `dest` writes: each by its name in a directory that
+/// exists, else `dest` itself, as when `dir/` or `.` stands for what it holds.
+fn landings(sources: &[&Word], dest: &Word, ctx: &Context<'_>, cwd: &Path) -> Vec<Word> {
+    let into = !dest.dynamic && !dest.glob && resolve(&dest.text, cwd, ctx.home.as_deref()).canonical.is_dir();
+    let mut out: Vec<Word> = Vec::new();
+    for source in sources {
+        let path = source.text.rsplit(':').next().unwrap_or_default();
+        let name = path.rsplit('/').next().unwrap_or_default();
+        let named = into && !source.dynamic && !source.glob && !matches!(name, "" | "." | ".." | "~");
+        let text = if named {
+            format!("{}/{name}", dest.text.trim_end_matches('/'))
+        } else {
+            dest.text.clone()
+        };
+        if out.iter().all(|w| w.text != text) {
+            out.push(Word { text, ..dest.clone() });
+        }
+    }
+    if out.is_empty() {
+        out.push(dest.clone());
+    }
+    out
 }
 
 fn remote_shell(simple: &Simple, ctx: &Context<'_>, out: &mut Analysis) {

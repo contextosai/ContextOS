@@ -78,6 +78,15 @@ fn a_managed_endpoint_names_every_missing_guarantee() {
     assert!(!g.kept);
     // High-assurance requirements are listed, not required.
     assert_eq!(state(&g, "confined_execution"), (false, CheckState::Failed));
+    // Nothing refuses unread code under this profile, and the report says so.
+    let unread = |p: &Policy| {
+        let g = evaluate(p, &local, 0, &facts);
+        let found = g.guarantees.into_iter().find(|x| x.name == "confined_execution");
+        found.unwrap().detail
+    };
+    assert!(unread(&p).contains("run unread"), "{}", unread(&p));
+    let denied = policy("profile = \"managed\"\n[rules]\nopaque_script = \"deny\"");
+    assert!(unread(&denied).contains("are refused"), "{}", unread(&denied));
     let protected = g.guarantees.iter().find(|x| x.name == "protected_state").unwrap();
     assert_eq!(protected.on_failure, OnFailure::FailClosed);
     assert!(protected.detail.contains("mode 755"));
