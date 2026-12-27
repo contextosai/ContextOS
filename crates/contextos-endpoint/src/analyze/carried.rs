@@ -161,8 +161,34 @@ pub(super) fn assigned(command: &Simple, ctx: &Context<'_>, facts: &Facts) -> Ve
         .collect()
 }
 
+/// Whether `header` (`Name: value`) is one that carries a credential. Any other header,
+/// or one whose name is not written out, only takes data along.
+pub(super) fn credential_header(header: &str) -> bool {
+    let header = header.strip_prefix("--header=").unwrap_or(header);
+    let Some((name, _)) = header.split_once(':') else {
+        return false;
+    };
+    let name = name.trim().to_ascii_lowercase();
+    name.chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        && [
+            "auth",
+            "token",
+            "key",
+            "secret",
+            "cookie",
+            "passw",
+            "credential",
+            "session",
+            "signature",
+            "jwt",
+        ]
+        .iter()
+        .any(|part| name.contains(part))
+}
+
 /// Records what `word`, part of a request to `host`, sends there. `authenticates`: it
-/// is a header or the user, not the URL or the body.
+/// is the user or a [`credential_header`], not another header, the URL or the body.
 pub(super) fn send(word: &Word, authenticates: bool, host: &str, ctx: &Context<'_>, out: &mut Analysis) {
     let labels: &[&str] = if authenticates {
         &["secrets", AUTHENTICATION]

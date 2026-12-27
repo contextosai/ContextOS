@@ -143,7 +143,7 @@ pub fn decide(obs: &ActionObservation, policy: &Policy, view: &SessionView, now:
             OpKind::WriteProtected => d.add(
                 "write_protected",
                 rules.write_protected,
-                format!("{target} configures hooks, Git or the shell"),
+                format!("{target} configures hooks, Git or the shell, or holds credentials"),
             ),
             OpKind::WriteOutsideRoots => {
                 let deleting = obs

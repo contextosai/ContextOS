@@ -296,6 +296,8 @@ pub struct Catalog {
     pub exempt: Vec<String>,
     /// Paths whose change alters the boundary, beyond the built-in ones.
     pub protected: Vec<PathBuf>,
+    /// Files that received a credential earlier in the session.
+    pub copies: Vec<PathBuf>,
 }
 
 impl Catalog {
@@ -307,6 +309,9 @@ impl Catalog {
             return false;
         }
         if self.extra.iter().any(|g| path_glob(g, &text)) {
+            return true;
+        }
+        if self.copies.iter().any(|c| path.starts_with(c)) {
             return true;
         }
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
@@ -327,6 +332,42 @@ impl Catalog {
             }
         }
         SENSITIVE_NAMES.contains(&name.as_str()) || SENSITIVE_GLOBS.iter().any(|g| glob_match(g, &name))
+    }
+
+    /// Whether removing `path` (a pattern when `glob`) removes part of the boundary or a
+    /// credential store: one of their files, or a directory that holds one.
+    #[must_use]
+    pub fn guards(&self, path: &Path, glob: bool) -> bool {
+        if self.protected(path) || self.protected.iter().any(|p| reaches(path, glob, p)) {
+            return true;
+        }
+        if PROTECTED_SYSTEM.iter().any(|p| reaches(path, glob, Path::new(p))) {
+            return true;
+        }
+        if let Some(home) = &self.home {
+            // Relative to the home directory: this runs for every path a line names.
+            let within = |p: &Path, root: &Path| {
+                let mut stores = SENSITIVE_HOME_DIRS.iter().chain(HOME_CREDENTIAL_FILES);
+                stores.any(|s| p.starts_with(root.join(s)) || reaches(p, glob, &root.join(s)))
+                    || PROTECTED_HOME.iter().any(|s| reaches(p, glob, &root.join(s)))
+            };
+            let guarded = match path.strip_prefix(home) {
+                Ok(rest) => within(rest, Path::new("")),
+                Err(_) if home.starts_with(path) => true,
+                Err(_) => glob && has_pattern(path) && alike(path, home) && within(path, home),
+            };
+            if guarded {
+                return true;
+            }
+        }
+        // A project's own agent settings.
+        path.parent().is_some_and(|dir| {
+            let settings = dir.join(".claude");
+            reaches(path, glob, &settings)
+                && ["settings.json", "settings.local.json"]
+                    .iter()
+                    .any(|f| settings.join(f).exists())
+        })
     }
 
     /// Whether writing `path` changes the boundary: hook settings, the endpoint's
@@ -367,6 +408,53 @@ impl Catalog {
             }
         })
     }
+}
+
+/// Whether acting on `path` acts on `target`: it is `target` or a directory above it. With
+/// `glob`, `path` is a pattern, which matches a leading dot only when it has one.
+#[must_use]
+pub fn reaches(path: &Path, glob: bool, target: &Path) -> bool {
+    if target.starts_with(path) {
+        return true;
+    }
+    if !glob || !has_pattern(path) {
+        return false;
+    }
+    path.components().count() <= target.components().count() && alike(path, target)
+}
+
+/// Whether the components `pattern` and `path` both have match.
+fn alike(pattern: &Path, path: &Path) -> bool {
+    pattern.components().zip(path.components()).all(|(pattern, part)| {
+        if pattern == part {
+            return true;
+        }
+        let pattern = pattern.as_os_str().to_string_lossy();
+        if !pattern.contains(['*', '?', '[']) {
+            return false;
+        }
+        let part = part.as_os_str().to_string_lossy();
+        part.starts_with('.') == pattern.starts_with('.') && glob_match(&any_class(&pattern), &part)
+    })
+}
+
+fn has_pattern(path: &Path) -> bool {
+    path.as_os_str().as_encoded_bytes().iter().any(|b| b"*?[".contains(b))
+}
+
+/// `pattern` with each `[…]` read as any one character.
+fn any_class(pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut rest = pattern;
+    while let Some((before, after)) = rest.split_once('[') {
+        let Some(end) = after.char_indices().skip(1).find(|(_, c)| *c == ']') else {
+            break;
+        };
+        out.push_str(before);
+        out.push('?');
+        rest = &after[end.0 + 1..];
+    }
+    out + rest
 }
 
 /// Whether `path` lies under one of `roots`.

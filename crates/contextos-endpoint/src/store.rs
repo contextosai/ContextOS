@@ -205,6 +205,9 @@ pub struct SessionState {
     /// Calls refused in the last minutes, to recognize a way around them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused: Vec<crate::workaround::Refused>,
+    /// Files that received a credential, newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<crate::copies::Copied>,
 }
 
 impl SessionState {

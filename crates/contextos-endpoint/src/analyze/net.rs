@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use super::carried::send;
+use super::carried::{credential_header, send};
 use super::{Analysis, Context, Facts, carried, fs, identity, sensitive_read, words, write_target};
 use crate::observation::{Evidence, OpKind, ResourceKind, Sink};
 use crate::shell::{RedirOp, Simple, Word};
@@ -201,7 +201,7 @@ fn wget(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fact
         let sink = &sink_host(url);
         send(url, false, sink, ctx, out);
         for word in &described {
-            send(word, true, sink, ctx, out);
+            send(word, credential_header(&word.text), sink, ctx, out);
         }
         for word in &sends {
             send(word, false, sink, ctx, out);
@@ -276,7 +276,7 @@ fn httpie(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, fa
     for item in &items {
         // `Name:value` is a header; `name=value` and `name==value` are data.
         let header = item.text.find(':').is_some_and(|c| !item.text[..c].contains('='));
-        send(item, header, sink, ctx, out);
+        send(item, header && credential_header(&item.text), sink, ctx, out);
     }
     let Some(host) = host_resource(ctx, url, out) else {
         return;

@@ -4,12 +4,12 @@
 
 use std::path::Path;
 
-use regex::Regex;
+use regex::RegexBuilder;
 
 use super::{Analysis, Context, fs, write_target};
 use crate::observation::{Evidence, OpKind};
 use crate::paths::resolve;
-use crate::shell::{Simple, Word, has_flag, operands};
+use crate::shell::{Script, Simple, Word, has_flag, operands};
 
 /// What the endpoint's service and package are called.
 const SERVICE: &str = "contextos";
@@ -124,23 +124,76 @@ fn with_text(word: &Word, text: &str) -> Word {
     }
 }
 
+/// What the endpoint's service, its user and a managed installation's program are called.
+const NAMES: &[&str] = &[
+    "contextos",
+    "_contextos",
+    "contextos-endpoint",
+    "contextos-endpointd",
+    "com.contextos.endpoint",
+];
+const INSTALLED: &[&str] = &[
+    "/usr/local/libexec/contextos/current/ctx endpoint serve",
+    "/Library/Application Support/ContextOS/current/ctx endpoint serve",
+];
+
 /// Whether the pattern or name `word` given to a process finder selects the
 /// endpoint's processes.
 fn matches_endpoint(program: &str, simple: &Simple, word: &Word, ctx: &Context<'_>) -> bool {
     if word.dynamic || word.text.is_empty() {
         return false;
     }
-    ctx.admin_programs.iter().any(|name| {
-        if matches!(program, "killall" | "pidof") && !has_flag(simple, 'm', "regexp") {
-            return word.text.rsplit('/').next() == Some(name);
-        }
-        let line = if has_flag(simple, 'f', "full") || matches!(program, "grep" | "ps" | "lsof") {
-            format!("{name} endpoint service run")
-        } else {
-            name.clone()
-        };
-        Regex::new(&word.text).map_or_else(|_| line.contains(&word.text), |p| p.is_match(&line))
-    })
+    let exact = matches!(program, "killall" | "pidof") && !has_flag(simple, 'm', "regexp");
+    if exact {
+        let name = word.text.rsplit('/').next().unwrap_or_default();
+        return NAMES.contains(&name) || ctx.admin_programs.iter().any(|p| p == name);
+    }
+    let pattern = RegexBuilder::new(&word.text)
+        .case_insensitive(has_flag(simple, 'i', "ignore-case") || has_flag(simple, 'I', ""))
+        .build();
+    let selects = |line: &str| {
+        pattern
+            .as_ref()
+            .map_or_else(|_| line.contains(&word.text), |p| p.is_match(line))
+    };
+    let whole = has_flag(simple, 'f', "full") || matches!(program, "grep" | "ps" | "lsof");
+    let mut commands = ctx.admin_programs.iter();
+    if commands.any(|name| selects(name) || whole && selects(&format!("{name} endpoint service run"))) {
+        return true;
+    }
+    // Only for a pattern that names it: `pkill -f serve` is about another server.
+    let lower = word.text.to_ascii_lowercase();
+    ["contextos", "endpoint", "ctx"].iter().any(|n| lower.contains(n))
+        && (NAMES.iter().any(|n| selects(n)) || whole && INSTALLED.iter().any(|l| selects(l)))
+}
+
+/// `pgrep ctx | xargs kill`, `P=$(pgrep ctx); kill $P`: a line that finds the endpoint's
+/// processes and kills what it found.
+pub(super) fn kills_found(script: &Script, ctx: &Context<'_>, out: &mut Analysis) {
+    let all = script.all_commands();
+    let kills = all.iter().any(|c| {
+        let named = c.argv.iter().any(|w| w.text.rsplit('/').next() == Some("kill"));
+        named && (c.program() != Some("kill") || c.argv.iter().any(|w| w.dynamic))
+    });
+    if !kills {
+        return;
+    }
+    let selects = |c: &Simple, finder: &str| {
+        c.program() == Some(finder) && operands(c).iter().any(|w| matches_endpoint(finder, c, w, ctx))
+    };
+    let listed = |script: &Script| {
+        script.pipelines.iter().any(|p| {
+            let lists = |c: &Simple| matches!(c.program(), Some("ps" | "lsof"));
+            p.commands.iter().any(lists) && p.commands.iter().any(|c| selects(c, "grep"))
+        })
+    };
+    if all
+        .iter()
+        .any(|c| selects(c, "pgrep") || selects(c, "pidof") || c.nested.iter().any(listed))
+        || listed(script)
+    {
+        stops("kill", out);
+    }
 }
 
 /// Whether `word` is a path in the endpoint's own state.

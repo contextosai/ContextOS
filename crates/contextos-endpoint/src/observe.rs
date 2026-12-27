@@ -90,6 +90,7 @@ impl Machine {
                 self.state_dir.clone(),
                 crate::paths::canonicalize_lenient(&self.state_dir),
             ],
+            copies: Vec::new(),
         }
     }
 
@@ -124,7 +125,8 @@ pub fn observe(call: &ToolCall, policy: &Policy, machine: &Machine, detectors: &
     // `/private/var` on macOS) gives the same repository, roots and digest.
     let cwd = crate::paths::canonicalize_lenient(Path::new(&call.cwd));
     let cwd_text = cwd.to_string_lossy().into_owned();
-    let catalog = machine.catalog(policy);
+    let mut catalog = machine.catalog(policy);
+    catalog.copies = crate::copies::copies(&machine.state_dir, &call.session_id, call.tool_call_id.as_deref());
     let roots = policy.roots(&cwd, machine.home.as_deref(), machine.tmpdir().as_deref());
     let environments = |kind: ResourceKind, value: &str| policy.environment_of(kind, value).map(|e| e.name.clone());
     let ctx = Context {

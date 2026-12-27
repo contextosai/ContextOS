@@ -70,6 +70,18 @@ minor versions may break APIs and every break is listed.
   `openssl s_client` as a connection that sends its standard input. A token file may
   still authenticate to an allowed host; clear other hosts with
   `[network] secret_hosts`.
+- A file that receives a credential (`cp`, `mv`, `tee`, `dd`, `tar`, a redirection) is
+  judged as one for the rest of the line and of the session, until it is deleted.
+- Only a header that names a credential (`Authorization`, `Cookie`, `X-Api-Key`,
+  `PRIVATE-TOKEN` …) authenticates to an allowed host. A credential file in any other
+  header, the user agent or the referer is denied there too.
+- Removing or moving a credential store (`~/.ssh`, `~/.aws` …), or a directory that
+  holds agent settings or the endpoint's state (`~/.claude`, `~/.config`), is denied
+  inside the permitted roots too, as when an agent starts in the home directory.
+  Changing permissions on one asks.
+- Killing the endpoint by its service's name or its installed path
+  (`pkill -f contextos`), or through `xargs` or a variable (`pgrep ctx | xargs kill`),
+  is an endpoint administration command.
 - Verifying a long audit chain no longer times out, and entries the archiver trims
   meanwhile no longer read as a broken chain.
 - Tower: the page of an agent with a dot in its name survives a reload; agents, cases
