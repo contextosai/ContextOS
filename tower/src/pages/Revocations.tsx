@@ -147,7 +147,7 @@ export function Revocations() {
         </Card>
       ) : (
         <Card flush>
-          <table>
+          <table className="decide">
             <thead>
               <tr>
                 <th>Target</th>
@@ -166,7 +166,7 @@ export function Revocations() {
                     <td>
                       <Badge tone="bad">{t.kind}</Badge> <span className="mono">{t.target}</span>
                     </td>
-                    <td className="small">
+                    <td className="small" data-label="Why, who, when">
                       {t.latest.reason}
                       <div className="faint">
                         {actor(t.latest)}
@@ -174,7 +174,7 @@ export function Revocations() {
                         {t.latest.sequence !== null && <> · entry #{t.latest.sequence}</>}
                       </div>
                     </td>
-                    <td className="small">
+                    <td className="small" data-label="Where">
                       <div className="stack tight">
                         {t.rows.map((r) => (
                           <span key={r.source} className="row wrap">
@@ -184,7 +184,7 @@ export function Revocations() {
                         ))}
                       </div>
                     </td>
-                    <td className="small">
+                    <td className="small" data-label="Stops">
                       {t.affected.length === 0 ? (
                         <span className="faint">no agent seen</span>
                       ) : (
@@ -225,7 +225,7 @@ export function Revocations() {
         {requests.length === 0 ? (
           <Empty title="No restore requests">An operator requests a restore from a revoked target above.</Empty>
         ) : (
-          <table>
+          <table className="decide">
             <thead>
               <tr>
                 <th>Target</th>
@@ -243,7 +243,7 @@ export function Revocations() {
                       <Badge>{r.kind}</Badge> <span className="mono">{r.target}</span>
                       <div className="faint small">{r.sources?.join(", ") ?? "every controlled runtime"}</div>
                     </td>
-                    <td className="small">
+                    <td className="small" data-label="Reason">
                       {r.reason}
                       <div className="faint">
                         {r.requested_by} {ago(r.requested_at)}

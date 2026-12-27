@@ -298,6 +298,26 @@ a:hover .kpi { border-color: var(--border-strong); }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* What a person is asked to decide. */
+.amount { font-size: 18px; font-weight: 680; letter-spacing: -.01em; color: var(--fg); font-variant-numeric: tabular-nums; margin: 4px 0 6px; }
+.facts { border: 1px solid var(--border-strong); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; color: var(--fg); }
+.facts .amount { font-size: 24px; margin-top: 0; }
+.facts .kv { margin: 0; grid-template-columns: max-content minmax(0, 1fr); }
+
+/* Rows with decisions in them become cards on a phone, so the buttons stay in view. */
+@media (max-width: 720px) {
+  .decide, .decide tbody, .decide tr, .decide td { display: block; }
+  .decide thead { display: none; }
+  .decide tr { padding: 14px; border-bottom: 1px solid var(--border); }
+  .decide tr:last-child { border-bottom: 0; }
+  .decide td { padding: 4px 0; border: 0; white-space: normal; }
+  .decide td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .decide td:last-child { display: flex; flex-wrap: wrap; gap: 10px; padding-top: 12px; }
+  .decide td:last-child:empty { display: none; }
+  .decide td:last-child > * { flex: 1 1 88px; }
+  .decide td:last-child button { min-height: 44px; font-size: 15px; white-space: nowrap; }
+}
+
 .endpoint-links { flex-wrap: wrap; margin-bottom: 0; }
 .endpoint-links a { font-weight: 550; font-size: 13px; padding: 8px 12px 12px; }
 input[type="checkbox"], input[type="radio"] { flex-shrink: 0; }

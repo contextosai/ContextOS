@@ -31,7 +31,7 @@ export function Waivers() {
         </Card>
       ) : (
         <Card flush>
-          <table>
+          <table className="decide">
             <thead>
               <tr>
                 <th>Finding</th>
@@ -48,7 +48,7 @@ export function Waivers() {
                   <td className="mono small">
                     <Link to={`/agents/${encodeURIComponent(w.agent)}`}>{w.agent}</Link>
                   </td>
-                  <td className="small">
+                  <td className="small" data-label="Reason">
                     {w.reason}
                     <div className="faint">
                       {w.requested_by} {ago(w.requested_at)}, for {w.days} days

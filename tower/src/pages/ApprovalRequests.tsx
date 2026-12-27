@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { ago, time } from "../lib/format";
-import { openAction } from "../components/actions";
-import { Badge, Card, Empty, ErrorNote, JsonView, PageHead, Tabs } from "../components/ui";
+import { formatAmount, type Amount } from "../lib/money";
+import { openAction, type ActionSpec } from "../components/actions";
+import { Badge, Card, Empty, ErrorNote, JsonView, Kv, PageHead, Tabs } from "../components/ui";
 
 interface Tier {
   after_minutes?: number;
@@ -31,7 +32,7 @@ export interface ApprovalRequest {
   can_decide: boolean;
   on_behalf_of: string | null;
   arguments?: Record<string, unknown>;
-  amount?: { minor_units: number; currency: string } | null;
+  amount?: Amount | null;
 }
 
 export function useApprovalRequests(status: "open" | "decided" = "open") {
@@ -42,11 +43,37 @@ export function useApprovalRequests(status: "open" | "decided" = "open") {
   });
 }
 
-function decide(r: ApprovalRequest, approve: boolean) {
-  openAction({
-    title: approve ? "Approve this action" : "Deny this action",
+/** The exact call a decision covers, repeated where it is decided: several requests can
+ *  wait in one list, and only this catches a click on the wrong row. */
+function Facts({ request: r }: { request: ApprovalRequest }) {
+  return (
+    <div className="facts">
+      {r.amount && <div className="amount">{formatAmount(r.amount)}</div>}
+      <Kv
+        rows={[
+          ["Action", <code key="action">{r.capability}</code>],
+          ...Object.entries(r.arguments ?? {}).map(([name, value]): [string, ReactNode] => [
+            name.replace(/_/g, " "),
+            typeof value === "object" ? <JsonView key={name} value={value} maxHeight={160} /> : String(value),
+          ]),
+          ["Asked by", `${r.requester}, ${ago(r.opened_at)}`],
+          ["Run", <code key="run">{r.run_id}</code>],
+          ["Runtime", r.source],
+        ]}
+      />
+    </div>
+  );
+}
+
+/** What deciding `r` asks and does. The title and the button name the amount. */
+export function decision(r: ApprovalRequest, approve: boolean): ActionSpec {
+  const verb = approve ? "Approve" : "Deny";
+  const what = r.amount ? formatAmount(r.amount) : r.capability;
+  return {
+    title: `${verb} ${what}?`,
     description: (
       <>
+        <Facts request={r} />
         {approve
           ? "The runtime may perform exactly this call, once. Different arguments need a new approval."
           : "The runtime refuses this call."}
@@ -54,12 +81,13 @@ function decide(r: ApprovalRequest, approve: boolean) {
       </>
     ),
     role: "viewer",
-    submit: approve ? "Approve" : "Deny",
+    submit: r.amount ? `${verb} ${what}` : verb,
+    done: `${approve ? "Approved" : "Denied"} ${what}`,
     danger: !approve,
     fields: [{ name: "reason", label: "Reason", kind: "textarea", required: true }],
     run: (v) => api(`/api/approval-requests/${r.id}/decide`, { body: { decision: approve ? "approved" : "denied", reason: v.reason } }),
     invalidate: [["approval-requests"]],
-  });
+  };
 }
 
 function who(r: ApprovalRequest) {
@@ -98,7 +126,7 @@ export function ApprovalRequests() {
         </Card>
       ) : (
         <Card flush>
-          <table>
+          <table className="decide">
             <thead>
               <tr>
                 <th>Action</th>
@@ -119,14 +147,10 @@ export function ApprovalRequests() {
                     <div className="faint">
                       run {r.run_id} by {r.requester}, {ago(r.opened_at)}
                     </div>
-                    {r.amount && (
-                      <div>
-                        {(r.amount.minor_units / 100).toFixed(2)} {r.amount.currency}
-                      </div>
-                    )}
+                    {r.amount && <div className="amount">{formatAmount(r.amount)}</div>}
                     {r.arguments && <JsonView value={r.arguments} maxHeight={160} />}
                   </td>
-                  <td className="small">
+                  <td className="small" data-label="Who decides">
                     {r.role}
                     <div className="faint">{who(r)}</div>
                   </td>
@@ -149,10 +173,10 @@ export function ApprovalRequests() {
                   <td className="nowrap">
                     {r.can_decide && (
                       <>
-                        <button className="small primary" onClick={() => decide(r, true)}>
+                        <button className="small primary" onClick={() => openAction(decision(r, true))}>
                           Approve
                         </button>{" "}
-                        <button className="small" onClick={() => decide(r, false)}>
+                        <button className="small" onClick={() => openAction(decision(r, false))}>
                           Deny
                         </button>
                       </>
