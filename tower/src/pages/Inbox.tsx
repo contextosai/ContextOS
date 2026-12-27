@@ -169,7 +169,7 @@ export function Inbox() {
         </Card>
       ) : (
         <Card flush>
-          <table>
+          <table className="decide">
             <thead>
               <tr>
                 <th>Waiting</th>
@@ -203,7 +203,7 @@ export function Inbox() {
                     <td className="mono small">
                       {i.agent ? <Link to={`/agents/${enc(i.agent)}`}>{i.agent}</Link> : <span className="faint" title="Not yet attributed from the verified audit chain">unattributed</span>}
                     </td>
-                    <td className="small">
+                    <td className="small" data-label="Owner">
                       {i.declared ? (
                         <>
                           {i.owner}
@@ -234,7 +234,7 @@ export function Inbox() {
                       {!i.workload_review && <div className="faint">{(i.reason_codes ?? []).join(", ")}</div>}
                       {i.due_at && <div className="faint">outcome was due {time(i.due_at)}</div>}
                     </td>
-                    <td className="small">
+                    <td className="small" data-label="Run">
                       <Id value={i.run_id} />
                       <div className="faint">{i.source}</div>
                     </td>

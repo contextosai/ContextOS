@@ -126,7 +126,7 @@ export function ApprovalRequests() {
         </Card>
       ) : (
         <Card flush>
-          <table>
+          <table className="decide">
             <thead>
               <tr>
                 <th>Action</th>
@@ -150,7 +150,7 @@ export function ApprovalRequests() {
                     {r.amount && <div className="amount">{formatAmount(r.amount)}</div>}
                     {r.arguments && <JsonView value={r.arguments} maxHeight={160} />}
                   </td>
-                  <td className="small">
+                  <td className="small" data-label="Who decides">
                     {r.role}
                     <div className="faint">{who(r)}</div>
                   </td>
