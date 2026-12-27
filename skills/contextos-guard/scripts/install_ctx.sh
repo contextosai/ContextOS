@@ -5,17 +5,17 @@
 # hooks and changes no settings or PATH. Prints the path of the installed binary.
 set -euo pipefail
 
-TAG="v0.1.0-alpha.31"
+TAG="v0.1.0-alpha.32"
 case "$(uname -s)-$(uname -m)" in
     Darwin-arm64)
         target=aarch64-apple-darwin
-        sha=b096869a747020446bb8f4dff1762ef355a58f2544178a2914d9b280b7af1d90 ;;
+        sha=ea16d82c8fa68f79d51caab44b341a4f04b30f049027fbddc61bfc6f07ef34c2 ;;
     Linux-aarch64 | Linux-arm64)
         target=aarch64-unknown-linux-gnu
-        sha=3e63069e79ad563cff127b87ce10a66cd9a3e8a8b44a2edf217b93826a7820e5 ;;
+        sha=9551784230a6b513b4631dafc6a12186ebfcf1804bca6ede3ce618857bf48381 ;;
     Linux-x86_64)
         target=x86_64-unknown-linux-gnu
-        sha=5eb30afdb619685341eaaa339285a873f6ea2b2e7e124083885fa9e0193f6ee6 ;;
+        sha=11b03d69b745c0be86772256105c4d6a983a16581f111b861a02a256e6e55175 ;;
     *)
         echo "no ContextOS release for $(uname -s) $(uname -m); build it from source: https://github.com/contextosai/ContextOS" >&2
         exit 2 ;;

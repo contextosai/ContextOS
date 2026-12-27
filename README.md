@@ -62,7 +62,7 @@ You need Bash, Python 3.9+, and macOS on Apple silicon or Linux on x86-64 or ARM
 with glibc 2.28+. The download is about 35 MB, and the demo takes a few seconds.
 
 ```sh
-tag=v0.1.0-alpha.31
+tag=v0.1.0-alpha.32
 os=$(uname -s | sed 's/Darwin/apple-darwin/; s/Linux/unknown-linux-gnu/')
 name=contextos-$tag-$(uname -m | sed 's/arm64/aarch64/')-$os
 url=https://github.com/contextosai/ContextOS/releases/download/$tag/$name.tar.gz
