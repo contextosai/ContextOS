@@ -1,16 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { ago } from "../lib/format";
+import { ago, n } from "../lib/format";
+import { olderPage, pagePath, type JournalPage, type Older } from "../lib/journal";
 import { RolloutLink } from "../components/RolloutWork";
 import { Card, Digest, Empty, ErrorNote, JsonView, PageHead } from "../components/ui";
 
-interface Entry {
-  sequence: number;
-  kind: string;
-  emitted_at: string;
-  payload: Record<string, unknown>;
-  record_hash: string;
-}
+type Entry = JournalPage["entries"][number];
 
 function summary(e: Entry): string {
   const p = e.payload;
@@ -20,9 +15,17 @@ function summary(e: Entry): string {
 }
 
 export function Journal() {
-  const journal = useQuery({ queryKey: ["journal"], queryFn: () => api<{ entries: Entry[]; head: number }>("/api/journal?limit=200"), refetchInterval: 15_000 });
+  const journal = useInfiniteQuery({
+    queryKey: ["journal"],
+    queryFn: ({ pageParam }) => api<JournalPage>(pagePath(pageParam)),
+    initialPageParam: null as Older | null,
+    getNextPageParam: olderPage,
+    refetchInterval: 15_000,
+  });
   const { data, error } = journal;
-  const entries = [...(data?.entries ?? [])].reverse();
+  const pages = data?.pages ?? [];
+  const entries = pages.flatMap((p) => [...p.entries].reverse());
+  const archived = pages[0]?.trimmed_through ?? 0;
   return (
     <div className="stack">
       <PageHead
@@ -58,6 +61,19 @@ export function Journal() {
           </table>
         )}
       </Card>
+      {entries.length > 0 && (
+        <div className="row wrap" role="status">
+          <span className="small muted">
+            {journal.hasNextPage ? `The newest ${n(entries.length)} of ${n(pages[0]!.head - archived)} entries` : `All ${n(entries.length)} entries`}
+            {archived > 0 && `. Entries up to #${n(archived)} are in the journal archive`}
+          </span>
+          {journal.hasNextPage && (
+            <button disabled={journal.isFetchingNextPage} onClick={() => void journal.fetchNextPage()}>
+              {journal.isFetchingNextPage ? "Loading…" : "Show older entries"}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
