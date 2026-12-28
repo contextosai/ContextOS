@@ -5,10 +5,12 @@ import { api, ApiError, can, enc, useMe } from "../lib/api";
 import { ago, n, time } from "../lib/format";
 import type { AgentDetail, Capability, Finding, RunSummary } from "../lib/types";
 import { openAction } from "../components/actions";
-import { Badge, Card, Empty, ErrorNote, HBars, JsonView, Kv, PageHead, ProfileBadge, SeverityBadge, Spark, Tabs } from "../components/ui";
+import { Badge, Card, Empty, ErrorNote, HBars, JsonView, Kv, PageHead, ProfileBadge, SeverityBadge, Tabs } from "../components/ui";
+import { Trend } from "../components/Trend";
 import { AgentSpend } from "../components/AgentSpend";
 import { Lifecycle } from "../components/Lifecycle";
 import { STAGES } from "../lib/lifecycle";
+import { bucketLabel } from "../lib/spend";
 
 type Tab = "authority" | "findings" | "activity" | "review";
 
@@ -390,11 +392,11 @@ function Activity({ d }: { d: AgentDetail }) {
   return (
     <div className="stack">
       <div className="grid three">
-        <Card title="Runs, last 7 days">
-          <Spark values={d.series.map((s) => s.runs)} plane="intelligence" />
+        <Card title="Runs an hour, last 7 days">
+          <Trend what="Runs per hour" points={d.series.map((s) => ({ when: bucketLabel(s.hour, 1), value: s.runs }))} plane="intelligence" />
         </Card>
-        <Card title="Refusals, last 7 days">
-          <Spark values={d.series.map((s) => s.refused)} plane="decision" />
+        <Card title="Refusals an hour, last 7 days">
+          <Trend what="Refusals per hour" points={d.series.map((s) => ({ when: bucketLabel(s.hour, 1), value: s.refused }))} plane="decision" />
         </Card>
         <Card title="Human oversight">
           <Kv

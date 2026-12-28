@@ -2,9 +2,10 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { ago, n } from "../lib/format";
-import { cpu, mb, overall, type ResourcesView } from "../lib/endpointResources";
-import { Badge, Card, Empty, ErrorNote, Kpi, PageHead, Spark } from "../components/ui";
+import { ago, day, n } from "../lib/format";
+import { cpu, mb, overall, type ResourceDay, type ResourcesView } from "../lib/endpointResources";
+import { Badge, Card, Empty, ErrorNote, Kpi, PageHead, type Plane } from "../components/ui";
+import { Trend } from "../components/Trend";
 
 /** What ContextOS itself costs developers' machines: CPU, memory and hook latency,
  *  per device and averaged across the fleet day by day. */
@@ -18,6 +19,8 @@ export function EndpointResources() {
   const series = view.data?.series ?? [];
   const devices = view.data?.devices ?? [];
   const estimated = devices.some((d) => d.cpu_estimated);
+  const trend = (what: string, pick: (d: ResourceDay) => number | null, format: (v: number) => string, plane: Plane = "action") =>
+    series.length > 0 && <Trend what={what} points={series.map((d) => ({ when: day(d.date), value: pick(d) }))} plane={plane} format={format} />;
 
   return (
     <div className="stack">
@@ -36,9 +39,9 @@ export function EndpointResources() {
       />
       <ErrorNote error={view.error} />
       <div className="grid kpis">
-        <Kpi label="Average CPU" value={cpu(overall(series, (d) => d.cpu_millicores))} plane="action" hint={<Spark values={series.map((d) => d.cpu_millicores ?? 0)} plane="action" />} />
-        <Kpi label="Average peak memory" value={mb(overall(series, (d) => d.rss_kb))} plane="action" hint={<Spark values={series.map((d) => d.rss_kb ?? 0)} plane="action" />} />
-        <Kpi label="Hook p95" value={`${overall(series, (d) => d.p95_ms) ?? "—"} ms`} plane="decision" hint={<Spark values={series.map((d) => d.p95_ms ?? 0)} plane="decision" />} />
+        <Kpi label="Average CPU" value={cpu(overall(series, (d) => d.cpu_millicores))} plane="action" hint={trend("Average CPU", (d) => d.cpu_millicores, cpu)} />
+        <Kpi label="Average peak memory" value={mb(overall(series, (d) => d.rss_kb))} plane="action" hint={trend("Average peak memory", (d) => d.rss_kb, mb)} />
+        <Kpi label="Hook p95" value={`${overall(series, (d) => d.p95_ms) ?? "—"} ms`} plane="decision" hint={trend("Hook p95", (d) => d.p95_ms, (v) => `${n(v)} ms`, "decision")} />
         <Kpi label="Hook calls" value={n(view.data && series.reduce((a, d) => a + d.hook_calls, 0))} plane="trust" />
       </div>
       <Card title={`Devices (${n(view.data && devices.length)})`} flush>

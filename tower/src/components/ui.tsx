@@ -262,16 +262,18 @@ export function Meter({ used, reserved = 0, ceiling }: { used: number; reserved?
   );
 }
 
-export function Spark({ values, plane }: { values: number[]; plane?: Plane }) {
+/** A bare line; `Trend` adds the numbers. A null is left out, not drawn as zero. */
+export function Spark({ values, plane }: { values: (number | null)[]; plane?: Plane }) {
   const w = 240;
   const h = 44;
-  const max = Math.max(1, ...values);
-  const step = values.length > 1 ? w / (values.length - 1) : w;
-  const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - 3 - (v / max) * (h - 6)).toFixed(1)}`);
-  const line = pts.length ? `M${pts.join("L")}` : "";
+  const level = values.length === 1 ? [values[0]!, values[0]!] : values;
+  const max = Math.max(1, ...level.map((v) => v ?? 0));
+  const step = w / Math.max(1, level.length - 1);
+  const known = level.flatMap((v, i) => (v === null ? [] : [{ x: (i * step).toFixed(1), y: (h - 3 - (v / max) * (h - 6)).toFixed(1) }]));
+  const line = known.length ? `M${known.map((p) => `${p.x},${p.y}`).join("L")}` : "";
   return (
     <svg className={`spark ${plane ? `plane-${plane}` : ""}`} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
-      {line && <path className="area" d={`${line}L${w},${h}L0,${h}Z`} />}
+      {line && <path className="area" d={`${line}L${known[known.length - 1]!.x},${h}L${known[0]!.x},${h}Z`} />}
       {line && <path className="line" d={line} />}
     </svg>
   );

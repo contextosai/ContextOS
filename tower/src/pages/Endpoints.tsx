@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { apiAll } from "../lib/paging";
-import { ago, n, short } from "../lib/format";
+import { ago, day, n, short } from "../lib/format";
 import {
   byAttention,
   connection,
@@ -15,7 +15,8 @@ import {
   type EndpointsView,
   type Usage,
 } from "../lib/endpoints";
-import { Badge, Card, Empty, ErrorNote, Kpi, PageHead, Spark } from "../components/ui";
+import { Badge, Card, Empty, ErrorNote, Kpi, PageHead } from "../components/ui";
+import { Trend } from "../components/Trend";
 import { HealthEvents } from "../components/HealthEvents";
 
 const CONNECTIONS: [Connection | "all", string][] = [
@@ -65,7 +66,7 @@ export function Endpoints() {
       </div>
       <Card title="Tool calls per day">
         {u && u.series.some((p) => p.tool_calls > 0) ? (
-          <Spark values={u.series.map((p) => p.tool_calls)} plane="action" />
+          <Trend what="Tool calls per day" points={u.series.map((p) => ({ when: day(p.date), value: p.tool_calls }))} plane="action" />
         ) : (
           <Empty of={usage} title="No activity yet">Enrolled devices send activity after each report.</Empty>
         )}

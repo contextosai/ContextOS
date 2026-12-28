@@ -52,3 +52,9 @@ export function short(digest: string | undefined, keep = 10): string {
 }
 
 export const pct = (v: number | undefined) => (v === undefined ? "—" : `${Math.round(v * 100)}%`);
+
+/** A calendar day such as `2026-12-28`, as Tower counts it (UTC). */
+export function day(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) ? date : d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+}

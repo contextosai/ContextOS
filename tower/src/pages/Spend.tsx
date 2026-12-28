@@ -5,7 +5,8 @@ import { api, download, enc } from "../lib/api";
 import { n, pct } from "../lib/format";
 import { bucketLabel, measuredShare, money, tokens, WINDOWS } from "../lib/spend";
 import type { SpendGroup, SpendReport, SpendRow, SpendUsage } from "../lib/types";
-import { Badge, Card, Choice, Empty, ErrorNote, HBars, Kpi, PageHead, Spark } from "../components/ui";
+import { Badge, Card, Choice, Empty, ErrorNote, HBars, Kpi, PageHead } from "../components/ui";
+import { Trend } from "../components/Trend";
 import { MeteringBadge } from "../components/AgentSpend";
 
 const GROUPS: [SpendGroup, string][] = [
@@ -35,6 +36,7 @@ export function Spend() {
   const share = t ? measuredShare(t) : undefined;
   const refusals = Object.entries(data?.refusals ?? {}).sort((x, y) => y[1] - x[1]);
   const series = data?.series ?? [];
+  const when = (hour: number) => bucketLabel(hour, data?.bucket_hours ?? 24);
   const [exportError, setExportError] = useState<unknown>(null);
   const exportCsv = () =>
     download(`/api/spend?hours=${enc(String(hours))}&group=${enc(group)}&format=csv`, `chargeback-${group}-${hours}h.csv`).catch(setExportError);
@@ -77,10 +79,21 @@ export function Spend() {
         <Kpi label="Awaiting settlement" value={n(t?.unsettled_claims)} hint="metered calls still reserved" plane="action" />
       </div>
       <div className="grid two">
-        <Card title="Spend over time" actions={<span className="small faint">{data && series[0] ? `${bucketLabel(series[0].hour, data.bucket_hours)} – now` : ""}</span>}>
-          <Spark values={series.map((p) => p.cost_units)} plane="action" />
-          <div className="small faint">Tokens</div>
-          <Spark values={series.map((p) => p.tokens)} plane="intelligence" />
+        <Card title="Over time">
+          {series.length === 0 ? (
+            <Empty of={spend} title="No model spend in this window" />
+          ) : (
+            <div className="stack">
+              <div>
+                <h3>Spend</h3>
+                <Trend what="Spend" points={series.map((p) => ({ when: when(p.hour), value: p.cost_units }))} plane="action" format={money} />
+              </div>
+              <div>
+                <h3>Tokens</h3>
+                <Trend what="Tokens" points={series.map((p) => ({ when: when(p.hour), value: p.tokens }))} plane="intelligence" format={tokens} />
+              </div>
+            </div>
+          )}
         </Card>
         <Card title="Budget refusals by reason">
           {refusals.length ? <HBars rows={refusals} plane="decision" /> : <Empty of={spend} title="No reservation was refused" />}
