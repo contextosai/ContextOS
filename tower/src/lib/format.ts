@@ -16,6 +16,14 @@ export function time(iso: string | undefined): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 }
 
+/** A time in seconds since 1970, as a laptop or a bundle states it. One that no calendar
+ *  has stays a number: making a date of it throws, and takes the whole page with it. */
+export function unixTime(seconds: number | undefined | null): string {
+  if (seconds === undefined || seconds === null) return "—";
+  const d = new Date(seconds * 1000);
+  return Number.isNaN(d.getTime()) ? String(seconds) : time(d.toISOString());
+}
+
 export function clock(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString(undefined, { hour12: false }) + `.${String(d.getMilliseconds()).padStart(3, "0")}`;
@@ -25,8 +33,11 @@ export function duration(fromIso: string, toIso: string): string {
   const ms = Date.parse(toIso) - Date.parse(fromIso);
   if (Number.isNaN(ms)) return "—";
   if (ms < 1000) return `${ms} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
+  // Rounded before it is split, or a minute would have sixty seconds.
+  const tenths = Math.round(ms / 100);
+  if (tenths < 600) return `${(tenths / 10).toFixed(1)} s`;
+  const s = Math.round(ms / 1000);
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
   return `${(ms / 3_600_000).toFixed(1)} h`;
 }
 

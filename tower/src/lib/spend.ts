@@ -15,8 +15,9 @@ export function money(costUnits: number | undefined | null): string {
 export function tokens(v: number | undefined | null): string {
   if (v === undefined || v === null || Number.isNaN(v)) return "—";
   if (v < 1_000) return String(v);
-  if (v < 1_000_000) return `${trim(v / 1_000)}k`;
-  if (v < 1_000_000_000) return `${trim(v / 1_000_000)}M`;
+  // What rounds up to a thousand of one unit is one of the next.
+  if (v < 999_500) return `${trim(v / 1_000)}k`;
+  if (v < 999_500_000) return `${trim(v / 1_000_000)}M`;
   return `${trim(v / 1_000_000_000)}B`;
 }
 

@@ -1,7 +1,7 @@
 import { Link, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api, can, download, enc, useMe } from "../lib/api";
-import { time } from "../lib/format";
+import { time, unixTime } from "../lib/format";
 import { CATEGORY_LABEL, STATUS_LABEL, statusTone, type EndpointFinding, type FindingStatus } from "../lib/endpoints";
 import type { Severity } from "../lib/types";
 import { openAction } from "../components/actions";
@@ -121,7 +121,7 @@ export function EndpointFindingPage() {
                 <tbody>
                   {f.evidence.map((e, i) => (
                     <tr key={i}>
-                      <td className="small nowrap">{time(new Date(e.at * 1000).toISOString())}</td>
+                      <td className="small nowrap">{unixTime(e.at)}</td>
                       <td>
                         <Badge tone={statusTone(e.status)}>{e.kind === "workaround" ? "workaround" : e.status ?? e.kind}</Badge>
                         {e.enforced === false && <div className="muted small">shadow: it ran</div>}

@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { api, enc } from "../lib/api";
-import { ago, n, short, time } from "../lib/format";
+import { ago, n, short, unixTime } from "../lib/format";
 import { type Release, STATE_LABEL, acknowledgement, deviceList, target } from "../lib/endpointPolicies";
 import { openAction } from "../components/actions";
 import { Badge, Card, Empty } from "../components/ui";
@@ -98,7 +98,7 @@ export function Releases({ releases, operator }: { releases: ReleaseList; operat
                     <td>{acknowledgement(r)}</td>
                     <td className="small">
                       {r.issuer} · {r.kid}
-                      <div className="muted">valid until {time(new Date(r.valid_until * 1000).toISOString())}</div>
+                      <div className="muted">valid until {unixTime(r.valid_until)}</div>
                     </td>
                     <td className="small">
                       {r.publications.length === 0

@@ -1,7 +1,7 @@
 import { Link, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api, enc } from "../lib/api";
-import { ago, n, short, time } from "../lib/format";
+import { ago, n, short, time, unixTime } from "../lib/format";
 import { connection, COVERAGE_LABEL, coverageTone, ISSUE_LABEL, type Coverage, type EndpointRow, type Usage } from "../lib/endpoints";
 import { Badge, Card, Empty, ErrorNote, Kpi, Kv, PageHead } from "../components/ui";
 import { ActivityStream } from "./EndpointActivity";
@@ -51,7 +51,7 @@ export function EndpointDevice() {
                     "Paused",
                     d.paused ? (
                       <>
-                        <Badge tone={d.paused.in_force ? "warn" : ""}>{d.paused.in_force ? "paused" : "ended"}</Badge> until {time(new Date(d.paused.until * 1000).toISOString())} by {d.paused.by}: {d.paused.reason}
+                        <Badge tone={d.paused.in_force ? "warn" : ""}>{d.paused.in_force ? "paused" : "ended"}</Badge> until {unixTime(d.paused.until)} by {d.paused.by}: {d.paused.reason}
                       </>
                     ) : (
                       "no"
