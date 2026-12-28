@@ -20,7 +20,7 @@ export function HealthEvents({ device, limit = 20 }: { device?: string; limit?: 
     <Card title={device ? "Changes and health" : "Recent changes across the fleet"} flush>
       <ErrorNote error={q.error} />
       {events.length === 0 ? (
-        <Empty title="Nothing changed yet">Policy applications, hook drift, repairs and health changes appear here as devices report.</Empty>
+        <Empty of={q} title="Nothing changed yet">Policy applications, hook drift, repairs and health changes appear here as devices report.</Empty>
       ) : (
         <div className="table-wrap">
           <table>

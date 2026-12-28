@@ -25,11 +25,12 @@ export function Spend() {
   const rawGroup = params.get("group") ?? "agent";
   const group: SpendGroup = GROUPS.some(([g]) => g === rawGroup) ? (rawGroup as SpendGroup) : "agent";
   const set = (key: string, value: string) => setParams((p) => ({ ...Object.fromEntries(p), [key]: value }));
-  const { data, error } = useQuery({
+  const spend = useQuery({
     queryKey: ["spend", hours, group],
     queryFn: () => api<SpendReport>(`/api/spend?hours=${enc(String(hours))}&group=${enc(group)}`),
     refetchInterval: 30_000,
   });
+  const { data, error } = spend;
   const t = data?.totals;
   const share = t ? measuredShare(t) : undefined;
   const refusals = Object.entries(data?.refusals ?? {}).sort((x, y) => y[1] - x[1]);
@@ -88,7 +89,7 @@ export function Spend() {
           <Spark values={series.map((p) => p.tokens)} plane="intelligence" />
         </Card>
         <Card title="Budget refusals by reason">
-          <HBars rows={refusals} plane="decision" empty="No reservation was refused." />
+          {refusals.length ? <HBars rows={refusals} plane="decision" /> : <Empty of={spend} title="No reservation was refused" />}
         </Card>
       </div>
       <div className="row wrap">
@@ -107,7 +108,7 @@ export function Spend() {
       </div>
       <Card flush>
         {!data || data.rows.length === 0 ? (
-          <Empty title="No model spend in this window">Spend appears once runs reserve and settle model calls.</Empty>
+          <Empty of={spend} title="No model spend in this window">Spend appears once runs reserve and settle model calls.</Empty>
         ) : (
           <div className="table-wrap">
             <table>

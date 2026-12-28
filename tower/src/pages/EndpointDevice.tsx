@@ -34,8 +34,8 @@ export function EndpointDevice() {
         <>
           <div className="grid kpis">
             <Kpi label="Protection" value={<Badge tone={coverageTone(d.coverage)}>{COVERAGE_LABEL[d.coverage] ?? d.coverage}</Badge>} plane="trust" />
-            <Kpi label="Tool calls (30 days)" value={n(used?.tool_calls ?? 0)} plane="action" />
-            <Kpi label="Blocked · asked · flagged" value={`${n(used?.blocked ?? 0)} · ${n(used?.asked ?? 0)} · ${n(used?.flagged ?? 0)}`} plane="decision" />
+            <Kpi label="Tool calls (30 days)" value={n(usage.data && (used?.tool_calls ?? 0))} plane="action" />
+            <Kpi label="Blocked · asked · flagged" value={usage.data ? `${n(used?.blocked ?? 0)} · ${n(used?.asked ?? 0)} · ${n(used?.flagged ?? 0)}` : "—"} plane="decision" />
             <Kpi label="Open holds" value={n(d.holds ?? 0)} plane="decision" alert={(d.holds ?? 0) > 0} />
           </div>
           <div className="grid two">

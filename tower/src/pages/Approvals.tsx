@@ -2,14 +2,15 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { n, pct } from "../lib/format";
 import { type ApprovalRow, type ApprovalsReport, bucketLabels, medianBucket, rubberStampShare } from "../lib/approvals";
-import { Card, Empty, ErrorNote, Kpi, PageHead } from "../components/ui";
+import { Card, Empty, ErrorNote, Kpi, PageHead, type Read } from "../components/ui";
 
 export function Approvals() {
-  const { data, error } = useQuery({
+  const report = useQuery({
     queryKey: ["approvals"],
     queryFn: () => api<ApprovalsReport>("/api/approvals"),
     refetchInterval: 30_000,
   });
+  const { data, error } = report;
   const labels = bucketLabels(data?.buckets_seconds ?? []);
   const sum = (key: keyof ApprovalRow) =>
     (data?.capabilities ?? []).reduce((a, r) => a + (typeof r[key] === "number" ? (r[key] as number) : 0), 0);
@@ -23,6 +24,7 @@ export function Approvals() {
     decision_seconds: labels.map((_, i) => (data?.capabilities ?? []).reduce((a, r) => a + (r.decision_seconds[i] ?? 0), 0)),
   };
   const stamped = rubberStampShare(total);
+  const count = (v: number) => n(data && v);
 
   return (
     <div className="stack">
@@ -32,26 +34,26 @@ export function Approvals() {
       />
       {error ? <ErrorNote error={error} /> : null}
       <div className="grid kpis">
-        <Kpi label="Requested" value={n(total.requested)} hint={`${n(total.timed_out)} timed out undecided`} plane="decision" alert={total.timed_out > 0} />
-        <Kpi label="Redeemed" value={n(total.redeemed)} hint={`${pct(total.requested ? total.redeemed / total.requested : undefined)} of requested`} plane="decision" />
+        <Kpi label="Requested" value={count(total.requested)} hint={`${count(total.timed_out)} timed out undecided`} plane="decision" alert={total.timed_out > 0} />
+        <Kpi label="Redeemed" value={count(total.redeemed)} hint={`${pct(total.requested ? total.redeemed / total.requested : undefined)} of requested`} plane="decision" />
         <Kpi label="Within 10 seconds" value={pct(stamped)} hint="of timed redemptions" plane="decision" alert={(stamped ?? 0) > 0.5} />
-        <Kpi label="Denied" value={n(total.denied)} hint={`${pct(total.redeemed + total.denied ? total.denied / (total.redeemed + total.denied) : undefined)} of decisions`} plane="decision" />
-        <Kpi label="Overrides" value={n(total.overridden)} hint={`${pct(total.redeemed ? total.overridden / total.redeemed : undefined)} of redemptions approved what a guard flagged`} plane="decision" />
-        <Kpi label="Refused" value={n(total.refused_too_fast + total.refused_step_up)} hint={`${n(total.refused_too_fast)} too fast · ${n(total.refused_step_up)} without step-up`} plane="decision" />
+        <Kpi label="Denied" value={count(total.denied)} hint={`${pct(total.redeemed + total.denied ? total.denied / (total.redeemed + total.denied) : undefined)} of decisions`} plane="decision" />
+        <Kpi label="Overrides" value={count(total.overridden)} hint={`${pct(total.redeemed ? total.overridden / total.redeemed : undefined)} of redemptions approved what a guard flagged`} plane="decision" />
+        <Kpi label="Refused" value={count(total.refused_too_fast + total.refused_step_up)} hint={`${count(total.refused_too_fast)} too fast · ${count(total.refused_step_up)} without step-up`} plane="decision" />
       </div>
-      <Table title="By capability" rows={data?.capabilities ?? []} name={(r) => r.capability_id ?? ""} labels={labels} requests />
-      <Table title="By approver" rows={data?.approvers ?? []} name={(r) => r.approver ?? ""} labels={labels} />
+      <Table of={report} title="By capability" rows={data?.capabilities ?? []} name={(r) => r.capability_id ?? ""} labels={labels} requests />
+      <Table of={report} title="By approver" rows={data?.approvers ?? []} name={(r) => r.approver ?? ""} labels={labels} />
     </div>
   );
 }
 
-function Table({ title, rows, name, labels, requests }: {
-  title: string; rows: ApprovalRow[]; name: (r: ApprovalRow) => string; labels: string[]; requests?: boolean;
+function Table({ of, title, rows, name, labels, requests }: {
+  of: Read; title: string; rows: ApprovalRow[]; name: (r: ApprovalRow) => string; labels: string[]; requests?: boolean;
 }) {
   return (
     <Card title={title} flush>
       {rows.length === 0 ? (
-        <Empty title="No approvals yet">Approval events appear once a gateway asks for an approval.</Empty>
+        <Empty of={of} title="No approvals yet">Approval events appear once a gateway asks for an approval.</Empty>
       ) : (
         <div className="table-wrap">
           <table>

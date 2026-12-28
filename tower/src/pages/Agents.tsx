@@ -20,7 +20,8 @@ export function Agents() {
   const [params, setParams] = useSearchParams();
   const filter = params.get("filter") ?? "all";
   const [q, setQ] = useState("");
-  const { data, error } = useQuery({ queryKey: ["agents", ""], queryFn: () => apiAll<{ agents: AgentRow[] }>("/api/agents", "agents"), refetchInterval: 15_000 });
+  const agents = useQuery({ queryKey: ["agents", ""], queryFn: () => apiAll<{ agents: AgentRow[] }>("/api/agents", "agents"), refetchInterval: 15_000 });
+  const { data, error } = agents;
   const rows = useMemo(() => {
     const test = FILTERS.find(([id]) => id === filter)?.[2] ?? (() => true);
     const needle = q.trim().toLowerCase();
@@ -42,11 +43,11 @@ export function Agents() {
           ))}
         </div>
         <input placeholder="Agent, owner, team, purpose, model" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 260 }} />
-        <span className="right small faint">{n(rows.length)} agents</span>
+        <span className="right small faint">{n(data && rows.length)} agents</span>
       </div>
       <Card flush>
         {rows.length === 0 ? (
-          <Empty title="No agents match" />
+          <Empty of={agents} title="No agents match" />
         ) : (
           <div className="table-wrap">
             <table>

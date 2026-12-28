@@ -117,8 +117,8 @@ export function Revocations() {
       />
       <ErrorNote error={view.error ?? reqs.error} />
       <div className="grid kpis">
-        <Kpi label="Targets revoked" value={n(targets.length)} plane="action" />
-        <Kpi label="Agents stopped" value={n(stopped)} plane="action" />
+        <Kpi label="Targets revoked" value={n(data && targets.length)} plane="action" />
+        <Kpi label="Agents stopped" value={n(data && stopped)} plane="action" />
         <Kpi label="Restores awaiting approval" value={n(data?.pending_requests)} plane="decision" alert={(data?.pending_requests ?? 0) > 0} />
         <Kpi label="Runtime and chain disagree" value={n(data?.mismatches)} plane="trust" alert={(data?.mismatches ?? 0) > 0} />
       </div>
@@ -143,7 +143,7 @@ export function Revocations() {
 
       {targets.length === 0 ? (
         <Card>
-          <Empty title="Nothing is revoked">Every agent, capability, pack, adapter and principal is in service on every runtime Tower reads.</Empty>
+          <Empty of={view} title="Nothing is revoked">Every agent, capability, pack, adapter and principal is in service on every runtime Tower reads.</Empty>
         </Card>
       ) : (
         <Card flush>
@@ -222,8 +222,10 @@ export function Revocations() {
       )}
 
       <Card title={<h2>Restore requests</h2>} flush>
-        {requests.length === 0 ? (
-          <Empty title="No restore requests">An operator requests a restore from a revoked target above.</Empty>
+        {me?.scope ? (
+          <Empty title="Not shown to you">Restores act on every runtime, and you see only some.</Empty>
+        ) : requests.length === 0 ? (
+          <Empty of={reqs} title="No restore requests">An operator requests a restore from a revoked target above.</Empty>
         ) : (
           <table className="decide">
             <thead>

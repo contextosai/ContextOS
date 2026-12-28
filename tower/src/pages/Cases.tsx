@@ -78,7 +78,7 @@ export function Cases() {
       <div className="grid two">
         <Card title="Cases" flush>
           {(list.data?.cases ?? []).length === 0 ? (
-            <Empty title={`No ${status} cases`} />
+            <Empty of={list} title={`No ${status} cases`} />
           ) : (
             <table>
               <tbody>
@@ -165,7 +165,7 @@ export function Cases() {
           }
         >
           {!c ? (
-            <Empty title="Pick a case on the left" />
+            <Empty of={selected ? one : undefined} title="Pick a case on the left" />
           ) : (
             <div className="stack tight">
               <span className="small">

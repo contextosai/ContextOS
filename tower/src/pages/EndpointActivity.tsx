@@ -74,8 +74,8 @@ export function ActivityStream({ device, initialStatus = "" }: { device?: string
       flush
     >
       <ErrorNote error={query.error} />
-      {events.length === 0 && !query.isFetching ? (
-        <Empty title="Nothing matches">
+      {events.length === 0 && !(query.data && query.isFetching) ? (
+        <Empty of={query} title="Nothing matches">
           {more ? `Searched the ${n(scanned)} most recent entries; load older to keep looking.` : "No activity matches these filters."}
         </Empty>
       ) : (
@@ -119,7 +119,7 @@ export function ActivityStream({ device, initialStatus = "" }: { device?: string
       )}
       <div className="row" style={{ padding: "10px 14px" }}>
         <span className="muted small">
-          {n(events.length)} shown · {n(scanned)} entries read
+          {n(query.data && events.length)} shown · {n(query.data && scanned)} entries read
         </span>
         {more && (
           <button disabled={query.isFetchingNextPage} onClick={() => query.fetchNextPage()}>

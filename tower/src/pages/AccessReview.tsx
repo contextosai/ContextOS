@@ -49,7 +49,8 @@ export function AccessReview() {
   const [days, setDays] = useState(90);
   const [onlyUnused, setOnlyUnused] = useState(true);
   const [exportError, setExportError] = useState<unknown>(null);
-  const { data: r, error } = useQuery({ queryKey: ["access-review", days], queryFn: () => api<Review>(`/api/access-review?days=${days}`) });
+  const review = useQuery({ queryKey: ["access-review", days], queryFn: () => api<Review>(`/api/access-review?days=${days}`) });
+  const { data: r, error } = review;
   const grants = (r?.grants ?? []).filter((g) => !onlyUnused || g.status !== "used");
 
   return (
@@ -104,7 +105,7 @@ export function AccessReview() {
       )}
       <Card title="Grants" flush>
         {grants.length === 0 ? (
-          <Empty title={onlyUnused ? "Every grant was used in the window" : "No grants"} />
+          <Empty of={review} title={onlyUnused ? "Every grant was used in the window" : "No grants"} />
         ) : (
           <div className="table-wrap">
             <table>
@@ -150,7 +151,7 @@ export function AccessReview() {
               ))}
             </ul>
           ) : (
-            <Empty title="None" />
+            <Empty of={review} title="None" />
           )}
         </Card>
         <Card title="Dormant agents">
@@ -166,7 +167,7 @@ export function AccessReview() {
               ))}
             </ul>
           ) : (
-            <Empty title="None" />
+            <Empty of={review} title="None" />
           )}
         </Card>
         <Card title="Expiring soon">
@@ -184,7 +185,7 @@ export function AccessReview() {
               ))}
             </ul>
           ) : (
-            <Empty title="Nothing within 30 days" />
+            <Empty of={review} title="Nothing within 30 days" />
           )}
         </Card>
       </div>

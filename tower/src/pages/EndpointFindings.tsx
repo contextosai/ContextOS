@@ -109,7 +109,7 @@ export function EndpointFindings() {
         flush
       >
         {rows.length === 0 ? (
-          <Empty title="No findings">Refused, flagged or workaround activity opens one.</Empty>
+          <Empty of={q} title="No findings">Refused, flagged or workaround activity opens one.</Empty>
         ) : (
           <div className="table-wrap">
             <table>

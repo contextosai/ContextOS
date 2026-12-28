@@ -2,10 +2,10 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, can, useMe } from "../lib/api";
-import { ago } from "../lib/format";
+import { ago, n } from "../lib/format";
 import type { Anomaly, Change, RunSummary } from "../lib/types";
 import { openAction } from "../components/actions";
-import { Badge, Card, Empty, ErrorNote, PageHead, Tabs } from "../components/ui";
+import { Badge, Card, Empty, ErrorNote, PageHead, type Read, Tabs } from "../components/ui";
 
 type Tab = "anomalies" | "runs" | "changes";
 
@@ -29,18 +29,18 @@ export function Activity() {
         value={tab}
         onChange={setTab}
         tabs={[
-          ["anomalies", `Anomalies (${anomalies.data?.anomalies.length ?? 0})`],
+          ["anomalies", `Anomalies (${n(anomalies.data?.anomalies.length)})`],
           ["runs", "Recent runs"],
           ["changes", "Governance changes"],
         ]}
       />
       <ErrorNote error={anomalies.error ?? runs.error ?? changes.error} />
-      {tab === "anomalies" && <Anomalies list={anomalies.data?.anomalies ?? []} />}
-      {tab === "runs" && <Runs list={runs.data?.runs ?? []} />}
+      {tab === "anomalies" && <Anomalies of={anomalies} list={anomalies.data?.anomalies ?? []} />}
+      {tab === "runs" && <Runs of={runs} list={runs.data?.runs ?? []} />}
       {tab === "changes" && (
         <Card flush>
           {!changes.data?.changes.length ? (
-            <Empty title="No governance changes yet" />
+            <Empty of={changes} title="No governance changes yet" />
           ) : (
             <table>
               <tbody>
@@ -61,14 +61,14 @@ export function Activity() {
   );
 }
 
-function Anomalies({ list }: { list: Anomaly[] }) {
+function Anomalies({ list, of }: { list: Anomaly[]; of: Read }) {
   const me = useMe().data;
   const [briefs, setBriefs] = useState<Record<string, Brief>>({});
   const brief = useMutation({
     mutationFn: (a: Anomaly) => api<{ brief: Brief }>("/api/anomalies/brief", { body: { agent: a.agent, metric: a.metric } }),
     onSuccess: (out, a) => setBriefs((b) => ({ ...b, [a.agent + a.metric]: out.brief })),
   });
-  if (!list.length) return <Card><Empty title="Every agent is within its usual behaviour">Tower compares each agent's last hour with its own previous week.</Empty></Card>;
+  if (!list.length) return <Card><Empty of={of} title="Every agent is within its usual behaviour">Tower compares each agent's last hour with its own previous week.</Empty></Card>;
   return (
     <div className="stack">
       <ErrorNote error={brief.error} />
@@ -147,8 +147,8 @@ function Anomalies({ list }: { list: Anomaly[] }) {
   );
 }
 
-function Runs({ list }: { list: RunSummary[] }) {
-  if (!list.length) return <Card><Empty title="No runs in Tower's recent window" /></Card>;
+function Runs({ list, of }: { list: RunSummary[]; of: Read }) {
+  if (!list.length) return <Card><Empty of={of} title="No runs in Tower's recent window" /></Card>;
   return (
     <Card flush>
       <div className="table-wrap">

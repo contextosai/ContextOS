@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { short } from "../lib/format";
+import { ago, short } from "../lib/format";
 import type { Severity } from "../lib/types";
 
 export type Plane = "intelligence" | "context" | "decision" | "action" | "trust";
@@ -110,11 +110,27 @@ export function Kpi({ label, value, hint, plane, alert, to }: { label: string; v
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+/** The part of a query `Empty` needs: what Tower answered, and whether it still does. */
+export interface Read {
+  data: unknown;
+  error: unknown;
+  dataUpdatedAt: number;
+}
+
+/** Stands in for a list without rows. `of` is the read behind the list: until Tower has
+ *  answered it, having no rows means nothing, so this says that instead of `title`. */
+export function Empty({ title, of, children }: { title: string; of?: Read; children?: ReactNode }) {
+  if (of && of.data === undefined)
+    return (
+      <div className="empty" role="status">
+        <strong>{of.error ? "Couldn't check" : "Checking…"}</strong>
+        {of.error ? "Tower could not read this, so there may be something here." : null}
+      </div>
+    );
   return (
     <div className="empty">
       <strong>{title}</strong>
-      {children}
+      {of?.error ? `As of ${ago(of.dataUpdatedAt)}. Tower could not read this since.` : children}
     </div>
   );
 }

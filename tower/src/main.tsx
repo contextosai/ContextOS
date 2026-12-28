@@ -1,9 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter, RouterProvider } from "react-router";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider } from "@tanstack/react-query";
 import "./tower.css";
-import { ApiError, session, useToken } from "./lib/api";
+import { session, useToken } from "./lib/api";
+import { queryClient } from "./lib/client";
 import { Shell } from "./components/Shell";
 import { SignIn } from "./pages/SignIn";
 import { Readiness } from "./pages/Readiness";
@@ -41,15 +42,7 @@ import { EndpointPolicies } from "./pages/EndpointPolicies";
 import { EndpointRollouts } from "./pages/EndpointRollouts";
 import { EndpointEnrollment } from "./pages/EndpointEnrollment";
 
-const client = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: true,
-      staleTime: 5_000,
-      retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
-    },
-  },
-});
+const client = queryClient();
 
 session.subscribe(() => {
   if (!session.token()) client.clear();

@@ -20,7 +20,8 @@ function summary(e: Entry): string {
 }
 
 export function Journal() {
-  const { data, error } = useQuery({ queryKey: ["journal"], queryFn: () => api<{ entries: Entry[]; head: number }>("/api/journal?limit=200"), refetchInterval: 15_000 });
+  const journal = useQuery({ queryKey: ["journal"], queryFn: () => api<{ entries: Entry[]; head: number }>("/api/journal?limit=200"), refetchInterval: 15_000 });
+  const { data, error } = journal;
   const entries = [...(data?.entries ?? [])].reverse();
   return (
     <div className="stack">
@@ -31,7 +32,7 @@ export function Journal() {
       <ErrorNote error={error} />
       <Card flush>
         {entries.length === 0 ? (
-          <Empty title="No governance actions yet" />
+          <Empty of={journal} title="No governance actions yet" />
         ) : (
           <table>
             <tbody>

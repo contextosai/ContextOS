@@ -40,11 +40,11 @@ export function EndpointResources() {
         <Kpi label="Average CPU" value={cpu(overall(series, (d) => d.cpu_millicores))} plane="action" hint={<Spark values={series.map((d) => d.cpu_millicores ?? 0)} plane="action" />} />
         <Kpi label="Average peak memory" value={mb(overall(series, (d) => d.rss_kb))} plane="action" hint={<Spark values={series.map((d) => d.rss_kb ?? 0)} plane="action" />} />
         <Kpi label="Hook p95" value={`${overall(series, (d) => d.p95_ms) ?? "—"} ms`} plane="decision" hint={<Spark values={series.map((d) => d.p95_ms ?? 0)} plane="decision" />} />
-        <Kpi label="Hook calls" value={n(series.reduce((a, d) => a + d.hook_calls, 0))} plane="trust" />
+        <Kpi label="Hook calls" value={n(view.data && series.reduce((a, d) => a + d.hook_calls, 0))} plane="trust" />
       </div>
-      <Card title={`Devices (${n(devices.length)})`} flush>
+      <Card title={`Devices (${n(view.data && devices.length)})`} flush>
         {devices.length === 0 ? (
-          <Empty title="No figures yet">Devices send what ContextOS used with each report.</Empty>
+          <Empty of={view} title="No figures yet">Devices send what ContextOS used with each report.</Empty>
         ) : (
           <div className="table-wrap">
             <table>

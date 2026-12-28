@@ -12,11 +12,12 @@ export function Inventory() {
   const [shadow, setShadow] = useState(false);
   const [q, setQ] = useState("");
   const [exportError, setExportError] = useState<unknown>(null);
-  const { data, error } = useQuery({
+  const inventory = useQuery({
     queryKey: ["inventory"],
     queryFn: () => apiAll<{ items: InventoryItem[]; shadow: number; generated_at: string }>("/api/inventory", "items"),
     refetchInterval: 30_000,
   });
+  const { data, error } = inventory;
   const rows = useMemo(
     () => (data?.items ?? []).filter((i) => (kind === "all" || i.kind === kind) && (!shadow || isShadow(i)) && matches(i, q)),
     [data, kind, shadow, q],
@@ -43,14 +44,14 @@ export function Inventory() {
           ))}
         </div>
         <label className="small">
-          <input type="checkbox" checked={shadow} onChange={(e) => setShadow(e.target.checked)} /> Shadow only ({n(data?.shadow ?? 0)})
+          <input type="checkbox" checked={shadow} onChange={(e) => setShadow(e.target.checked)} /> Shadow only ({n(data?.shadow)})
         </label>
         <input placeholder="Id, team, agent, environment" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 240 }} />
-        <span className="right small faint">{n(rows.length)} rows</span>
+        <span className="right small faint">{n(data && rows.length)} rows</span>
       </div>
       <Card flush>
         {rows.length === 0 ? (
-          <Empty title="Nothing matches" />
+          <Empty of={inventory} title="Nothing matches" />
         ) : (
           <div className="table-wrap">
             <table>
