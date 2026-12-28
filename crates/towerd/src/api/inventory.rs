@@ -17,6 +17,29 @@ pub(super) fn open(findings: &[Finding]) -> impl Iterator<Item = &Finding> {
     findings.iter().filter(|f| f.waiver.is_none())
 }
 
+/// Open findings, worst first. Among findings of one severity every agent's first comes
+/// before any agent's second, and the agent most at risk leads, so the first few rows name
+/// the agents that need someone instead of one agent several times. `ranked` lists the
+/// agents' keys, the most exposed first; a finding about a whole runtime precedes them.
+fn by_urgency<'a>(findings: &'a [Finding], ranked: &[&str]) -> Vec<&'a Finding> {
+    let ranks: BTreeMap<&str, usize> = ranked.iter().enumerate().map(|(i, key)| (*key, i + 1)).collect();
+    let mut seen: BTreeMap<(&str, Option<&str>), usize> = BTreeMap::new();
+    let mut rows: Vec<_> = open(findings)
+        .map(|f| {
+            let severity = governance::SEVERITIES.iter().position(|s| *s == f.severity);
+            let nth = seen.entry((f.severity, f.agent.as_deref())).or_default();
+            *nth += 1;
+            let rank = f
+                .agent
+                .as_deref()
+                .map_or(0, |a| ranks.get(a).copied().unwrap_or(usize::MAX));
+            ((severity, *nth, rank), f)
+        })
+        .collect();
+    rows.sort_by_key(|(order, _)| *order);
+    rows.into_iter().map(|(_, f)| f).collect()
+}
+
 pub(crate) fn agent_row(view: &AgentView, findings: &[Finding]) -> Value {
     let mine: Vec<&Finding> = open(findings)
         .filter(|f| f.agent.as_deref() == Some(&view.key))
@@ -98,6 +121,12 @@ pub(super) async fn posture<S: DocumentStore, L: AppendLog>(
             r["irreversible"].as_u64().unwrap_or(0),
         ))
     });
+    let ranked: Vec<&str> = riskiest.iter().filter_map(|r| r["key"].as_str()).collect();
+    let top_findings: Vec<Finding> = by_urgency(&snap.findings, &ranked)
+        .into_iter()
+        .take(8)
+        .cloned()
+        .collect();
     riskiest.truncate(8);
     // One target switched off on three runtimes is one target.
     let revoked: BTreeSet<&String> = fleet
@@ -118,7 +147,7 @@ pub(super) async fn posture<S: DocumentStore, L: AppendLog>(
         "anomalies": snap.anomalies.len(),
         "revoked_targets": revoked.len(),
         "riskiest": riskiest,
-        "top_findings": open(&snap.findings).take(8).collect::<Vec<_>>(),
+        "top_findings": top_findings,
         "sources": sources,
         "unattributed": fleet.sources.values().filter(|s| visible.source(&s.id)).map(|s| s.unattributed).sum::<u64>(),
         "guardrails": snap.guardrails.as_array().map_or(0, |g| g.iter().filter(|g| g["status"] == "active").count()),
@@ -445,4 +474,53 @@ pub(super) async fn sources<S, L>(State(t): State<Shared<S, L>>, headers: Header
         })
         .collect();
     ok(json!({"sources": list}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finding(severity: &'static str, agent: Option<&str>, n: usize) -> Finding {
+        Finding {
+            id: format!("{severity}:{}:{n}", agent.unwrap_or("runtime")),
+            rule: "rule".into(),
+            severity,
+            agent: agent.map(str::to_owned),
+            source: None,
+            title: String::new(),
+            detail: String::new(),
+            remediation: String::new(),
+            evidence: Value::Null,
+            waiver: None,
+        }
+    }
+
+    #[test]
+    fn the_first_findings_name_the_agents_most_at_risk_not_the_first_in_the_alphabet() {
+        let mut findings: Vec<Finding> = (0..3).map(|n| finding("critical", Some("accounts"), n)).collect();
+        findings.extend((0..5).map(|n| finding("critical", Some("exports"), n)));
+        findings.push(finding("critical", Some("payouts"), 0));
+        findings.push(finding("critical", None, 0));
+        findings.push(finding("high", Some("exports"), 0));
+        let mut waived = finding("critical", Some("waived"), 0);
+        waived.waiver = Some(json!({}));
+        findings.push(waived);
+
+        let order: Vec<&str> = by_urgency(&findings, &["exports", "accounts", "payouts"])
+            .into_iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(
+            order[..5],
+            [
+                "critical:runtime:0",
+                "critical:exports:0",
+                "critical:accounts:0",
+                "critical:payouts:0",
+                "critical:exports:1"
+            ]
+        );
+        assert_eq!(order.last(), Some(&"high:exports:0"));
+        assert_eq!(order.len(), findings.len() - 1, "a waived finding is not open");
+    }
 }
