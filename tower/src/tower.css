@@ -13,6 +13,9 @@
   --primary: light-dark(#b43d0e,#ff9c70);
   --primary-fg: light-dark(white,#241408);
   --primary-soft: light-dark(#fff0e7,#45291d);
+  /* Everyday buttons. Not the brand's orange: beside a red one it reads as danger too. */
+  --action: light-dark(#26405c,#d5e0ec);
+  --action-fg: light-dark(white,#141d28);
   --ok: light-dark(#11694f,#6bdfbd);
   --ok-soft: light-dark(#def5ec,#13392e);
   --warn: light-dark(#895007,#ffd282);
@@ -26,6 +29,7 @@
   --p-decision: var(--primary);
   --p-action: var(--info);
   --p-trust: light-dark(#6051af,#c4baff);
+  --trust-soft: light-dark(#eeebfa,#2c2850);
   --shadow: 0 1px 2px rgb(12 30 57 / .035);
   --radius: 10px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
@@ -95,6 +99,7 @@ p { margin: 0; }
 .badge.warn { background: var(--warn-soft); color: var(--warn); }
 .badge.bad { background: var(--bad-soft); color: var(--bad); }
 .badge.info { background: var(--info-soft); color: var(--info); }
+.badge.trust { background: var(--trust-soft); color: var(--p-trust); }
 .badge.primary { background: var(--primary-soft); color: var(--primary); }
 .badge.outline { background: transparent; border-color: var(--border-strong); }
 .badge .pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: pulse 1.6s ease-in-out infinite; }
@@ -106,8 +111,8 @@ p { margin: 0; }
 button, .btn { font: inherit; font-weight: 600; font-size: 13px; padding: 7px 12px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 button:hover:not(:disabled) { background: var(--sunken); }
 button:disabled { opacity: .5; cursor: not-allowed; }
-.btn.primary, button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
-button.primary:hover:not(:disabled) { background: var(--primary); filter: brightness(1.07); }
+.btn.primary, button.primary { background: var(--action); border-color: var(--action); color: var(--action-fg); }
+button.primary:hover:not(:disabled) { background: var(--action); filter: brightness(1.12); }
 button.danger { background: var(--bad); border-color: var(--bad); color: var(--primary-fg); }
 button.danger:hover:not(:disabled) { background: var(--bad); filter: brightness(1.07); }
 button.ghost { background: transparent; border-color: transparent; }

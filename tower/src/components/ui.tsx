@@ -19,7 +19,7 @@ export function Card({ title, actions, children, flush, className }: { title?: R
   );
 }
 
-export type Tone = "ok" | "warn" | "bad" | "info" | "primary" | "";
+export type Tone = "ok" | "warn" | "bad" | "info" | "primary" | "trust" | "";
 
 export function Badge({ tone = "", children, pulse, title }: { tone?: Tone; children: ReactNode; pulse?: boolean; title?: string }) {
   return (
@@ -56,11 +56,12 @@ export function SeverityBadge({ severity }: { severity: Severity }) {
   return <Badge tone={SEVERITY_TONES[severity]}>{severity}</Badge>;
 }
 
+// Levels of protection, not faults: none is red or amber.
 const PROFILE_TONES: Record<string, Tone> = {
   "contextos.core": "",
   "contextos.enterprise": "info",
-  "contextos.durable-delegated": "warn",
-  "contextos.high-assurance": "bad",
+  "contextos.durable-delegated": "info",
+  "contextos.high-assurance": "trust",
 };
 
 export function ProfileBadge({ profile }: { profile: string }) {
