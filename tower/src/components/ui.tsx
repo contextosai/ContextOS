@@ -225,6 +225,19 @@ export function Kv({ rows }: { rows: [ReactNode, ReactNode][] }) {
   );
 }
 
+/** One choice out of a few, side by side. The buttons say which one is on, to a screen reader too. */
+export function Choice<T extends string | number>({ label, options, value, onChange }: { label: string; options: [T, ReactNode][]; value: T; onChange: (choice: T) => void }) {
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {options.map(([id, text]) => (
+        <button key={id} aria-pressed={value === id} className={value === id ? "on" : ""} onClick={() => onChange(id)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, ReactNode][]; value: T; onChange: (t: T) => void }) {
   return (
     <div className="tabs">
