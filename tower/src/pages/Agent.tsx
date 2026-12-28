@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api, can, enc, useMe } from "../lib/api";
+import { api, ApiError, can, enc, useMe } from "../lib/api";
 import { ago, n, time } from "../lib/format";
 import type { AgentDetail, Capability, Finding, RunSummary } from "../lib/types";
 import { openAction } from "../components/actions";
@@ -29,21 +29,33 @@ export function Agent() {
   const { key = "" } = useParams();
   const me = useMe().data;
   const [tab, setTab] = useState<Tab>("authority");
-  const { data: d, error } = useQuery({ queryKey: ["agent", key], queryFn: () => api<AgentDetail>(`/api/agents/${enc(key)}`), refetchInterval: 15_000 });
-  if (!d) return <ErrorNote error={error} />;
+  const agent = useQuery({ queryKey: ["agent", key], queryFn: () => api<AgentDetail>(`/api/agents/${enc(key)}`), refetchInterval: 15_000 });
+  const { data: d, error } = agent;
+  const crumbs = <Link to="/agents">Agents</Link>;
+  const title = <span className="mono">{key}</span>;
+  if (!d)
+    return (
+      <div className="stack">
+        <PageHead crumbs={crumbs} title={title} />
+        <ErrorNote error={error} />
+        <Card>
+          <Empty of={error instanceof ApiError && error.status === 404 ? undefined : agent} title="No such agent" />
+        </Card>
+      </div>
+    );
   const decl = d.facts.declaration as Record<string, string | string[]> | null;
   const open = d.findings.filter((f) => !f.waiver);
 
   return (
     <div className="stack" style={{ gap: 16 }}>
       <PageHead
-        crumbs={<Link to="/agents">Agents</Link>}
-        title={
-          <span className="row wrap">
-            <span className="mono">{key}</span>
+        crumbs={crumbs}
+        title={title}
+        badges={
+          <>
             <Badge tone={d.row.lifecycle === "production" ? "primary" : d.row.lifecycle === "undeclared" ? "warn" : ""}>{d.row.lifecycle}</Badge>
             {d.row.reviewed ? <Badge tone="ok">reviewed</Badge> : <Badge tone="warn">not reviewed</Badge>}
-          </span>
+          </>
         }
         sub={decl ? `${decl.purpose} — owned by ${decl.owner} (${decl.team})` : "Nobody has declared this agent: no owner, purpose or lifecycle."}
         actions={<AgentActions d={d} agentKey={key} />}

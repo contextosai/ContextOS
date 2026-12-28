@@ -302,7 +302,8 @@ export function titleWindow(heading: Element | null | undefined) {
   document.title = (heading?.textContent || "Governance") + " · ContextOS Tower";
 }
 
-export function PageHead({ title, sub, crumbs, actions }: { title: ReactNode; sub?: ReactNode; crumbs?: ReactNode; actions?: ReactNode }) {
+/** `badges` stand beside the title without being part of it, or they would run into the window's name. */
+export function PageHead({ title, badges, sub, crumbs, actions }: { title: ReactNode; badges?: ReactNode; sub?: ReactNode; crumbs?: ReactNode; actions?: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   // Every render: a page names itself only once its data has loaded.
   useEffect(() => titleWindow(heading.current));
@@ -310,7 +311,10 @@ export function PageHead({ title, sub, crumbs, actions }: { title: ReactNode; su
     <div className="page-head">
       <div className="grow">
         {crumbs && <div className="crumbs">{crumbs}</div>}
-        <h1 ref={heading}>{title}</h1>
+        <div className="row wrap">
+          <h1 ref={heading}>{title}</h1>
+          {badges}
+        </div>
         {sub && <p className="sub">{sub}</p>}
       </div>
       {actions && <div className="row wrap">{actions}</div>}

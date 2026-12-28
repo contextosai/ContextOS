@@ -126,7 +126,7 @@ textarea { font-family: var(--mono); font-size: 12.5px; width: 100%; min-height:
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; border-color: transparent; }
 label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); }
 label.field > span.help { font-weight: 400; color: var(--faint); }
-.seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 7px; overflow: hidden; }
+.seg { display: inline-flex; width: fit-content; max-width: 100%; border: 1px solid var(--border-strong); border-radius: 7px; overflow: hidden; }
 .seg button { border: 0; border-radius: 0; border-right: 1px solid var(--border-strong); }
 .seg button:last-child { border-right: 0; }
 .seg button.on { background: var(--primary-soft); color: var(--primary); }

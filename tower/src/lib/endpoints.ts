@@ -145,6 +145,8 @@ export const ISSUE_LABEL: Record<string, string> = {
   suspended: "suspended",
   policy_not_acknowledged: "policy not applied",
   shadow_mode: "shadow mode",
+  observation_only: "observes only, blocks nothing",
+  degraded: "protection degraded",
   protection_paused: "protection paused",
   open_holds: "open holds",
   guarantees_degraded: "profile guarantee failed",

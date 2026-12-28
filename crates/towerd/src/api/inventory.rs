@@ -11,7 +11,7 @@ use axum::http::{HeaderMap, StatusCode};
 use contextos_store::{AppendLog, DocumentStore};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn open(findings: &[Finding]) -> impl Iterator<Item = &Finding> {
     findings.iter().filter(|f| f.waiver.is_none())
@@ -99,6 +99,13 @@ pub(super) async fn posture<S: DocumentStore, L: AppendLog>(
         ))
     });
     riskiest.truncate(8);
+    // One target switched off on three runtimes is one target.
+    let revoked: BTreeSet<&String> = fleet
+        .sources
+        .values()
+        .filter(|s| visible.source(&s.id))
+        .flat_map(|s| s.revoked.keys())
+        .collect();
     let external = count(&|v| v.graph.iter().any(crate::authority::Capability::external));
     ok(json!({
         "now": snap.now,
@@ -109,6 +116,7 @@ pub(super) async fn posture<S: DocumentStore, L: AppendLog>(
             "by_required_profile": by_profile, "by_lifecycle": by_lifecycle},
         "findings": {"by_severity": severities, "by_rule": rules, "waived": snap.findings.iter().filter(|f| f.waiver.is_some()).count()},
         "anomalies": snap.anomalies.len(),
+        "revoked_targets": revoked.len(),
         "riskiest": riskiest,
         "top_findings": open(&snap.findings).take(8).collect::<Vec<_>>(),
         "sources": sources,

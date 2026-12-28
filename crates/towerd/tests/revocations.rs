@@ -228,6 +228,8 @@ async fn revocations_are_listed_and_restored_only_by_a_second_operator() {
     assert!(row["at"].as_str().is_some() && row["sequence"].as_u64().is_some());
     assert_eq!(row["affected"], json!(["tenant_acme_prod/agt_support"]));
     assert_eq!(row["refusals"], 1);
+    let (_, posture) = call(&base, "GET", "/api/posture", "viewer", None).await;
+    assert_eq!(posture["revoked_targets"], 1);
 
     // Restoring takes a second operator.
     let restore = json!({"kind": "capability", "target": TARGET, "reason": "Fix deployed and verified"});
