@@ -107,6 +107,9 @@ p { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .badge .pulse { animation: none; } }
 .chip { font-family: var(--mono); font-size: 12px; padding: 1px 6px; border-radius: 5px; background: var(--sunken); color: var(--fg); border: 1px solid var(--border); white-space: nowrap; }
 
+.times { display: inline-flex; align-items: flex-end; gap: 2px; height: 22px; border-bottom: 1px solid var(--border-strong); }
+.times span { width: 9px; min-height: 0; border-radius: 2px 2px 0 0; background: var(--info); }
+
 /* Buttons and inputs */
 button, .btn { font: inherit; font-weight: 600; font-size: 13px; padding: 7px 12px; border-radius: 7px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 button:hover:not(:disabled) { background: var(--sunken); }
