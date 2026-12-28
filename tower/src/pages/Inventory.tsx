@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { apiAll } from "../lib/paging";
 import { ago, n } from "../lib/format";
 import { KINDS, downloadCsv, isShadow, matches, type InventoryItem, type Kind } from "../lib/inventory";
-import { Badge, Card, Empty, ErrorNote, PageHead } from "../components/ui";
+import { Badge, Card, Choice, Empty, ErrorNote, PageHead } from "../components/ui";
 
 export function Inventory() {
   const navigate = useNavigate();
@@ -36,17 +36,11 @@ export function Inventory() {
       />
       <ErrorNote error={error ?? exportError} />
       <div className="row wrap">
-        <div className="seg">
-          {(["all", ...KINDS] as const).map((k) => (
-            <button key={k} className={kind === k ? "on" : ""} onClick={() => setKind(k)}>
-              {k}
-            </button>
-          ))}
-        </div>
+        <Choice label="Kind" options={(["all", ...KINDS] as const).map((k) => [k, k])} value={kind} onChange={setKind} />
         <label className="small">
           <input type="checkbox" checked={shadow} onChange={(e) => setShadow(e.target.checked)} /> Shadow only ({n(data?.shadow)})
         </label>
-        <input placeholder="Id, team, agent, environment" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 240 }} />
+        <input aria-label="Search inventory" placeholder="Id, team, agent, environment" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 240 }} />
         <span className="right small faint">{n(data && rows.length)} rows</span>
       </div>
       <Card flush>
@@ -76,7 +70,15 @@ export function Inventory() {
                     onClick={i.kind === "agent" ? () => navigate(`/agents/${encodeURIComponent(i.id)}`) : undefined}
                   >
                     <td className="small">{i.kind}</td>
-                    <td className="mono">{i.id}</td>
+                    <td className="mono">
+                      {i.kind === "agent" ? (
+                        <Link to={`/agents/${encodeURIComponent(i.id)}`} onClick={(e) => e.stopPropagation()}>
+                          {i.id}
+                        </Link>
+                      ) : (
+                        i.id
+                      )}
+                    </td>
                     <td>
                       {isShadow(i) ? <Badge tone="bad">shadow</Badge> : i.declared ? <Badge tone="ok">declared</Badge> : <Badge>not seen</Badge>}
                       {i.lifecycle && <Badge>{i.lifecycle}</Badge>}

@@ -5,7 +5,7 @@ import { api, download, enc } from "../lib/api";
 import { n, pct } from "../lib/format";
 import { bucketLabel, measuredShare, money, tokens, WINDOWS } from "../lib/spend";
 import type { SpendGroup, SpendReport, SpendRow, SpendUsage } from "../lib/types";
-import { Badge, Card, Empty, ErrorNote, HBars, Kpi, PageHead, Spark } from "../components/ui";
+import { Badge, Card, Choice, Empty, ErrorNote, HBars, Kpi, PageHead, Spark } from "../components/ui";
 import { MeteringBadge } from "../components/AgentSpend";
 
 const GROUPS: [SpendGroup, string][] = [
@@ -46,13 +46,7 @@ export function Spend() {
         sub="What agents spend on model calls, from the runtimes' budget settlements. Measured spend was settled by a metering gateway from the provider's own usage; self-reported spend was settled by the agent and charged as reserved."
         actions={
           <>
-            <div className="seg">
-              {WINDOWS.map(([h, label]) => (
-                <button key={h} className={hours === h ? "on" : ""} onClick={() => set("hours", String(h))}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Choice label="Period" options={WINDOWS} value={hours} onChange={(h) => set("hours", String(h))} />
             <button onClick={exportCsv} title="This window's rows, grouped as shown, as CSV for chargeback">
               Export CSV
             </button>
@@ -93,13 +87,7 @@ export function Spend() {
         </Card>
       </div>
       <div className="row wrap">
-        <div className="seg">
-          {GROUPS.map(([g, label]) => (
-            <button key={g} className={group === g ? "on" : ""} onClick={() => set("group", g)}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <Choice label="Group by" options={GROUPS} value={group} onChange={(g) => set("group", g)} />
         {data && data.total_rows > data.rows.length && (
           <span className="small faint">
             top {n(data.rows.length)} of {n(data.total_rows)}

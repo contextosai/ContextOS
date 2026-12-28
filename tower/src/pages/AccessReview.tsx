@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, can, enc, session, useMe } from "../lib/api";
 import { ago, n, time } from "../lib/format";
 import { openAction } from "../components/actions";
-import { Badge, Card, Empty, ErrorNote, Kpi, PageHead } from "../components/ui";
+import { Badge, Card, Choice, Empty, ErrorNote, Kpi, PageHead } from "../components/ui";
 
 interface Grant {
   agent: string;
@@ -85,13 +85,7 @@ export function AccessReview() {
       />
       <ErrorNote error={error ?? exportError} />
       <div className="row wrap">
-        <div className="seg">
-          {[30, 90, 180].map((d) => (
-            <button key={d} className={days === d ? "on" : ""} onClick={() => setDays(d)}>
-              {d} days
-            </button>
-          ))}
-        </div>
+        <Choice label="Period" options={[30, 90, 180].map((d) => [d, `${d} days`])} value={days} onChange={setDays} />
         <label className="small">
           <input type="checkbox" checked={onlyUnused} onChange={(e) => setOnlyUnused(e.target.checked)} /> Unused grants only
         </label>

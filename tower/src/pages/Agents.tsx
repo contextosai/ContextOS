@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiAll } from "../lib/paging";
 import { ago, n } from "../lib/format";
 import type { AgentRow } from "../lib/types";
-import { Badge, Card, Empty, ErrorNote, FindingCounts, PageHead, ProfileBadge } from "../components/ui";
+import { Badge, Card, Choice, Empty, ErrorNote, FindingCounts, PageHead, ProfileBadge } from "../components/ui";
 
 const FILTERS: [string, string, (a: AgentRow) => boolean][] = [
   ["all", "All", () => true],
@@ -35,14 +35,8 @@ export function Agents() {
       <PageHead title="Agents" sub="Every agent Tower has seen run, or that an owner declared. What each can do comes from its packs and its runs, and that decides the controls it needs." />
       <ErrorNote error={error} />
       <div className="row wrap">
-        <div className="seg">
-          {FILTERS.map(([id, label]) => (
-            <button key={id} className={filter === id ? "on" : ""} onClick={() => setParams(id === "all" ? {} : { filter: id })}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <input placeholder="Agent, owner, team, purpose, model" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 260 }} />
+        <Choice label="Show" options={FILTERS.map(([id, label]) => [id, label])} value={filter} onChange={(id) => setParams(id === "all" ? {} : { filter: id })} />
+        <input aria-label="Search agents" placeholder="Agent, owner, team, purpose, model" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 260 }} />
         <span className="right small faint">{n(data && rows.length)} agents</span>
       </div>
       <Card flush>

@@ -122,6 +122,7 @@ button.text { padding: 0; border: 0; min-height: 0; background: none; font: inhe
 button.text:hover:not(:disabled) { background: none; text-decoration: underline; }
 input, select, textarea { font: inherit; color: var(--fg); background: var(--panel); border: 1px solid var(--border-strong); border-radius: 7px; padding: 7px 10px; min-width: 0; }
 textarea { font-family: var(--mono); font-size: 12.5px; width: 100%; min-height: 160px; resize: vertical; }
+::placeholder { color: var(--faint); opacity: 1; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; border-color: transparent; }
 label.field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--muted); }
 label.field > span.help { font-weight: 400; color: var(--faint); }

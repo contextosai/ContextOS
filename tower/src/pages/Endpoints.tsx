@@ -74,7 +74,7 @@ export function Endpoints() {
         <Card title="What needs attention">
           <div className="seg row wrap">
             {issues.map(([code, count]) => (
-              <button key={code} className={issue === code ? "on" : ""} onClick={() => setIssue(issue === code ? "all" : code)}>
+              <button key={code} aria-pressed={issue === code} className={issue === code ? "on" : ""} onClick={() => setIssue(issue === code ? "all" : code)}>
                 {ISSUE_LABEL[code] ?? code} · {n(count)}
               </button>
             ))}
