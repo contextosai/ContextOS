@@ -5,6 +5,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import "./tower.css";
 import { session, useToken } from "./lib/api";
 import { queryClient } from "./lib/client";
+import { EndpointSection } from "./components/EndpointSection";
 import { Shell } from "./components/Shell";
 import { SignIn } from "./pages/SignIn";
 import { Readiness } from "./pages/Readiness";
@@ -71,18 +72,23 @@ const router = createBrowserRouter(
         { path: "inbox", element: <Inbox /> },
         { path: "ask", element: <Ask /> },
         { path: "fleet", element: <Fleet /> },
-        { path: "endpoints", element: <Endpoints /> },
-        { path: "endpoints/activity", element: <EndpointActivity /> },
-        { path: "endpoints/inventory", element: <EndpointInventory /> },
-        { path: "endpoints/resources", element: <EndpointResources /> },
-        { path: "endpoints/findings", element: <EndpointFindings /> },
-        { path: "endpoints/findings/:id", element: <EndpointFindingPage /> },
-        { path: "endpoints/suggestions", element: <EndpointSuggestions /> },
+        {
+          element: <EndpointSection />,
+          children: [
+            { path: "endpoints", element: <Endpoints /> },
+            { path: "endpoints/activity", element: <EndpointActivity /> },
+            { path: "endpoints/inventory", element: <EndpointInventory /> },
+            { path: "endpoints/resources", element: <EndpointResources /> },
+            { path: "endpoints/findings", element: <EndpointFindings /> },
+            { path: "endpoints/findings/:id", element: <EndpointFindingPage /> },
+            { path: "endpoints/suggestions", element: <EndpointSuggestions /> },
+            { path: "endpoints/enrollment", element: <EndpointEnrollment /> },
+            { path: "endpoints/:id", element: <EndpointDevice /> },
+          ],
+        },
         { path: "endpoints/policies/new", element: <PolicyStudio /> },
         { path: "endpoints/policies", element: <EndpointPolicies /> },
         { path: "endpoints/rollouts", element: <EndpointRollouts /> },
-        { path: "endpoints/enrollment", element: <EndpointEnrollment /> },
-        { path: "endpoints/:id", element: <EndpointDevice /> },
         { path: "revocations", element: <Revocations /> },
         { path: "journal", element: <Journal /> },
         { path: "users", element: <Users /> },

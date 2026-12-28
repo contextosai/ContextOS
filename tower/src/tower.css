@@ -323,6 +323,8 @@ a:hover .kpi { border-color: var(--border-strong); }
   .decide td:last-child button { min-height: 44px; font-size: 15px; white-space: nowrap; }
 }
 
-.endpoint-links { flex-wrap: wrap; margin-bottom: 0; }
-.endpoint-links a { font-weight: 550; font-size: 13px; padding: 8px 12px 12px; }
+.endpoint-links { flex-wrap: wrap; margin-bottom: 18px; }
+.endpoint-links a { font-weight: 550; font-size: 13px; padding: 8px 12px 12px; color: var(--muted); border-bottom: 2px solid transparent; }
+.endpoint-links a:hover { color: var(--fg); text-decoration: none; }
+.endpoint-links a[aria-current] { color: var(--fg); border-bottom-color: var(--primary); }
 input[type="checkbox"], input[type="radio"] { flex-shrink: 0; }

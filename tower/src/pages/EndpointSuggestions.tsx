@@ -30,7 +30,6 @@ export function EndpointSuggestions() {
       <PageHead
         title="Policy suggestions"
         sub="Review recurring approvals and shadow flags. Select changes to try in a draft before rollout."
-        crumbs={<Link to="/endpoints">Coding agents</Link>}
         actions={
           <select
             aria-label="Activity window"

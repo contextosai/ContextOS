@@ -39,7 +39,6 @@ export function EndpointFindings() {
       <PageHead
         title="Coding-agent findings"
         sub="Refused, flagged and workaround activity, grouped per device, session and category, with the evidence, a suggested policy change and who decided what."
-        crumbs={<Link to="/endpoints">Coding agents</Link>}
       />
       <ErrorNote error={q.error} />
       {(q.data?.by_category ?? []).length > 0 && (

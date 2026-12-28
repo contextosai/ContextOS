@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { n } from "../lib/format";
@@ -25,7 +24,6 @@ export function EndpointInventory() {
       <PageHead
         title="AI inventory"
         sub="The coding agents on each device, the MCP servers they are configured with, and the plugins and skills that extend them, from each device's latest report. Arguments, environment, headers, paths and skill text are never sent."
-        crumbs={<Link to="/endpoints">Coding agents</Link>}
       />
       <ErrorNote error={view.error} />
       <div className="grid kpis">

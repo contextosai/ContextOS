@@ -24,7 +24,6 @@ export function EndpointResources() {
       <PageHead
         title="ContextOS resource use"
         sub="CPU, memory and hook latency of ContextOS itself (its hooks and the endpoint service) on each device, from each report, and the fleet's daily average."
-        crumbs={<Link to="/endpoints">Coding agents</Link>}
         actions={
           <select aria-label="Activity window" value={days} onChange={(e) => setDays(Number(e.target.value))}>
             {[7, 30, 90].map((d) => (

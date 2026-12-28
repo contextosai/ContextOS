@@ -49,15 +49,6 @@ export function Endpoints() {
         sub="Protection and activity across developer devices in the last 30 days."
         actions={<Link className="btn primary" to="/endpoints/enrollment">Manage enrollment</Link>}
       />
-      <nav className="tabs endpoint-links" aria-label="Coding agents">
-        <Link to="/endpoints/findings">Findings</Link>
-        <Link to="/endpoints/inventory">Inventory</Link>
-        <Link to="/endpoints/activity">Activity</Link>
-        <Link to="/endpoints/resources">Resource use</Link>
-        <Link to="/endpoints/policies">Policies</Link>
-        <Link to="/endpoints/suggestions">Suggestions</Link>
-        <Link to="/endpoints/rollouts">Rollouts</Link>
-      </nav>
       <ErrorNote error={fleet.error ?? usage.error} />
       <div className="grid kpis">
         <Kpi label="Devices" value={n(data?.totals.devices)} hint={`${n(data && protectedCount)} fully protected`} plane="action" />

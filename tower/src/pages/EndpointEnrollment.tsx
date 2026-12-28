@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api, can, enc, useMe } from "../lib/api";
 import { ago, n, short, time } from "../lib/format";
@@ -73,7 +72,6 @@ export function EndpointEnrollment() {
       <PageHead
         title="Enrollment"
         sub="Tokens that enroll developer machines, what each enrolled, and the installer to run on them."
-        crumbs={<Link to="/endpoints">Coding agents</Link>}
         actions={operator && <button onClick={issue}>Issue token</button>}
       />
       <ErrorNote error={tokens.error} />
