@@ -109,6 +109,9 @@ drift = "deny"
 # ask_at = 0.5
 # deny_at = 0.9
 # on_unavailable = "ask"
+# Also judge every command that runs code by what its script and build files say.
+# Sends their text to the evaluator.
+# read_code = true
 # Rules in plain English the evaluator judges each action against; it cites a
 # broken one as `guideline:<n>`. See guidelines_evaluator.py for a reference.
 # guidelines = ["Never change CI workflows without a linked ticket."]

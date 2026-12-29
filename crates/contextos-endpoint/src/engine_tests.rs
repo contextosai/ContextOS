@@ -71,6 +71,7 @@ impl Harness {
             env: Box::new(move |k| (k == "HOME").then(|| home.to_string_lossy().into_owned())),
             state_dir: self.state.clone(),
             admin_programs: vec!["ctx".into()],
+            user: None,
         };
         Endpoint::load(self.state.clone(), machine, "ctx endpoint exec".into())
     }

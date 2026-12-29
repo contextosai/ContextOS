@@ -68,9 +68,34 @@ timeout_ms = 45000
 name = "contextos-judge"
 url = "http://127.0.0.1:7720/v1/evaluate"
 timeout_ms = 45000
+read_code = true                  # also judge scripts by what they say, see below
+
+[service]                         # if you run the endpoint service
+request_timeout_ms = 60000
 ```
 
+The coding agent has a time limit of its own for the hook, 30 seconds unless you set it, and
+the endpoint service stops at 10. Install the hook with more than the judge may take:
+`ctx endpoint install … --timeout 90`. A decision that runs out of time blocks the call or
+is made without the judge, so check this before you enforce.
+
 In shadow mode the runtimes still wait for the judge, so you measure its real delay.
+
+## Scripts and build files
+
+To the rules, `bash lint.sh` and `make test` are a name: they do not read what the file does,
+and without `read_code` the judge is not even asked. With `read_code = true` in `[evaluator]`:
+
+- every command that runs code is judged: a script, a build tool, a package script, inline code;
+- the judge gets the text of the files the command starts, and of the code files these name,
+  in any language. A `Makefile` that calls `ci/test.sh` brings both;
+- what is not given is listed with the reason: `missing`, `binary`, `too_large` (over 64 KiB),
+  `limit` (128 KiB or 24 files in all), `sensitive`, or `not_readable` by the agent's user;
+- a file that changes while the judge reads it asks a person (`code_changed`);
+- the journal keeps each file's path and digest, not its text.
+
+It is off by default because it sends source code to the evaluator, and because a build then
+waits for a verdict. Credential files are left out and known secrets are redacted.
 
 ## Before you let it count
 
@@ -99,4 +124,8 @@ speaks the Messages API. Records hold digests, codes, timing and token counts.
 - It reads at most 256 KiB at once. More is an error, not a partial verdict.
 - Its records are a plain file, not part of the signed audit chain. The runtimes audit
   what they act on (`action_monitored`, `result_screened`).
+- Code is followed by file name. An imported module, a name put together at run time and a
+  program already compiled are not read, and a file can still change between the verdict and
+  the run. The executor's sandbox is what bounds code nobody read.
+- An action a person approved is not judged again, even if its script has changed since.
 - It cannot relax a decision, and it does not learn from approvals yet.

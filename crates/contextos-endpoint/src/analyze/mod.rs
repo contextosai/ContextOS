@@ -10,6 +10,7 @@
 mod admin;
 mod archive;
 mod bindings;
+mod buildfiles;
 mod carried;
 mod clients;
 mod cloud;
@@ -43,6 +44,7 @@ use std::path::{Path, PathBuf};
 use crate::observation::{DataFlow, Evidence, OpKind, Operation, Resource, ResourceKind, Sink};
 use crate::paths::{Catalog, resolve};
 use crate::shell::{Script, Simple, parse};
+use crate::unread::CodeFile;
 
 /// Maps a resolved identity (a Kubernetes context, an AWS profile) to the name of
 /// an environment, as the policy configures.
@@ -85,6 +87,8 @@ pub struct Analysis {
     pub unresolved: Vec<String>,
     /// Every file written, in order and with repeats (see [`received`]).
     written: Vec<String>,
+    /// Script and build files the command starts, for the evaluator.
+    pub code: Vec<CodeFile>,
 }
 
 impl Analysis {
@@ -102,6 +106,17 @@ impl Analysis {
         };
         if !self.operations.contains(&op) {
             self.operations.push(op);
+        }
+    }
+
+    /// Notes that the command, run in `cwd`, starts the code in `path`.
+    fn runs_file(&mut self, path: PathBuf, cwd: &Path) {
+        let file = CodeFile {
+            path,
+            cwd: cwd.to_path_buf(),
+        };
+        if !self.code.contains(&file) {
+            self.code.push(file);
         }
     }
 
@@ -150,6 +165,9 @@ impl Analysis {
             self.unresolved(u);
         }
         self.written.extend(other.written);
+        for c in other.code {
+            self.runs_file(c.path, &c.cwd);
+        }
     }
 
     /// Whether the analysis contains an operation of `kind`.
@@ -397,6 +415,7 @@ pub(crate) fn simple_into(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &
     control::analyze(&program, simple, ctx, cwd, out);
     clients::analyze(&program, simple, ctx, cwd, out, &mut facts);
     launched::text(&program, simple, ctx, cwd, out, depth, &mut facts);
+    buildfiles::record(&program, simple, ctx, cwd, out);
     match program.as_str() {
         "git" => git::analyze(simple, ctx, cwd, out, &mut facts, depth),
         "curl" | "wget" | "http" | "https" | "xh" | "nc" | "ncat" | "netcat" | "socat" | "telnet" | "scp" | "sftp"

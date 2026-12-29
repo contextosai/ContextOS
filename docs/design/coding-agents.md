@@ -208,7 +208,12 @@ provenance, and answers `{"suspicion": 0..1, "reason_codes": […]}`, the same a
 as the gateway's trusted action monitor. `suspicion >= deny_at` denies, `>= ask_at`
 asks, and an unreachable evaluator gets `on_unavailable`. It is consulted only when
 the deterministic decision did not deny, and only for consequential, egress or flow
-actions unless `applies_to = "all"`. It never allows what the deterministic decision
+actions unless `applies_to = "all"`. With `read_code = true` it is also asked about every
+action that runs code, and the request's `code` lists the script and build files the
+action starts, and the code files these name, as `{"path", "sha256", "text"}` or
+`{"path", "withheld"}` with the reason ([limits](../JUDGE.md#scripts-and-build-files)).
+Credential files and files the agent's user could not read are withheld, known secrets
+are redacted, and a file that changed during the evaluation asks (`code_changed`). It never allows what the deterministic decision
 asks about or denies.
 
 **Guidelines in plain English.** `guidelines` lists up to 32 rules of up to 500
@@ -490,7 +495,8 @@ downloaded script, and on macOS an opaque script confined by the executor's sand
   line writes.
 - Script bodies, Makefiles and package scripts are opaque: the analysis reads a small
   script file only for references to `ctx endpoint`'s administrative subcommands and
-  its state directory. The executor's sandbox (or a container `wrapper`) with
+  its state directory. An evaluator with `read_code = true` is given their text and can
+  make the decision stricter. The executor's sandbox (or a container `wrapper`) with
   `route = "shell"` bounds what opaque code can write and reach; the hook alone does
   not, and `ctx endpoint status` reports which (`policy.opaque_code`). Under the
   `high_assurance` profile opaque code that the executor does not confine is denied

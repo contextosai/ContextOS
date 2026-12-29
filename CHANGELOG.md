@@ -12,6 +12,10 @@ minor versions may break APIs and every break is listed.
   first and a stronger one gives a second opinion on what is risky or unclear. It can only
   make a decision stricter, starts in shadow mode, and `contextos-judge eval` measures it
   on labelled cases. See [docs/JUDGE.md](docs/JUDGE.md). Built from source for now.
+- Coding-agent endpoint: `[evaluator] read_code = true` asks the evaluator about every command
+  that runs code and gives it the text of the script and build files the command starts, so
+  `bash lint.sh` is judged by what it does. Off by default: it sends source code to the
+  evaluator. A script that changes while it is judged asks a person (`code_changed`).
 - `GET /api/posture` has `revoked_targets`: the targets switched off on at least one
   runtime, each counted once.
 

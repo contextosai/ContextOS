@@ -397,6 +397,12 @@ fn vim(simple: &Simple, ctx: &Context<'_>, cwd: &Path, out: &mut Analysis, run: 
             "-S" | "-s" | "-u" => {
                 if let Some(file) = args.get(i + 1) {
                     out.op(OpKind::OpaqueScript, Some(file.text.clone()), Evidence::Declared);
+                    if !file.dynamic {
+                        out.runs_file(
+                            crate::paths::resolve(&file.text, cwd, ctx.home.as_deref()).canonical,
+                            cwd,
+                        );
+                    }
                 }
             }
             t if t.starts_with('+') && t.len() > 1 => commands.push(with_text(word, &t[1..])),

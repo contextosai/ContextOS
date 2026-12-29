@@ -29,6 +29,7 @@ fn observation(kind: OpKind, target: &str) -> ActionObservation {
         unresolved: vec![],
         secrets: vec![],
         provenance: Provenance::default(),
+        code: vec![],
         action_digest: String::new(),
     }
 }
