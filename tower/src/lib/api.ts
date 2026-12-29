@@ -47,21 +47,26 @@ export function useToken() {
   return useSyncExternalStore(session.subscribe, session.token);
 }
 
+/** `fetch`, with an error in plain words when Tower cannot be reached. */
+export async function reach(path: string, init: RequestInit): Promise<Response> {
+  return fetch(path, init).catch(() => {
+    // Offline, a dropped VPN or a stopped towerd: each browser words it differently.
+    throw Object.assign(new Error("Tower did not answer. Check your connection."), { code: "unreachable" });
+  });
+}
+
 export async function api<T>(path: string, options: { method?: string; body?: unknown; token?: string } = {}): Promise<T> {
   const headers: Record<string, string> = { accept: "application/json" };
   const bearer = options.token ?? token;
   if (bearer) headers.authorization = `Bearer ${bearer}`;
   if (options.body !== undefined) headers["content-type"] = "application/json";
-  const response = await fetch(path, {
+  const response = await reach(path, {
     method: options.method ?? (options.body === undefined ? "GET" : "POST"),
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     credentials: "omit",
     cache: "no-store",
     referrerPolicy: "no-referrer",
-  }).catch(() => {
-    // Offline, a dropped VPN or a stopped towerd: each browser words it differently.
-    throw Object.assign(new Error("Tower did not answer. Check your connection."), { code: "unreachable" });
   });
   const text = await response.text();
   let body: unknown;
@@ -142,7 +147,7 @@ export async function download(path: string, filename: string, body?: unknown): 
   const token = session.token();
   const headers: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
   if (body !== undefined) headers["content-type"] = "application/json";
-  const response = await fetch(path, {
+  const response = await reach(path, {
     method: body === undefined ? "GET" : "POST",
     body: body === undefined ? undefined : JSON.stringify(body),
     headers,

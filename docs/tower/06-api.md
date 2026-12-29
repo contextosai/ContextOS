@@ -108,12 +108,18 @@ them (`null` for devices enrolled before this was recorded).
              "by_lifecycle": {"undeclared": 1}},
   "findings": {"by_severity": {"critical": 1, "high": 3, "medium": 2}, "by_rule": {"undeclared_agent": 1, "…": 1}, "waived": 0},
   "anomalies": 0,
+  "revoked_targets": 1,
   "riskiest": [{"key": "tenant_acme_prod/agt_support", "…": "agent row"}],
   "top_findings": [{"id": "undeclared_agent:tenant_acme_prod/agt_support", "…": "finding"}],
   "sources": [{"id": "acme-support-eu", "verified_to": 69, "head": 69, "broken": null, "last_error": null, "last_sync": "…", "revoked": 1}],
   "unattributed": 0, "guardrails": 0, "intelligence": null
 }
 ```
+
+`revoked_targets` counts each target switched off on at least one runtime once; a
+source's `revoked` counts its own. `top_findings` holds up to eight open findings, worst
+first: within a severity, those about a whole runtime lead, then the agents most at risk,
+and every runtime's and agent's first comes before any second.
 
 ### `GET /api/agents?query=&profile=&lifecycle=&limit=&cursor=`
 
