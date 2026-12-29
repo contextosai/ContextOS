@@ -20,19 +20,19 @@ pub(super) fn open(findings: &[Finding]) -> impl Iterator<Item = &Finding> {
 /// Open findings, worst first. Among findings of one severity every agent's first comes
 /// before any agent's second, and the agent most at risk leads, so the first few rows name
 /// the agents that need someone instead of one agent several times. `ranked` lists the
-/// agents' keys, the most exposed first; a finding about a whole runtime precedes them.
+/// agents' keys, the most exposed first; a finding about a whole runtime precedes them, and
+/// each runtime's first counts as a first, so a second broken runtime is not left behind.
 fn by_urgency<'a>(findings: &'a [Finding], ranked: &[&str]) -> Vec<&'a Finding> {
     let ranks: BTreeMap<&str, usize> = ranked.iter().enumerate().map(|(i, key)| (*key, i + 1)).collect();
-    let mut seen: BTreeMap<(&str, Option<&str>), usize> = BTreeMap::new();
+    let mut seen: BTreeMap<(&str, Option<&str>, Option<&str>), usize> = BTreeMap::new();
     let mut rows: Vec<_> = open(findings)
         .map(|f| {
             let severity = governance::SEVERITIES.iter().position(|s| *s == f.severity);
-            let nth = seen.entry((f.severity, f.agent.as_deref())).or_default();
+            let agent = f.agent.as_deref();
+            let runtime = f.source.as_deref().filter(|_| agent.is_none());
+            let nth = seen.entry((f.severity, agent, runtime)).or_default();
             *nth += 1;
-            let rank = f
-                .agent
-                .as_deref()
-                .map_or(0, |a| ranks.get(a).copied().unwrap_or(usize::MAX));
+            let rank = agent.map_or(0, |a| ranks.get(a).copied().unwrap_or(usize::MAX));
             ((severity, *nth, rank), f)
         })
         .collect();
@@ -522,5 +522,35 @@ mod tests {
         );
         assert_eq!(order.last(), Some(&"high:exports:0"));
         assert_eq!(order.len(), findings.len() - 1, "a waived finding is not open");
+    }
+
+    #[test]
+    fn every_broken_runtime_comes_before_the_agents() {
+        let on = |source: &str, n| Finding {
+            id: format!("{source}:{n}"),
+            source: Some(source.to_owned()),
+            ..finding("critical", None, n)
+        };
+        // An agent's finding may name a source too; it still counts per agent.
+        let of_agent = |source: &str, n| Finding {
+            source: Some(source.to_owned()),
+            ..finding("critical", Some("exports"), n)
+        };
+        let findings = [
+            of_agent("eu", 0),
+            of_agent("us", 1),
+            on("eu", 0),
+            on("eu", 1),
+            on("us", 0),
+        ];
+
+        let order: Vec<&str> = by_urgency(&findings, &["exports"])
+            .into_iter()
+            .map(|f| f.id.as_str())
+            .collect();
+        assert_eq!(
+            order,
+            ["eu:0", "us:0", "critical:exports:0", "eu:1", "critical:exports:1"]
+        );
     }
 }
