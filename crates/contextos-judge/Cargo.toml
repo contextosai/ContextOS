@@ -1,0 +1,33 @@
+[package]
+name = "contextos-judge"
+description = "ContextOS judge: model judgment for the decisions rules cannot settle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "contextos-judge"
+path = "src/main.rs"
+
+[dependencies]
+contextos-adapters.workspace = true
+contextos-contract.workspace = true
+contextos-endpoint.workspace = true
+contextos-kernel.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+clap.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["net", "signal"] }
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
