@@ -7,6 +7,11 @@ minor versions may break APIs and every break is listed.
 
 ### Added
 
+- `contextos-judge`: a service that answers the gateway's action monitor and result
+  screening and the coding-agent endpoint's evaluator with a model. A fast model judges
+  first and a stronger one gives a second opinion on what is risky or unclear. It can only
+  make a decision stricter, starts in shadow mode, and `contextos-judge eval` measures it
+  on labelled cases. See [docs/JUDGE.md](docs/JUDGE.md). Built from source for now.
 - `GET /api/posture` has `revoked_targets`: the targets switched off on at least one
   runtime, each counted once.
 
