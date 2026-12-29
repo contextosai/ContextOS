@@ -265,6 +265,9 @@ pub(super) fn interpreter(
                 args.get(i + 1).map(|w| format!("{program} -m {}", w.text)),
                 Evidence::Declared,
             );
+            if let Some(name) = args.get(i + 1).filter(|w| !w.dynamic) {
+                super::buildfiles::module(&name.text, cwd, out);
+            }
             return;
         }
         if t == "-" {

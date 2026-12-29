@@ -39,6 +39,8 @@ pub struct Machine {
     pub state_dir: PathBuf,
     /// Program names of the endpoint's command line.
     pub admin_programs: Vec<String>,
+    /// The agent's user, when this process serves another; `None` is its own.
+    pub user: Option<u32>,
 }
 
 impl std::fmt::Debug for Machine {
@@ -59,6 +61,7 @@ impl Machine {
             env: Box::new(|name| std::env::var(name).ok()),
             state_dir,
             admin_programs: vec!["ctx".into()],
+            user: None,
         }
     }
 
@@ -77,6 +80,7 @@ impl Machine {
             env: Box::new(move |name| env.get(name).cloned()),
             state_dir,
             admin_programs: vec!["ctx".into()],
+            user: None,
         }
     }
 
@@ -91,6 +95,14 @@ impl Machine {
                 crate::paths::canonicalize_lenient(&self.state_dir),
             ],
             copies: Vec::new(),
+        }
+    }
+
+    /// [`Self::catalog`] with the files `call`'s session copied a credential to.
+    pub(crate) fn session_catalog(&self, policy: &Policy, call: &ToolCall) -> Catalog {
+        Catalog {
+            copies: crate::copies::copies(&self.state_dir, &call.session_id, call.tool_call_id.as_deref()),
+            ..self.catalog(policy)
         }
     }
 
@@ -125,8 +137,7 @@ pub fn observe(call: &ToolCall, policy: &Policy, machine: &Machine, detectors: &
     // `/private/var` on macOS) gives the same repository, roots and digest.
     let cwd = crate::paths::canonicalize_lenient(Path::new(&call.cwd));
     let cwd_text = cwd.to_string_lossy().into_owned();
-    let mut catalog = machine.catalog(policy);
-    catalog.copies = crate::copies::copies(&machine.state_dir, &call.session_id, call.tool_call_id.as_deref());
+    let catalog = machine.session_catalog(policy, call);
     let roots = policy.roots(&cwd, machine.home.as_deref(), machine.tmpdir().as_deref());
     let environments = |kind: ResourceKind, value: &str| policy.environment_of(kind, value).map(|e| e.name.clone());
     let ctx = Context {
@@ -258,6 +269,7 @@ pub fn observe(call: &ToolCall, policy: &Policy, machine: &Machine, detectors: &
             policy_digest: Some(policy.digest()),
             evaluator: None,
         },
+        code: analysis.code,
         action_digest: action_digest(&call.tool, &call.input, &cwd_text),
     }
 }

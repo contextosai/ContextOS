@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::approval::{Approval, Review};
 use crate::bundle::{Bundle, TrustedKey};
 use crate::decide::Decision;
-use crate::evaluator::{Evaluation, Source, evaluate, request};
+use crate::evaluator::{Evaluation, Source};
 use crate::ledger::{Via, operation_id};
 use crate::obligation::obligations;
 use crate::observation::{ActionObservation, OpKind, ToolKind};
@@ -278,18 +278,7 @@ impl Endpoint {
                 rewrite = Some(input);
             }
             let approved = decision.reasons.iter().any(|r| r.code == "approved");
-            let evaluation = match &policy.evaluator {
-                Some(config) if !approved && config.applies(&obs, decision.verdict) => {
-                    let req = request(&obs, &decision, authorization.as_ref(), &state.labels_json(), &state.evidence, &config.guidelines);
-                    let e = evaluate(config, &req, &*self.machine.env);
-                    if e.verdict > decision.verdict {
-                        decision.add("evaluator", e.verdict, format!("{} flagged the action: {}", e.evaluator, config.explain(&e.reason_codes)));
-                    }
-                    obs.provenance.evaluator = Some(e.evaluator.clone());
-                    Some(e)
-                }
-                _ => None,
-            };
+            let consulted = if approved { None } else { self.consult(&mut obs, call, &mut decision, authorization.as_ref(), state) };
             if let Some(reason) = self.foreign_ticket(&obs, call) {
                 decision.add("foreign_ticket", Verdict::Deny, reason);
             }
@@ -349,14 +338,14 @@ impl Endpoint {
                 "reasons": decision.reasons.iter().map(|r| json!({"code": r.code, "verdict": r.verdict})).collect::<Vec<_>>(),
                 "operations": obs.operations,
                 "unresolved": obs.unresolved.len(),
-                "evaluator": evaluation.as_ref().map(|e| json!({"verdict": e.verdict, "suspicion": e.suspicion, "latency_ms": e.latency_ms})),
+                "evaluator": consulted.as_ref().map(crate::unread::Consulted::record),
                 "policy_digest": obs.provenance.policy_digest,
                 "input": self.captured(&obs.input),
             }));
             if let Some(event) = crate::workaround::observe(&mut state.refused, &obs, &decision, now) {
                 journal.record(event);
             }
-            Ok(PreResult { observation: obs.clone(), decision, evaluation, enforce, rewrite })
+            Ok(PreResult { observation: obs.clone(), decision, evaluation: consulted.map(|c| c.evaluation), enforce, rewrite })
         })?
     }
 

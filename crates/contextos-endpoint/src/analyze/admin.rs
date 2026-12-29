@@ -131,6 +131,8 @@ pub(crate) fn script(path: &str, ctx: &Context<'_>, cwd: &Path, out: &mut Analys
     if written {
         out.op(OpKind::DynamicCode, Some(path.into()), Evidence::Unresolved);
         out.unresolved(format!("runs `{path}`, which this command writes"));
+    } else {
+        out.runs_file(file.clone(), cwd);
     }
     let readable = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= MAX_SCRIPT);
     if let Some(code) = readable.then(|| crate::paths::read_config(&file)).flatten() {

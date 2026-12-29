@@ -490,8 +490,18 @@ pub const MAX_CONFIG: u64 = 4 * 1024 * 1024;
 #[must_use]
 pub fn read_config(path: impl AsRef<Path>) -> Option<String> {
     use std::io::Read;
+    let (file, meta) = open_regular(path.as_ref())?;
+    if meta.len() > MAX_CONFIG {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(MAX_CONFIG).read_to_string(&mut text).ok()?;
+    Some(text)
+}
+
+/// Opens `path` if it is a regular file, without ever blocking on it.
+pub(crate) fn open_regular(path: &Path) -> Option<(std::fs::File, std::fs::Metadata)> {
     use std::os::unix::fs::OpenOptionsExt;
-    let path = path.as_ref();
     let flags = i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).ok()?;
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -499,12 +509,7 @@ pub fn read_config(path: impl AsRef<Path>) -> Option<String> {
         .open(path)
         .ok()?;
     let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() > MAX_CONFIG {
-        return None;
-    }
-    let mut text = String::new();
-    file.take(MAX_CONFIG).read_to_string(&mut text).ok()?;
-    Some(text)
+    meta.is_file().then_some((file, meta))
 }
 
 #[cfg(test)]

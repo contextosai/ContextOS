@@ -365,7 +365,9 @@ impl Service {
         }
         let session = crate::hook::session_of(&body.agent, &body.event);
         self.bind_session(session, peer.uid, now)?;
-        let answer = crate::hook::answer_for(&body.agent, &self.endpoint(body.env), &body.event, now, "service");
+        let mut endpoint = self.endpoint(body.env);
+        endpoint.machine.user = Some(peer.uid);
+        let answer = crate::hook::answer_for(&body.agent, &endpoint, &body.event, now, "service");
         Ok(json!({"stdout": answer.stdout, "exit_code": answer.exit_code}))
     }
 

@@ -260,6 +260,9 @@ pub struct ActionObservation {
     /// Secret detectors that matched the input (names only, never values).
     pub secrets: Vec<String>,
     pub provenance: Provenance,
+    /// Script and build files the call starts (see [`crate::unread`]).
+    #[serde(skip)]
+    pub code: Vec<crate::unread::CodeFile>,
     /// SHA-256 of the canonical `{tool, input, cwd}`: what an approval binds.
     pub action_digest: String,
 }
