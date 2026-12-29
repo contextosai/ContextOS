@@ -5,7 +5,8 @@ import { api, download, enc } from "../lib/api";
 import { n, pct } from "../lib/format";
 import { bucketLabel, measuredShare, money, tokens, WINDOWS } from "../lib/spend";
 import type { SpendGroup, SpendReport, SpendRow, SpendUsage } from "../lib/types";
-import { Badge, Card, Empty, ErrorNote, HBars, Kpi, PageHead, Spark } from "../components/ui";
+import { Badge, Card, Choice, Empty, ErrorNote, HBars, Kpi, PageHead } from "../components/ui";
+import { Trend } from "../components/Trend";
 import { MeteringBadge } from "../components/AgentSpend";
 
 const GROUPS: [SpendGroup, string][] = [
@@ -25,15 +26,17 @@ export function Spend() {
   const rawGroup = params.get("group") ?? "agent";
   const group: SpendGroup = GROUPS.some(([g]) => g === rawGroup) ? (rawGroup as SpendGroup) : "agent";
   const set = (key: string, value: string) => setParams((p) => ({ ...Object.fromEntries(p), [key]: value }));
-  const { data, error } = useQuery({
+  const spend = useQuery({
     queryKey: ["spend", hours, group],
     queryFn: () => api<SpendReport>(`/api/spend?hours=${enc(String(hours))}&group=${enc(group)}`),
     refetchInterval: 30_000,
   });
+  const { data, error } = spend;
   const t = data?.totals;
   const share = t ? measuredShare(t) : undefined;
   const refusals = Object.entries(data?.refusals ?? {}).sort((x, y) => y[1] - x[1]);
   const series = data?.series ?? [];
+  const when = (hour: number) => bucketLabel(hour, data?.bucket_hours ?? 24);
   const [exportError, setExportError] = useState<unknown>(null);
   const exportCsv = () =>
     download(`/api/spend?hours=${enc(String(hours))}&group=${enc(group)}&format=csv`, `chargeback-${group}-${hours}h.csv`).catch(setExportError);
@@ -45,13 +48,7 @@ export function Spend() {
         sub="What agents spend on model calls, from the runtimes' budget settlements. Measured spend was settled by a metering gateway from the provider's own usage; self-reported spend was settled by the agent and charged as reserved."
         actions={
           <>
-            <div className="seg">
-              {WINDOWS.map(([h, label]) => (
-                <button key={h} className={hours === h ? "on" : ""} onClick={() => set("hours", String(h))}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Choice label="Period" options={WINDOWS} value={hours} onChange={(h) => set("hours", String(h))} />
             <button onClick={exportCsv} title="This window's rows, grouped as shown, as CSV for chargeback">
               Export CSV
             </button>
@@ -82,23 +79,28 @@ export function Spend() {
         <Kpi label="Awaiting settlement" value={n(t?.unsettled_claims)} hint="metered calls still reserved" plane="action" />
       </div>
       <div className="grid two">
-        <Card title="Spend over time" actions={<span className="small faint">{data && series[0] ? `${bucketLabel(series[0].hour, data.bucket_hours)} – now` : ""}</span>}>
-          <Spark values={series.map((p) => p.cost_units)} plane="action" />
-          <div className="small faint">Tokens</div>
-          <Spark values={series.map((p) => p.tokens)} plane="intelligence" />
+        <Card title="Over time">
+          {series.length === 0 ? (
+            <Empty of={spend} title="No model spend in this window" />
+          ) : (
+            <div className="stack">
+              <div>
+                <h3>Spend</h3>
+                <Trend what="Spend" points={series.map((p) => ({ when: when(p.hour), value: p.cost_units }))} plane="action" format={money} />
+              </div>
+              <div>
+                <h3>Tokens</h3>
+                <Trend what="Tokens" points={series.map((p) => ({ when: when(p.hour), value: p.tokens }))} plane="intelligence" format={tokens} />
+              </div>
+            </div>
+          )}
         </Card>
         <Card title="Budget refusals by reason">
-          <HBars rows={refusals} plane="decision" empty="No reservation was refused." />
+          {refusals.length ? <HBars rows={refusals} plane="decision" /> : <Empty of={spend} title="No reservation was refused" />}
         </Card>
       </div>
       <div className="row wrap">
-        <div className="seg">
-          {GROUPS.map(([g, label]) => (
-            <button key={g} className={group === g ? "on" : ""} onClick={() => set("group", g)}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <Choice label="Group by" options={GROUPS} value={group} onChange={(g) => set("group", g)} />
         {data && data.total_rows > data.rows.length && (
           <span className="small faint">
             top {n(data.rows.length)} of {n(data.total_rows)}
@@ -107,7 +109,7 @@ export function Spend() {
       </div>
       <Card flush>
         {!data || data.rows.length === 0 ? (
-          <Empty title="No model spend in this window">Spend appears once runs reserve and settle model calls.</Empty>
+          <Empty of={spend} title="No model spend in this window">Spend appears once runs reserve and settle model calls.</Empty>
         ) : (
           <div className="table-wrap">
             <table>

@@ -2,9 +2,10 @@ import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError } from "../lib/api";
 import { n } from "../lib/format";
-import { metering, money, tokens } from "../lib/spend";
+import { bucketLabel, metering, money, tokens } from "../lib/spend";
 import type { AgentSpendReport } from "../lib/types";
-import { Badge, Card, ErrorNote, HBars, Kv, Spark, type Tone } from "./ui";
+import { Badge, Card, ErrorNote, HBars, Kv, type Tone } from "./ui";
+import { Trend } from "./Trend";
 
 const METERING_TONE: Record<ReturnType<typeof metering>, Tone> = { measured: "ok", mixed: "info", "self-reported": "warn", none: "" };
 
@@ -31,7 +32,7 @@ export function AgentSpend({ agentKey }: { agentKey: string }) {
   return (
     <div className="grid three">
       <Card title="Model spend, last 7 days" actions={<Link to="/spend" className="small">all spend</Link>}>
-        <Spark values={data.series.map((p) => p.cost_units)} plane="action" />
+        <Trend what="Model spend" points={data.series.map((p) => ({ when: bucketLabel(p.hour, data.bucket_hours), value: p.cost_units }))} plane="action" format={money} />
         <Kv
           rows={[
             ["Spend", <span key="s">{money(u.cost_units)} <MeteringBadge usage={u} /></span>],

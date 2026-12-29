@@ -129,6 +129,8 @@ export interface Posture {
   };
   findings: { by_severity: Partial<Record<Severity, number>>; by_rule: Record<string, number>; waived: number };
   anomalies: number;
+  /** Targets switched off on at least one runtime. One on three runtimes counts once. */
+  revoked_targets: number;
   riskiest: AgentRow[];
   top_findings: Finding[];
   sources: { id: string; verified_to: number; head: number; broken: unknown; last_error: string | null; last_sync: string | null; revoked: number }[];

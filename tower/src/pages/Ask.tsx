@@ -114,7 +114,7 @@ export function Ask() {
           send(question);
         }}
       >
-        <input className="grow" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask about agents, risk, findings, changes…" disabled={!me?.intelligence} />
+        <input className="grow" aria-label="Question for Tower" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask about agents, risk, findings, changes…" disabled={!me?.intelligence} />
         <button className="primary" disabled={!me?.intelligence || ask.isPending || !question.trim()}>
           {ask.isPending ? "Thinking…" : "Ask"}
         </button>

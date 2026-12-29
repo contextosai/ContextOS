@@ -4,7 +4,7 @@
 // towerd; these helpers only shape what it returns. Health events
 // (GET /api/endpoints/events) are what changed between a device's reports.
 
-import { short } from "./format";
+import { short, unixTime } from "./format";
 
 export type Coverage =
   | "confined_execution_verified"
@@ -145,6 +145,8 @@ export const ISSUE_LABEL: Record<string, string> = {
   suspended: "suspended",
   policy_not_acknowledged: "policy not applied",
   shadow_mode: "shadow mode",
+  observation_only: "observes only, blocks nothing",
+  degraded: "protection degraded",
   protection_paused: "protection paused",
   open_holds: "open holds",
   guarantees_degraded: "profile guarantee failed",
@@ -275,7 +277,7 @@ export function describeEvent(e: HealthEvent): string {
     case "health_recovered":
       return `Passing again: ${[list(e.checks), list(e.guarantees)].filter(Boolean).join("; ")}`;
     case "protection_paused":
-      return `${e.by ?? "A developer"} paused protection until ${e.until ? new Date(e.until * 1000).toLocaleString() : "—"}: ${e.reason ?? ""}`;
+      return `${e.by ?? "A developer"} paused protection until ${unixTime(e.until)}: ${e.reason ?? ""}`;
     case "protection_resumed":
       return "Protection resumed";
   }

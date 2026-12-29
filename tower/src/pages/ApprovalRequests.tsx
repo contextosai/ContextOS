@@ -98,7 +98,8 @@ function who(r: ApprovalRequest) {
 
 export function ApprovalRequests() {
   const [tab, setTab] = useState<"open" | "decided">("open");
-  const { data, error } = useApprovalRequests(tab);
+  const query = useApprovalRequests(tab);
+  const { data, error } = query;
   const rows = data?.requests ?? [];
   // A message in Slack, Teams or e-mail links here with ?request=<id>.
   const [params] = useSearchParams();
@@ -122,7 +123,7 @@ export function ApprovalRequests() {
         </Card>
       ) : rows.length === 0 ? (
         <Card>
-          <Empty title={tab === "open" ? "Nothing waits for approval" : "No decisions yet"} />
+          <Empty of={query} title={tab === "open" ? "Nothing waits for approval" : "No decisions yet"} />
         </Card>
       ) : (
         <Card flush>

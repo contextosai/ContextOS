@@ -84,7 +84,7 @@ export function Shell() {
     "/activity": posture?.anomalies,
     "/waivers": waivers?.waivers.filter((w) => w.status === "requested").length,
     "/fleet": broken,
-    "/revocations": posture?.sources.reduce((total, s) => total + s.revoked, 0),
+    "/revocations": posture?.revoked_targets,
   };
 
   return (

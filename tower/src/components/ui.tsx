@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { short } from "../lib/format";
+import { ago, short } from "../lib/format";
 import type { Severity } from "../lib/types";
 
 export type Plane = "intelligence" | "context" | "decision" | "action" | "trust";
@@ -19,7 +19,7 @@ export function Card({ title, actions, children, flush, className }: { title?: R
   );
 }
 
-export type Tone = "ok" | "warn" | "bad" | "info" | "primary" | "";
+export type Tone = "ok" | "warn" | "bad" | "info" | "primary" | "trust" | "";
 
 export function Badge({ tone = "", children, pulse, title }: { tone?: Tone; children: ReactNode; pulse?: boolean; title?: string }) {
   return (
@@ -56,11 +56,12 @@ export function SeverityBadge({ severity }: { severity: Severity }) {
   return <Badge tone={SEVERITY_TONES[severity]}>{severity}</Badge>;
 }
 
+// Levels of protection, not faults: none is red or amber.
 const PROFILE_TONES: Record<string, Tone> = {
   "contextos.core": "",
   "contextos.enterprise": "info",
-  "contextos.durable-delegated": "warn",
-  "contextos.high-assurance": "bad",
+  "contextos.durable-delegated": "info",
+  "contextos.high-assurance": "trust",
 };
 
 export function ProfileBadge({ profile }: { profile: string }) {
@@ -110,11 +111,27 @@ export function Kpi({ label, value, hint, plane, alert, to }: { label: string; v
   );
 }
 
-export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+/** The part of a query `Empty` needs: what Tower answered, and whether it still does. */
+export interface Read {
+  data: unknown;
+  error: unknown;
+  dataUpdatedAt: number;
+}
+
+/** Stands in for a list without rows. `of` is the read behind the list: until Tower has
+ *  answered it, having no rows means nothing, so this says that instead of `title`. */
+export function Empty({ title, of, children }: { title: string; of?: Read; children?: ReactNode }) {
+  if (of && of.data === undefined)
+    return (
+      <div className="empty" role="status">
+        <strong>{of.error ? "Couldn't check" : "Checking…"}</strong>
+        {of.error ? "Tower could not read this, so there may be something here." : null}
+      </div>
+    );
   return (
     <div className="empty">
       <strong>{title}</strong>
-      {children}
+      {of?.error ? `As of ${ago(of.dataUpdatedAt)}. Tower could not read this since.` : children}
     </div>
   );
 }
@@ -209,6 +226,19 @@ export function Kv({ rows }: { rows: [ReactNode, ReactNode][] }) {
   );
 }
 
+/** One choice out of a few, side by side. The buttons say which one is on, to a screen reader too. */
+export function Choice<T extends string | number>({ label, options, value, onChange }: { label: string; options: [T, ReactNode][]; value: T; onChange: (choice: T) => void }) {
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {options.map(([id, text]) => (
+        <button key={id} aria-pressed={value === id} className={value === id ? "on" : ""} onClick={() => onChange(id)}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: [T, ReactNode][]; value: T; onChange: (t: T) => void }) {
   return (
     <div className="tabs">
@@ -232,16 +262,18 @@ export function Meter({ used, reserved = 0, ceiling }: { used: number; reserved?
   );
 }
 
-export function Spark({ values, plane }: { values: number[]; plane?: Plane }) {
+/** A bare line; `Trend` adds the numbers. A null is left out, not drawn as zero. */
+export function Spark({ values, plane }: { values: (number | null)[]; plane?: Plane }) {
   const w = 240;
   const h = 44;
-  const max = Math.max(1, ...values);
-  const step = values.length > 1 ? w / (values.length - 1) : w;
-  const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - 3 - (v / max) * (h - 6)).toFixed(1)}`);
-  const line = pts.length ? `M${pts.join("L")}` : "";
+  const level = values.length === 1 ? [values[0]!, values[0]!] : values;
+  const max = Math.max(1, ...level.map((v) => v ?? 0));
+  const step = w / Math.max(1, level.length - 1);
+  const known = level.flatMap((v, i) => (v === null ? [] : [{ x: (i * step).toFixed(1), y: (h - 3 - (v / max) * (h - 6)).toFixed(1) }]));
+  const line = known.length ? `M${known.map((p) => `${p.x},${p.y}`).join("L")}` : "";
   return (
     <svg className={`spark ${plane ? `plane-${plane}` : ""}`} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
-      {line && <path className="area" d={`${line}L${w},${h}L0,${h}Z`} />}
+      {line && <path className="area" d={`${line}L${known[known.length - 1]!.x},${h}L${known[0]!.x},${h}Z`} />}
       {line && <path className="line" d={line} />}
     </svg>
   );
@@ -272,7 +304,8 @@ export function titleWindow(heading: Element | null | undefined) {
   document.title = (heading?.textContent || "Governance") + " · ContextOS Tower";
 }
 
-export function PageHead({ title, sub, crumbs, actions }: { title: ReactNode; sub?: ReactNode; crumbs?: ReactNode; actions?: ReactNode }) {
+/** `badges` stand beside the title without being part of it, or they would run into the window's name. */
+export function PageHead({ title, badges, sub, crumbs, actions }: { title: ReactNode; badges?: ReactNode; sub?: ReactNode; crumbs?: ReactNode; actions?: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   // Every render: a page names itself only once its data has loaded.
   useEffect(() => titleWindow(heading.current));
@@ -280,7 +313,10 @@ export function PageHead({ title, sub, crumbs, actions }: { title: ReactNode; su
     <div className="page-head">
       <div className="grow">
         {crumbs && <div className="crumbs">{crumbs}</div>}
-        <h1 ref={heading}>{title}</h1>
+        <div className="row wrap">
+          <h1 ref={heading}>{title}</h1>
+          {badges}
+        </div>
         {sub && <p className="sub">{sub}</p>}
       </div>
       {actions && <div className="row wrap">{actions}</div>}

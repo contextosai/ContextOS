@@ -5,6 +5,59 @@ minor versions may break APIs and every break is listed.
 
 ## Unreleased
 
+### Added
+
+- `GET /api/posture` has `revoked_targets`: the targets switched off on at least one
+  runtime, each counted once.
+
+### Changed
+
+- Tower: Cases opens on every case someone still has to act on, the most severe first,
+  and each status shows how many it holds. It opened on "open", which hid a critical case
+  already under investigation.
+- Tower: "Needs attention" on Overview leads with the agents most at risk instead of the
+  alphabet. Within a severity, every agent's first finding comes before any agent's
+  second; `top_findings` in `GET /api/posture` has the same order.
+- Tower: the Approvals page names approvers who gave most of their approvals within ten
+  seconds, once five of them have a known decision time. Decision times are one small
+  chart, and decisions refused as too fast or without a step-up are one column, so the
+  table fits a laptop.
+- Tower: charts state their highest value and where they begin and end, show the value of
+  any point you point at, and say the same to a screen reader. A day without a figure is
+  left out instead of drawn as zero.
+- Tower: everyday buttons are dark blue. They were nearly the same colour as the red ones
+  kept for risky actions. Control profiles such as `high-assurance` are no longer red or
+  amber.
+- Tower: the tabs of Coding agents stay in place from one of its pages to the next, and the
+  menu keeps Coding agents marked there. Endpoint policies and Rollouts have their own
+  menu entries, as before.
+- `towerd` sends the Tower UI compressed to browsers that accept gzip: about 200 KB a
+  visit instead of 660 KB.
+
+### Fixed
+
+- Tower no longer says that nothing is there before it knows. While a list is being read,
+  or cannot be, it says "Checking…" or "Couldn't check", and counts show a dash instead of
+  0. "Nothing is revoked" used to appear on a slow connection, and stayed, without a
+  warning, while the browser was offline or `towerd` did not answer. A list that was empty
+  and can no longer be read says how old that is.
+- Tower: a change made while the browser is offline is refused at once, and never sent
+  later on its own.
+- Tower: the Journal says how many entries it shows, loads older ones, and names those
+  that are only in the archive. It ended after the newest 200 without a word.
+- Tower: a time that no calendar has, in one device's report, no longer replaces the page
+  with an error.
+- Tower: an agent in Inventory opens from the keyboard, the search boxes of Agents and
+  Inventory and the question box of Ask Tower have labels, filters tell a screen reader
+  which one is on, and hints are readable in the dark theme.
+- Tower: the menu counts a revoked target once, not once per runtime; the window's name no
+  longer runs into an agent's lifecycle and review state; an agent's page is not blank
+  while it loads; the filter on Cases keeps its own width; the device states
+  `observation_only` and `degraded` are shown in words; durations and token counts round
+  to the next unit (59.96 s was `60.0 s`, 999,999 tokens were `1000k`).
+- Tower: on Revocations, people limited to some sources read that restore requests are not
+  shown to them, instead of that there are none.
+
 ## 0.1.0-alpha.32 - 2026-12-27
 
 [Upgrade notes](docs/releases/v0.1.0-alpha.32.md). A replicated Tower for several teams,

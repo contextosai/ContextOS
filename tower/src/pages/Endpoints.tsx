@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { apiAll } from "../lib/paging";
-import { ago, n, short } from "../lib/format";
+import { ago, day, n, short } from "../lib/format";
 import {
   byAttention,
   connection,
@@ -15,7 +15,8 @@ import {
   type EndpointsView,
   type Usage,
 } from "../lib/endpoints";
-import { Badge, Card, Empty, ErrorNote, Kpi, PageHead, Spark } from "../components/ui";
+import { Badge, Card, Empty, ErrorNote, Kpi, PageHead } from "../components/ui";
+import { Trend } from "../components/Trend";
 import { HealthEvents } from "../components/HealthEvents";
 
 const CONNECTIONS: [Connection | "all", string][] = [
@@ -49,41 +50,32 @@ export function Endpoints() {
         sub="Protection and activity across developer devices in the last 30 days."
         actions={<Link className="btn primary" to="/endpoints/enrollment">Manage enrollment</Link>}
       />
-      <nav className="tabs endpoint-links" aria-label="Coding agents">
-        <Link to="/endpoints/findings">Findings</Link>
-        <Link to="/endpoints/inventory">Inventory</Link>
-        <Link to="/endpoints/activity">Activity</Link>
-        <Link to="/endpoints/resources">Resource use</Link>
-        <Link to="/endpoints/policies">Policies</Link>
-        <Link to="/endpoints/suggestions">Suggestions</Link>
-        <Link to="/endpoints/rollouts">Rollouts</Link>
-      </nav>
       <ErrorNote error={fleet.error ?? usage.error} />
       <div className="grid kpis">
-        <Kpi label="Devices" value={n(data?.totals.devices)} hint={`${n(protectedCount)} fully protected`} plane="action" />
-        <Kpi label="Need attention" value={n(attention)} plane="decision" alert={attention > 0} />
+        <Kpi label="Devices" value={n(data?.totals.devices)} hint={`${n(data && protectedCount)} fully protected`} plane="action" />
+        <Kpi label="Need attention" value={n(data && attention)} plane="decision" alert={attention > 0} />
         <Kpi label="Tool calls (30 days)" value={n(u?.totals.tool_calls)} hint={`${n(u?.daily_average, 1)} a day`} plane="action" />
         <Kpi label="Prompts · sessions" value={`${n(u?.totals.prompts)} · ${n(u?.totals.sessions)}`} plane="intelligence" />
         <Kpi
           label="Blocked · asked · flagged"
           value={`${n(u?.totals.blocked)} · ${n(u?.totals.asked)} · ${n(u?.totals.flagged)}`}
-          hint={`${n(u?.totals.workarounds ?? 0)} possible workarounds`}
+          hint={`${n(u && (u.totals.workarounds ?? 0))} possible workarounds`}
           plane="decision"
           to="/endpoints/activity?status=notable"
         />
       </div>
       <Card title="Tool calls per day">
         {u && u.series.some((p) => p.tool_calls > 0) ? (
-          <Spark values={u.series.map((p) => p.tool_calls)} plane="action" />
+          <Trend what="Tool calls per day" points={u.series.map((p) => ({ when: day(p.date), value: p.tool_calls }))} plane="action" />
         ) : (
-          <Empty title="No activity yet">Enrolled devices send activity after each report.</Empty>
+          <Empty of={usage} title="No activity yet">Enrolled devices send activity after each report.</Empty>
         )}
       </Card>
       {issues.length > 0 && (
         <Card title="What needs attention">
           <div className="seg row wrap">
             {issues.map(([code, count]) => (
-              <button key={code} className={issue === code ? "on" : ""} onClick={() => setIssue(issue === code ? "all" : code)}>
+              <button key={code} aria-pressed={issue === code} className={issue === code ? "on" : ""} onClick={() => setIssue(issue === code ? "all" : code)}>
                 {ISSUE_LABEL[code] ?? code} · {n(count)}
               </button>
             ))}
@@ -91,7 +83,7 @@ export function Endpoints() {
         </Card>
       )}
       <Card
-        title={`Devices (${n(rows.length)})`}
+        title={`Devices (${n(data && rows.length)})`}
         actions={
           <div className="row wrap">
             <input aria-label="Search devices" placeholder="Host, device id, version…" value={text} onChange={(e) => setText(e.target.value)} />
@@ -116,7 +108,7 @@ export function Endpoints() {
         flush
       >
         {rows.length === 0 ? (
-          <Empty title={data?.devices.length ? "No device matches" : "No device enrolled"}>
+          <Empty of={fleet} title={data?.devices.length ? "No device matches" : "No device enrolled"}>
             {data?.devices.length ? "Change the filters." : "Issue an enrollment token and run `ctx endpoint enroll` on a developer machine."}
           </Empty>
         ) : (

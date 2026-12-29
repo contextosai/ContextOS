@@ -9,7 +9,8 @@ import { label } from "./FindingsPage";
 
 export function Waivers() {
   const me = useMe().data;
-  const { data, error } = useQuery({ queryKey: ["waivers"], queryFn: () => api<{ waivers: Waiver[] }>("/api/waivers"), refetchInterval: 30_000 });
+  const waivers = useQuery({ queryKey: ["waivers"], queryFn: () => api<{ waivers: Waiver[] }>("/api/waivers"), refetchInterval: 30_000 });
+  const { data, error } = waivers;
   const list = [...(data?.waivers ?? [])].reverse();
   const decide = (w: Waiver, approve: boolean) =>
     openAction({
@@ -27,7 +28,7 @@ export function Waivers() {
       <ErrorNote error={error} />
       {list.length === 0 ? (
         <Card>
-          <Empty title="No waivers">Owners request one from a finding.</Empty>
+          <Empty of={waivers} title="No waivers">Owners request one from a finding.</Empty>
         </Card>
       ) : (
         <Card flush>

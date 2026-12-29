@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiAll } from "../lib/paging";
 import { ago, n } from "../lib/format";
 import type { AgentRow } from "../lib/types";
-import { Badge, Card, Empty, ErrorNote, FindingCounts, PageHead, ProfileBadge } from "../components/ui";
+import { Badge, Card, Choice, Empty, ErrorNote, FindingCounts, PageHead, ProfileBadge } from "../components/ui";
 
 const FILTERS: [string, string, (a: AgentRow) => boolean][] = [
   ["all", "All", () => true],
@@ -20,7 +20,8 @@ export function Agents() {
   const [params, setParams] = useSearchParams();
   const filter = params.get("filter") ?? "all";
   const [q, setQ] = useState("");
-  const { data, error } = useQuery({ queryKey: ["agents", ""], queryFn: () => apiAll<{ agents: AgentRow[] }>("/api/agents", "agents"), refetchInterval: 15_000 });
+  const agents = useQuery({ queryKey: ["agents", ""], queryFn: () => apiAll<{ agents: AgentRow[] }>("/api/agents", "agents"), refetchInterval: 15_000 });
+  const { data, error } = agents;
   const rows = useMemo(() => {
     const test = FILTERS.find(([id]) => id === filter)?.[2] ?? (() => true);
     const needle = q.trim().toLowerCase();
@@ -34,19 +35,13 @@ export function Agents() {
       <PageHead title="Agents" sub="Every agent Tower has seen run, or that an owner declared. What each can do comes from its packs and its runs, and that decides the controls it needs." />
       <ErrorNote error={error} />
       <div className="row wrap">
-        <div className="seg">
-          {FILTERS.map(([id, label]) => (
-            <button key={id} className={filter === id ? "on" : ""} onClick={() => setParams(id === "all" ? {} : { filter: id })}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <input placeholder="Agent, owner, team, purpose, model" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 260 }} />
-        <span className="right small faint">{n(rows.length)} agents</span>
+        <Choice label="Show" options={FILTERS.map(([id, label]) => [id, label])} value={filter} onChange={(id) => setParams(id === "all" ? {} : { filter: id })} />
+        <input aria-label="Search agents" placeholder="Agent, owner, team, purpose, model" value={q} onChange={(e) => setQ(e.target.value)} style={{ minWidth: 260 }} />
+        <span className="right small faint">{n(data && rows.length)} agents</span>
       </div>
       <Card flush>
         {rows.length === 0 ? (
-          <Empty title="No agents match" />
+          <Empty of={agents} title="No agents match" />
         ) : (
           <div className="table-wrap">
             <table>

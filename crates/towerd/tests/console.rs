@@ -93,6 +93,51 @@ async fn serves_the_build_with_a_strict_policy_and_client_routes() {
 }
 
 #[tokio::test]
+async fn sends_text_compressed_to_browsers_that_accept_it() {
+    use std::io::Read as _;
+
+    let dir = build("gzip");
+    let source = "export const words = \"the same words again\";\n".repeat(400);
+    std::fs::write(dir.join("assets/large.js"), &source).unwrap();
+    let base = serve(Some(&dir)).await;
+    let get = async |path: &str, accept: Option<&str>| {
+        let request = client().get(format!("{base}/tower/{path}"));
+        accept
+            .map_or_else(
+                || request.try_clone().unwrap(),
+                |a| request.try_clone().unwrap().header("accept-encoding", a),
+            )
+            .send()
+            .await
+            .unwrap()
+    };
+
+    for accept in ["gzip, deflate, br", "br;q=1.0, GZIP;q=0.5", "*"] {
+        let script = get("assets/large.js", Some(accept)).await;
+        assert_eq!(script.headers()["content-encoding"], "gzip", "{accept}");
+        assert_eq!(script.headers()["vary"], "accept-encoding");
+        assert_eq!(script.headers()["content-type"], "text/javascript; charset=utf-8");
+        assert_eq!(script.headers()["cache-control"], "no-store");
+        let sent = script.bytes().await.unwrap();
+        assert!(sent.len() * 10 < source.len(), "{} of {}", sent.len(), source.len());
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(&sent[..])
+            .read_to_string(&mut text)
+            .unwrap();
+        assert_eq!(text, source);
+    }
+    for accept in [None, Some("br"), Some("gzip;q=0"), Some("*, gzip;q=0")] {
+        let script = get("assets/large.js", accept).await;
+        assert!(script.headers().get("content-encoding").is_none(), "{accept:?}");
+        assert_eq!(script.headers()["vary"], "accept-encoding");
+        assert_eq!(script.text().await.unwrap(), source);
+    }
+    // Too small to gain anything.
+    let small = get("assets/app.js", Some("gzip")).await;
+    assert!(small.headers().get("content-encoding").is_none());
+}
+
+#[tokio::test]
 async fn the_console_is_off_unless_configured() {
     let base = serve(None).await;
     assert_eq!(

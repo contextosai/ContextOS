@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link, NavLink, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { enc, SCOPED_PAGES, useMe } from "../lib/api";
 import { apiAll } from "../lib/paging";
+import { sectionOf } from "../lib/section";
 import type { AgentRow } from "../lib/types";
 import { Icon, type IconName } from "./Icon";
 
@@ -67,16 +68,17 @@ export function Navigation({ counts, onSelect }: { counts: Record<string, number
   const shown = sections
     .map(([title, pages]) => [title, pages.filter(([to]) => !limited || SCOPED_PAGES.includes(to))] as const)
     .filter(([, pages]) => pages.length > 0);
+  const current = sectionOf(useLocation().pathname, shown.flatMap(([, pages]) => pages.map(([to]) => to)));
   return (
     <nav aria-label="Main navigation" className="nav">
       {shown.map(([title, pages]) => (
         <div key={title}>
           <div className="nav-label">{title}</div>
           {pages.map(([to, label, icon]) => (
-            <NavLink key={to} to={to} end={to === "/" || to === "/endpoints"} onClick={onSelect}>
+            <Link key={to} to={to} className={to === current ? "active" : ""} aria-current={to === current ? "page" : undefined} onClick={onSelect}>
               <Icon name={icon} /> {label}
               {!!counts[to] && <span className="count">{counts[to]}</span>}
-            </NavLink>
+            </Link>
           ))}
         </div>
       ))}

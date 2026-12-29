@@ -11,14 +11,19 @@
 //!
 //! Pages carry a restrictive Content-Security-Policy: scripts, styles and connections
 //! from this origin only, no inline script, no framing; and `nosniff` and `no-store`.
+//!
+//! Text is compressed once, at startup, and sent so to browsers that accept gzip. The build
+//! holds no secrets and no request can change it, so its compressed size tells nobody anything.
 
 use std::collections::HashMap;
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{self, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 
@@ -33,7 +38,52 @@ const MAX_FILES: usize = 512;
 /// The console's built files, by path relative to the build directory.
 #[derive(Debug)]
 pub struct Console {
-    files: HashMap<String, (&'static str, Vec<u8>)>,
+    files: HashMap<String, File>,
+}
+
+#[derive(Debug)]
+struct File {
+    kind: &'static str,
+    body: Bytes,
+    /// The body compressed, where that makes it smaller.
+    gzip: Option<Bytes>,
+}
+
+impl File {
+    fn new(kind: &'static str, body: Vec<u8>) -> Self {
+        // Images and fonts are compressed already.
+        let text = !matches!(kind, "image/png" | "image/x-icon" | "font/woff2");
+        let gzip = text.then(|| gzip(&body)).flatten().filter(|z| z.len() < body.len());
+        Self {
+            kind,
+            body: body.into(),
+            gzip: gzip.map(Bytes::from),
+        }
+    }
+}
+
+fn gzip(body: &[u8]) -> Option<Vec<u8>> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    encoder.write_all(body).ok()?;
+    encoder.finish().ok()
+}
+
+/// Whether the request takes gzip: named, or covered by `*`, and not refused with `q=0`.
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    let mut any = false;
+    for value in headers.get_all(header::ACCEPT_ENCODING) {
+        for item in value.to_str().unwrap_or_default().split(',') {
+            let (coding, params) = item.split_once(';').unwrap_or((item, ""));
+            let quality = params.trim().strip_prefix("q=").map_or(Ok(1.0), str::parse::<f32>);
+            let wanted = quality.is_ok_and(|q| q > 0.0);
+            match coding.trim() {
+                c if c.eq_ignore_ascii_case("gzip") => return wanted,
+                "*" => any = wanted,
+                _ => {}
+            }
+        }
+    }
+    any
 }
 
 fn content_type(path: &str) -> Option<&'static str> {
@@ -85,7 +135,7 @@ impl Console {
                 if total > MAX_BYTES || files.len() >= MAX_FILES {
                     return Err("[tower] dir is too large for a console build".into());
                 }
-                files.insert(relative, (kind, body));
+                files.insert(relative, File::new(kind, body));
             }
         }
         if !files.contains_key("index.html") {
@@ -119,18 +169,25 @@ impl Console {
 
     /// A built file; any path that does not name a file is a client-side route and gets
     /// the application page.
-    fn serve(&self, path: &str) -> Response {
+    fn serve(&self, path: &str, request: &HeaderMap) -> Response {
         let found = self.files.get(path).or_else(|| {
             (!self.names_a_file(path))
                 .then(|| self.files.get("index.html"))
                 .flatten()
         });
-        let Some((kind, body)) = found else {
+        let Some(file) = found else {
             return StatusCode::NOT_FOUND.into_response();
         };
-        let mut response = body.clone().into_response();
+        let compressed = file.gzip.as_ref().filter(|_| accepts_gzip(request));
+        let mut response = compressed.unwrap_or(&file.body).clone().into_response();
         let headers = response.headers_mut();
-        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(file.kind));
+        if compressed.is_some() {
+            headers.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        }
+        if file.gzip.is_some() {
+            headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+        }
         headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
         headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
         headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -157,14 +214,16 @@ where
         .route("/tower", get(|| async { Redirect::permanent("/tower/") }))
         .route(
             "/tower/",
-            get(|State(console): State<Arc<Console>>| async move { console.serve("index.html") }),
+            get(|State(console): State<Arc<Console>>, headers: HeaderMap| async move {
+                console.serve("index.html", &headers)
+            }),
         )
         .route(
             "/tower/{*path}",
             get(
-                |State(console): State<Arc<Console>>, extract::Path(path): extract::Path<String>| async move {
-                    console.serve(&path)
-                },
+                |State(console): State<Arc<Console>>,
+                 extract::Path(path): extract::Path<String>,
+                 headers: HeaderMap| async move { console.serve(&path, &headers) },
             ),
         )
         .with_state(console)

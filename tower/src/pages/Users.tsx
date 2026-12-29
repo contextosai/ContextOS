@@ -57,7 +57,7 @@ export function Users() {
         </div>
       </Card>
       <Card
-        title={`People (${n(people.length)})`}
+        title={`People (${n(data && people.length)})`}
         actions={
           <div className="row wrap">
             <input aria-label="Search people" placeholder="Name or team…" value={text} onChange={(e) => setText(e.target.value)} />
@@ -72,7 +72,7 @@ export function Users() {
         flush
       >
         {people.length === 0 ? (
-          <Empty title="No one matches">People appear here from API keys and once they sign in.</Empty>
+          <Empty of={view} title="No one matches">People appear here from API keys and once they sign in.</Empty>
         ) : (
           <div className="table-wrap">
             <table>
@@ -136,7 +136,7 @@ export function Users() {
       )}
       <Card title="Coding-agent devices by user" flush>
         {(data?.device_users ?? []).length === 0 ? (
-          <Empty title="No device enrolled">Devices record the operating-system user who enrolled them.</Empty>
+          <Empty of={view} title="No device enrolled">Devices record the operating-system user who enrolled them.</Empty>
         ) : (
           <div className="table-wrap">
             <table>

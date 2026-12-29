@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, can, enc, useMe } from "../lib/api";
-import { time } from "../lib/format";
+import { n, time } from "../lib/format";
 import { facets, recoverable, resolvable, urgency, waited } from "../lib/inbox";
 import type { Inbox as InboxData, InboxItem } from "../lib/types";
 import { openAction } from "../components/actions";
@@ -79,7 +79,8 @@ function recover(i: InboxItem) {
 
 export function Inbox() {
   const me = useMe().data;
-  const { data, error } = useInbox();
+  const inbox = useInbox();
+  const { data, error } = inbox;
   const [source, setSource] = useState("");
   const [team, setTeam] = useState("");
   const [shown, setShown] = useState<{ item: InboxItem; evidence: unknown } | null>(null);
@@ -138,7 +139,7 @@ export function Inbox() {
         ))}
       <div className="grid kpis">
         <Kpi label="Open escalations" value={data?.open ?? "—"} plane="decision" />
-        <Kpi label="Waiting over a day" value={overdue} plane="decision" alert={overdue > 0} />
+        <Kpi label="Waiting over a day" value={n(data && overdue)} plane="decision" alert={overdue > 0} />
         <Kpi label="Runtimes read" value={data ? `${data.sources.length - failing.length}/${data.sources.length}` : "—"} plane="trust" alert={failing.length > 0} />
       </div>
       {items.length > 0 && (
@@ -163,7 +164,7 @@ export function Inbox() {
       )}
       {list.length === 0 ? (
         <Card>
-          <Empty title={items.length ? "Nothing matches" : "No open runtime escalations"}>
+          <Empty of={inbox} title={items.length ? "Nothing matches" : "No open runtime escalations"}>
             {items.length ? "Clear the filters to see every open escalation." : "Escalations appear here when policy hands a call to a human."}
           </Empty>
         </Card>

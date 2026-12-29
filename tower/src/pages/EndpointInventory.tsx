@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { n } from "../lib/format";
@@ -25,19 +24,18 @@ export function EndpointInventory() {
       <PageHead
         title="AI inventory"
         sub="The coding agents on each device, the MCP servers they are configured with, and the plugins and skills that extend them, from each device's latest report. Arguments, environment, headers, paths and skill text are never sent."
-        crumbs={<Link to="/endpoints">Coding agents</Link>}
       />
       <ErrorNote error={view.error} />
       <div className="grid kpis">
-        <Kpi label="MCP servers" value={n(all.length)} plane="action" />
+        <Kpi label="MCP servers" value={n(view.data && all.length)} plane="action" />
         <Kpi label="Devices with servers" value={`${n(view.data?.devices_with_servers)} of ${n(view.data?.devices_reporting)}`} plane="action" />
-        <Kpi label="Differ or drifted" value={n(flagged)} plane="decision" alert={flagged > 0} />
+        <Kpi label="Differ or drifted" value={n(view.data && flagged)} plane="decision" alert={flagged > 0} />
         <Kpi label="Plugins" value={n(view.data?.plugins.length)} plane="action" />
         <Kpi label="Skills" value={n(view.data?.skills.length)} plane="action" />
       </div>
       <Card title="Agents" flush>
         {(view.data?.agents ?? []).length === 0 ? (
-          <Empty title="No agent reported">Devices list their coding agents with each report.</Empty>
+          <Empty of={view} title="No agent reported">Devices list their coding agents with each report.</Empty>
         ) : (
           <div className="table-wrap">
             <table>
@@ -66,7 +64,7 @@ export function EndpointInventory() {
         )}
       </Card>
       <Card
-        title={`Servers (${n(rows.length)})`}
+        title={`Servers (${n(view.data && rows.length)})`}
         actions={
           <div className="row wrap">
             <input aria-label="Search inventory" placeholder="Name, package, host…" value={text} onChange={(e) => setText(e.target.value)} />
@@ -81,7 +79,7 @@ export function EndpointInventory() {
         flush
       >
         {rows.length === 0 ? (
-          <Empty title={all.length ? "No server matches" : "No MCP server reported"}>
+          <Empty of={view} title={all.length ? "No server matches" : "No MCP server reported"}>
             {all.length ? "Change the filters." : "Devices list their agents' MCP servers with each report."}
           </Empty>
         ) : (
@@ -132,7 +130,7 @@ export function EndpointInventory() {
       <div className="grid two">
         <Card title={`Plugins (${n(view.data?.plugins.length)})`} flush>
           {(view.data?.plugins ?? []).length === 0 ? (
-            <Empty title="No plugin installed">Claude Code plugins appear here once devices report them.</Empty>
+            <Empty of={view} title="No plugin installed">Claude Code plugins appear here once devices report them.</Empty>
           ) : (
             <div className="table-wrap">
               <table>
@@ -166,7 +164,7 @@ export function EndpointInventory() {
         </Card>
         <Card title={`Skills (${n(view.data?.skills.length)})`} flush>
           {(view.data?.skills ?? []).length === 0 ? (
-            <Empty title="No skill found">Claude Code and Codex skills appear here once devices report them.</Empty>
+            <Empty of={view} title="No skill found">Claude Code and Codex skills appear here once devices report them.</Empty>
           ) : (
             <div className="table-wrap">
               <table>

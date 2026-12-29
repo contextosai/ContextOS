@@ -4,7 +4,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { ago, n } from "../lib/format";
 import { activityQuery, describe, statusTone, type ActivityPage } from "../lib/endpoints";
-import { Badge, Card, Empty, ErrorNote } from "../components/ui";
+import { Badge, Card, Empty, ErrorNote, PageHead } from "../components/ui";
 
 const STATUSES: [string, string][] = [
   ["", "All activity"],
@@ -74,8 +74,8 @@ export function ActivityStream({ device, initialStatus = "" }: { device?: string
       flush
     >
       <ErrorNote error={query.error} />
-      {events.length === 0 && !query.isFetching ? (
-        <Empty title="Nothing matches">
+      {events.length === 0 && !(query.data && query.isFetching) ? (
+        <Empty of={query} title="Nothing matches">
           {more ? `Searched the ${n(scanned)} most recent entries; load older to keep looking.` : "No activity matches these filters."}
         </Empty>
       ) : (
@@ -119,7 +119,7 @@ export function ActivityStream({ device, initialStatus = "" }: { device?: string
       )}
       <div className="row" style={{ padding: "10px 14px" }}>
         <span className="muted small">
-          {n(events.length)} shown · {n(scanned)} entries read
+          {n(query.data && events.length)} shown · {n(query.data && scanned)} entries read
         </span>
         {more && (
           <button disabled={query.isFetchingNextPage} onClick={() => query.fetchNextPage()}>
@@ -135,14 +135,10 @@ export function EndpointActivity() {
   const [params] = useSearchParams();
   return (
     <div className="stack">
-      <div className="crumbs">
-        <Link to="/endpoints">Coding agents</Link> / Activity
-      </div>
-      <h1>Coding-agent activity</h1>
-      <p className="muted">
-        Sessions, prompts and tool calls across every enrolled device, as each device's signed journal recorded them. Filters run in Tower over the narrowest journal; a search reads at most 5,000
-        entries per page.
-      </p>
+      <PageHead
+        title="Coding-agent activity"
+        sub="Sessions, prompts and tool calls across every enrolled device, as each device's signed journal recorded them. Filters run in Tower over the narrowest journal; a search reads at most 5,000 entries per page."
+      />
       <ActivityStream initialStatus={params.get("status") ?? ""} />
     </div>
   );

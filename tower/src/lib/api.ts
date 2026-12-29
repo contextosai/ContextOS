@@ -59,6 +59,9 @@ export async function api<T>(path: string, options: { method?: string; body?: un
     credentials: "omit",
     cache: "no-store",
     referrerPolicy: "no-referrer",
+  }).catch(() => {
+    // Offline, a dropped VPN or a stopped towerd: each browser words it differently.
+    throw Object.assign(new Error("Tower did not answer. Check your connection."), { code: "unreachable" });
   });
   const text = await response.text();
   let body: unknown;

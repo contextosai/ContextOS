@@ -1,13 +1,12 @@
 import { Link } from "react-router";
 import { enc } from "../lib/api";
-import { ago, n, short, time } from "../lib/format";
+import { ago, n, short, unixTime } from "../lib/format";
 import { REASON, type Change, type Gate, type Impact, type Plan, type RegistrySize } from "../lib/endpointRollouts";
 import { Badge, Card, Copy } from "./ui";
 
 function value(field: string, v: unknown) {
   if (v === null) return <span className="muted">—</span>;
-  if ((field === "issued_at" || field === "valid_until") && typeof v === "number" && v < 8.64e12)
-    return time(new Date(v * 1000).toISOString());
+  if ((field === "issued_at" || field === "valid_until") && typeof v === "number") return unixTime(v);
   return <pre>{JSON.stringify(v, null, 2)}</pre>;
 }
 
@@ -90,7 +89,7 @@ export function GatePanel({ gate, live }: { gate: Gate; live: boolean }) {
                 <div className="mono muted small">{short(d.id)}</div>
               </td>
               <td><Badge tone={d.reason === "ready" ? "ok" : "warn"}>{REASON[d.reason] ?? d.reason}</Badge></td>
-              <td>{d.healthy_since ? time(new Date(d.healthy_since * 1000).toISOString()) : "—"}</td>
+              <td>{unixTime(d.healthy_since)}</td>
               <td>{d.received_at ? ago(d.received_at * 1000) : "—"} {d.sequence !== null && <span className="muted">#{d.sequence}</span>}</td>
             </tr>
           ))}</tbody>

@@ -22,6 +22,9 @@ describe("tokens", () => {
     expect(tokens(4_000_000)).toBe("4M");
     expect(tokens(250_000)).toBe("250k");
   });
+  it("calls a thousand of one unit one of the next", () => {
+    expect([999, 999_499, 999_500, 999_999, 999_499_999, 999_999_999].map(tokens)).toEqual(["999", "999k", "1M", "1M", "999M", "1B"]);
+  });
 });
 
 describe("metering", () => {

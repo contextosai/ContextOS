@@ -39,7 +39,6 @@ export function EndpointFindings() {
       <PageHead
         title="Coding-agent findings"
         sub="Refused, flagged and workaround activity, grouped per device, session and category, with the evidence, a suggested policy change and who decided what."
-        crumbs={<Link to="/endpoints">Coding agents</Link>}
       />
       <ErrorNote error={q.error} />
       {(q.data?.by_category ?? []).length > 0 && (
@@ -109,7 +108,7 @@ export function EndpointFindings() {
         flush
       >
         {rows.length === 0 ? (
-          <Empty title="No findings">Refused, flagged or workaround activity opens one.</Empty>
+          <Empty of={q} title="No findings">Refused, flagged or workaround activity opens one.</Empty>
         ) : (
           <div className="table-wrap">
             <table>

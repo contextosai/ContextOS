@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api, can, enc, session, useMe } from "../lib/api";
 import { ago, n, time } from "../lib/format";
 import { openAction } from "../components/actions";
-import { Badge, Card, Empty, ErrorNote, Kpi, PageHead } from "../components/ui";
+import { Badge, Card, Choice, Empty, ErrorNote, Kpi, PageHead } from "../components/ui";
 
 interface Grant {
   agent: string;
@@ -49,7 +49,8 @@ export function AccessReview() {
   const [days, setDays] = useState(90);
   const [onlyUnused, setOnlyUnused] = useState(true);
   const [exportError, setExportError] = useState<unknown>(null);
-  const { data: r, error } = useQuery({ queryKey: ["access-review", days], queryFn: () => api<Review>(`/api/access-review?days=${days}`) });
+  const review = useQuery({ queryKey: ["access-review", days], queryFn: () => api<Review>(`/api/access-review?days=${days}`) });
+  const { data: r, error } = review;
   const grants = (r?.grants ?? []).filter((g) => !onlyUnused || g.status !== "used");
 
   return (
@@ -84,13 +85,7 @@ export function AccessReview() {
       />
       <ErrorNote error={error ?? exportError} />
       <div className="row wrap">
-        <div className="seg">
-          {[30, 90, 180].map((d) => (
-            <button key={d} className={days === d ? "on" : ""} onClick={() => setDays(d)}>
-              {d} days
-            </button>
-          ))}
-        </div>
+        <Choice label="Period" options={[30, 90, 180].map((d) => [d, `${d} days`])} value={days} onChange={setDays} />
         <label className="small">
           <input type="checkbox" checked={onlyUnused} onChange={(e) => setOnlyUnused(e.target.checked)} /> Unused grants only
         </label>
@@ -104,7 +99,7 @@ export function AccessReview() {
       )}
       <Card title="Grants" flush>
         {grants.length === 0 ? (
-          <Empty title={onlyUnused ? "Every grant was used in the window" : "No grants"} />
+          <Empty of={review} title={onlyUnused ? "Every grant was used in the window" : "No grants"} />
         ) : (
           <div className="table-wrap">
             <table>
@@ -150,7 +145,7 @@ export function AccessReview() {
               ))}
             </ul>
           ) : (
-            <Empty title="None" />
+            <Empty of={review} title="None" />
           )}
         </Card>
         <Card title="Dormant agents">
@@ -166,7 +161,7 @@ export function AccessReview() {
               ))}
             </ul>
           ) : (
-            <Empty title="None" />
+            <Empty of={review} title="None" />
           )}
         </Card>
         <Card title="Expiring soon">
@@ -184,7 +179,7 @@ export function AccessReview() {
               ))}
             </ul>
           ) : (
-            <Empty title="Nothing within 30 days" />
+            <Empty of={review} title="Nothing within 30 days" />
           )}
         </Card>
       </div>

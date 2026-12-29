@@ -1,22 +1,17 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, can, download, enc, useMe } from "../lib/api";
+import { ACTIVE, howMany, STATUSES, worstFirst, type CaseRow, type CaseStatus } from "../lib/cases";
 import { ago } from "../lib/format";
 import { openAction } from "../components/actions";
-import { Badge, Card, Empty, ErrorNote, PageHead } from "../components/ui";
+import { Badge, Card, Choice, Empty, ErrorNote, PageHead, type Read } from "../components/ui";
 
-const STATUSES = ["open", "investigating", "contained", "resolved", "closed"] as const;
+type Tab = CaseStatus | "active";
+const TABS: Tab[] = ["active", ...STATUSES];
+const statuses = (tab: Tab) => (tab === "active" ? ACTIVE : [tab]);
 
-interface CaseRow {
-  id: string;
-  title: string;
-  severity: string;
-  status: string;
-  owner: string;
-  opened_at: string;
-  summary: string;
-  links: { kind: string; ref: string; source?: string }[];
-  timeline?: { at: string; by: string; kind: string; text: string }[];
+function useCases(status: CaseStatus) {
+  return useQuery({ queryKey: ["cases", status], queryFn: () => api<{ cases: CaseRow[] }>(`/api/cases?status=${status}`), refetchInterval: 30_000 });
 }
 
 function exportMarkdown(id: string) {
@@ -25,10 +20,21 @@ function exportMarkdown(id: string) {
 
 export function Cases() {
   const { data: me } = useMe();
-  const [status, setStatus] = useState<string>("open");
+  const [tab, setTab] = useState<Tab>("active");
   const [selected, setSelected] = useState<string | null>(null);
   const [exportError, setExportError] = useState<unknown>(null);
-  const list = useQuery({ queryKey: ["cases", status], queryFn: () => api<{ cases: CaseRow[] }>(`/api/cases?status=${status}`) });
+  const lists = {
+    open: useCases("open"),
+    investigating: useCases("investigating"),
+    contained: useCases("contained"),
+    resolved: useCases("resolved"),
+    closed: useCases("closed"),
+  };
+  const shown = statuses(tab).map((s) => lists[s]);
+  const rows = worstFirst(shown.flatMap((l) => l.data?.cases ?? []));
+  const failed = shown.find((l) => l.error);
+  // Until every list in the tab has arrived, the tab is not known to be empty.
+  const of: Read = shown.find((l) => l.data === undefined && l.error) ?? shown.find((l) => l.data === undefined) ?? failed ?? shown[0]!;
   const one = useQuery({ queryKey: ["case", selected], queryFn: () => api<CaseRow>(`/api/cases/${enc(selected ?? "")}`), enabled: Boolean(selected) });
   const acting = can(me, "operator") || can(me, "risk");
   const actorRole = can(me, "operator") ? "operator" : "risk";
@@ -67,22 +73,16 @@ export function Cases() {
           </button>
         }
       />
-      <ErrorNote error={list.error ?? one.error ?? exportError} />
-      <div className="seg">
-        {STATUSES.map((s) => (
-          <button key={s} className={status === s ? "on" : ""} onClick={() => setStatus(s)}>
-            {s}
-          </button>
-        ))}
-      </div>
+      <ErrorNote error={failed?.error ?? one.error ?? exportError} />
+      <Choice label="Status" options={TABS.map((t) => [t, `${t} · ${howMany(statuses(t).map((s) => lists[s].data?.cases))}`])} value={tab} onChange={setTab} />
       <div className="grid two">
         <Card title="Cases" flush>
-          {(list.data?.cases ?? []).length === 0 ? (
-            <Empty title={`No ${status} cases`} />
+          {rows.length === 0 ? (
+            <Empty of={of} title={`No ${tab} cases`} />
           ) : (
             <table>
               <tbody>
-                {list.data?.cases.map((r) => (
+                {rows.map((r) => (
                   <tr key={r.id} className="link" onClick={() => setSelected(r.id)}>
                     <td>
                       <Badge tone={r.severity === "critical" || r.severity === "high" ? "bad" : "warn"}>{r.severity}</Badge>
@@ -93,6 +93,7 @@ export function Cases() {
                       </button>
                     </td>
                     <td className="small faint">
+                      {tab === "active" && `${r.status} · `}
                       {r.owner} · {ago(r.opened_at)}
                     </td>
                   </tr>
@@ -165,7 +166,7 @@ export function Cases() {
           }
         >
           {!c ? (
-            <Empty title="Pick a case on the left" />
+            <Empty of={selected ? one : undefined} title="Pick a case on the left" />
           ) : (
             <div className="stack tight">
               <span className="small">

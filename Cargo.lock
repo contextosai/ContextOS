@@ -3664,6 +3664,7 @@ dependencies = [
  "contextos-store",
  "contextosd",
  "ed25519-dalek",
+ "flate2",
  "hex",
  "jsonwebtoken",
  "lettre",
