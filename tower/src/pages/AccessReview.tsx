@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { api, can, enc, session, useMe } from "../lib/api";
+import { api, can, enc, reach, session, useMe } from "../lib/api";
 import { ago, n, time } from "../lib/format";
 import { openAction } from "../components/actions";
 import { Badge, Card, Choice, Empty, ErrorNote, Kpi, PageHead } from "../components/ui";
@@ -29,7 +29,7 @@ interface Review {
 
 async function downloadCsv(days: number) {
   const token = session.token();
-  const response = await fetch(`/api/access-review?days=${days}&format=csv`, {
+  const response = await reach(`/api/access-review?days=${days}&format=csv`, {
     headers: token ? { authorization: `Bearer ${token}` } : {},
     credentials: "omit",
     cache: "no-store",

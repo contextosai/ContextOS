@@ -21,8 +21,9 @@ minor versions may break APIs and every break is listed.
   and each status shows how many it holds. It opened on "open", which hid a critical case
   already under investigation.
 - Tower: "Needs attention" on Overview leads with the agents most at risk instead of the
-  alphabet. Within a severity, every agent's first finding comes before any agent's
-  second; `top_findings` in `GET /api/posture` has the same order.
+  alphabet. Within a severity, every agent's and every runtime's first finding comes
+  before any second, runtimes first; `top_findings` in `GET /api/posture` has the same
+  order.
 - Tower: the Approvals page names approvers who gave most of their approvals within ten
   seconds, once five of them have a known decision time. Decision times are one small
   chart, and decisions refused as too fast or without a step-up are one column, so the
@@ -47,7 +48,7 @@ minor versions may break APIs and every break is listed.
   warning, while the browser was offline or `towerd` did not answer. A list that was empty
   and can no longer be read says how old that is.
 - Tower: a change made while the browser is offline is refused at once, and never sent
-  later on its own.
+  later on its own. Downloads that cannot reach Tower say so in the same words.
 - Tower: the Journal says how many entries it shows, loads older ones, and names those
   that are only in the archive. It ended after the newest 200 without a word.
 - Tower: a time that no calendar has, in one device's report, no longer replaces the page
