@@ -11,6 +11,7 @@
 //! adaptive thinking (the model's default), explicit effort, server-side refusal
 //! fallback (`fallbacks: "default"`), structured outputs for drafts, strict tools.
 
+pub mod investigate;
 pub mod jobs;
 
 use std::collections::VecDeque;

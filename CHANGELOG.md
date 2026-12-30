@@ -24,6 +24,10 @@ minor versions may break APIs and every break is listed.
   `ctx import-policy` compiles. Each rule quotes its source behind a `REVIEW:` marker, numbers and
   quotes are checked against the text, a second reading looks for differences, and what was not
   translated is listed. The importer refuses a table while a marker is left.
+- Tower investigates an incident case (`POST /api/cases/{id}/investigate`): the model follows
+  the case's evidence with read-only tools and reports a timeline, possible causes with evidence
+  for and against, what is not known, and the narrowest switch-off that would stop it. Tower
+  checks every cited item and counts what each switch-off stops; a person decides.
 - Coding-agent endpoint: `[evaluator] read_code = true` asks the evaluator about every command
   that runs code and gives it the text of the script and build files the command starts, so
   `bash lint.sh` is judged by what it does. Off by default: it sends source code to the
@@ -58,6 +62,9 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- Tower: an anomaly brief could suggest revoking an agent by Tower's `tenant/id` key. Runtimes
+  match the agent id alone, so confirming it reported success and stopped nothing. Tower now
+  gives the exact id, and offers no button for what is not in the inventory.
 - `ctx import-policy`: an imported allow rule no longer matches a request that lacks a fact it
   compares. "Allow up to 100" allowed a request without an amount, and `!R.attr.sanctioned` one
   that did not say. Text where a number belongs does not match either. **Import again and

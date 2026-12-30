@@ -371,6 +371,8 @@ async fn the_remaining_views_are_limited_to_the_callers_sources() {
             .0,
         404
     );
+    let investigate = format!("{theirs}/investigate");
+    assert_eq!(call(&base, "POST", &investigate, "eu-risk", None).await.0, 404);
     let (_, all_cases) = call(&base, "GET", "/api/cases", "ciso", None).await;
     assert_eq!(all_cases["cases"].as_array().unwrap().len(), 2);
 }

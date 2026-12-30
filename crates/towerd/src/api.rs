@@ -38,6 +38,7 @@
 //! | `POST /api/guardrails/draft` | risk | draft a guardrail from an intent |
 //! | `POST /api/agents/{key}/assess` | risk or owner | draft an intake review |
 //! | `POST /api/anomalies/brief` | operator or risk | brief an anomaly |
+//! | `POST /api/cases/{id}/investigate` | operator or risk | investigate an incident case |
 //! | `POST /api/runs/{source}/{run}/explain` | viewer | explain a run |
 //! | `GET /api/journal`, `GET /api/journal/keys` | viewer / public | Tower's signed journal |
 
@@ -45,6 +46,7 @@ mod decisions;
 mod guardrails;
 mod intelligence;
 pub(crate) mod inventory;
+mod investigate;
 
 pub(crate) use decisions::{apply_revocation, revocation_targets};
 pub(crate) use intelligence::{journal_use, model};
@@ -347,6 +349,7 @@ where
         .route("/api/fleet/revoke", post(decisions::revoke::<S, L>))
         .route("/api/fleet/restore", post(decisions::restore::<S, L>))
         .route("/api/ask", post(intelligence::ask::<S, L>))
+        .route("/api/cases/{id}/investigate", post(investigate::investigate::<S, L>))
         .route("/api/journal", get(journal::<S, L>))
         .route("/api/journal/keys", get(journal_keys::<S, L>))
         .route_layer(axum::middleware::from_fn_with_state(

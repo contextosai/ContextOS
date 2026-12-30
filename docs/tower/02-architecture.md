@@ -99,8 +99,9 @@ flowchart TB
     records["records.rs<br/>Records::change() · note() · Declaration"]
     intelmod["intel/mod.rs<br/>Model · Anthropic · Scripted · checked()"]
     jobs["intel/jobs.rs<br/>ask() · draft_guardrail() · assess_agent() · brief_anomaly() · explain_run()"]
+    investigate["intel/investigate.rs<br/>investigate() · verify()"]
     api["api.rs<br/>routes · callers · snapshot()"]
-    handlers["api/<br/>inventory · decisions · guardrails · intelligence (Host)"]
+    handlers["api/<br/>inventory · decisions · guardrails · intelligence (Host) · investigate"]
     editor["ops/policy_studio/<br/>preview · assist · endpoint policy validation"]
     console["console.rs<br/>Console::load() · routes()"]
 

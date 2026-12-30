@@ -41,11 +41,31 @@ pub(crate) async fn journal_use<S: DocumentStore, L: AppendLog>(
 
 /// The analyst's read-only tools, answered from one snapshot, limited to what the
 /// caller may see.
-struct Host<'a, S, L> {
-    tower: &'a Tower<S, L>,
-    snap: Snapshot,
-    runs: Vec<Value>,
-    visible: Visible,
+pub(super) struct Host<'a, S, L> {
+    pub(super) tower: &'a Tower<S, L>,
+    pub(super) snap: Snapshot,
+    pub(super) runs: Vec<Value>,
+    pub(super) visible: Visible,
+}
+
+impl<'a, S: DocumentStore, L: AppendLog> Host<'a, S, L> {
+    pub(super) async fn new(tower: &'a Tower<S, L>, c: &Caller) -> Result<Self, ApiError> {
+        let (snap, visible) = tenant_scope::snapshot(tower, c).await?;
+        let recent = RunQuery {
+            agent: None,
+            status: None,
+            capability: None,
+            refused: None,
+            limit: Some(500),
+        };
+        let runs = run_rows(&*tower.fleet.read().await, &recent, &visible);
+        Ok(Self {
+            tower,
+            snap,
+            runs,
+            visible,
+        })
+    }
 }
 
 impl<S, L> Host<'_, S, L> {
@@ -186,24 +206,7 @@ pub(super) async fn ask<S: DocumentStore + 'static, L: AppendLog + 'static>(
         return Err(ApiError::bad("a question of up to 4000 characters is required"));
     }
     let m = model(&t)?;
-    let (snap, visible) = tenant_scope::snapshot(&t, &c).await?;
-    let runs = run_rows(
-        &*t.fleet.read().await,
-        &RunQuery {
-            agent: None,
-            status: None,
-            capability: None,
-            refused: None,
-            limit: Some(500),
-        },
-        &visible,
-    );
-    let host = Host {
-        tower: &t,
-        snap,
-        runs,
-        visible,
-    };
+    let host = Host::new(&*t, &c).await?;
     let out = jobs::ask(m, &host, &request.question, t.config.intelligence.max_turns).await?;
     journal_use(&t, &c, "ask", &request.question, &out).await?;
     ok(out)
@@ -269,7 +272,20 @@ pub(super) async fn brief<S: DocumentStore, L: AppendLog>(
         },
         &visible,
     );
-    let out = jobs::brief_anomaly(m, &json!(anomaly), &governance::facts(view), &json!(runs)).await?;
+    let mut out = jobs::brief_anomaly(m, &json!(anomaly), &governance::facts(view), &json!(runs)).await?;
+    for option in out["brief"]["options"].as_array_mut().into_iter().flatten() {
+        let kind = match option["action"].as_str() {
+            Some("revoke_agent") => "agent",
+            Some("revoke_capability") => "capability",
+            _ => continue,
+        };
+        let target = option["target"].as_str().unwrap_or_default();
+        let found = super::investigate::switch_off(&snap.views, kind, target).map(|(exact, _)| exact);
+        option["exists"] = json!(found.is_some());
+        if let Some(exact) = found {
+            option["target"] = json!(exact);
+        }
+    }
     journal_use(
         &t,
         &c,
