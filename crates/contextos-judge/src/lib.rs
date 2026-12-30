@@ -15,6 +15,8 @@
 //!   answers neutrally, so it can be measured before it counts.
 //! - What people decided about the actions it judged can be learned from ([`learn`]): it
 //!   measures the judge, and gives it precedents. Both are opt-in.
+//! - Before a tool is admitted, it suggests the risk values of its manifest to the person
+//!   who reviews it ([`rate`]).
 
 pub mod cases;
 pub mod config;
@@ -24,4 +26,5 @@ pub mod learn;
 pub mod model;
 pub mod precedents;
 pub mod prompts;
+pub mod rate;
 pub mod service;

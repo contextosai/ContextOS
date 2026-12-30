@@ -176,17 +176,54 @@ person who approves carelessly teaches it carelessly, so read the file before yo
 Approvals only cover what a rule or the judge asked about. To find what it misses among calls
 that nobody was asked about, label some of those too: each line in `records` names its case.
 
+## Rate a tool before you admit it
+
+A tool needs a reviewed manifest before an agent can call it, and `ctx init-tool` leaves every
+decision in it to you. `rate` reads such drafts and suggests the risk values:
+
+```sh
+ctx init-tool --mcp tools.json --tool issue_refund --adapter adp_payments > drafts/issue_refund.json
+contextos-judge rate --config judge.toml --manifest drafts/*.json --out suggested
+```
+
+Each suggestion is put into the field's `REVIEW:` string, for example
+`"REVIEW: suggested irreversible; read_only | reversible | …"`. The runtimes refuse the manifest
+until you have replaced every one of these, so a suggestion never takes effect by itself. You
+get one for `effect`, `reversibility`, `data_scope`, `approval_mode`, the resource, destination
+and amount pointers, `sends_data` and `risk_tier`. The purpose, the authority, the recovery
+strategy and the text agents read stay open: they depend on your organization, not on the tool.
+
+The model reads what the tool's server says about it, and a server can lie. Fixed rules check
+each answer. They can only raise it, and the report lists what they changed under `rules`:
+
+- a name such as `delete_…`, a `destructiveHint` or an HTTP `DELETE` is never a read, and a
+  tool that claims to be one all the same is `high`;
+- what has an effect and no stated way to undo it is irreversible;
+- money, what cannot be undone, restricted data sent out, any concern, and doubt are `high`;
+- a pointer must name an argument the tool has, of the right type, or it is left out.
+
+Look at `concerns` first: `steering_text` (the description tries to influence an AI),
+`contradiction`, `open_ended` (an argument takes a command, a query or an address) and
+`unclear_effect`.
+
+**Measure it on what you already reviewed.** Give `rate` your finished manifests. It does not
+show the model what you decided and changes nothing. The report counts the values that are the
+same and lists the others under `differs_from_person`: `lower` is where the model would have
+misled you, `higher` is a review worth a second look.
+
 ## What leaves your network
 
 The model sees the action with its arguments, or the text of the tool output. Known key
 formats, and assignments such as `password = …`, are replaced first; personal data is not. Use
 the judge only where your policy allows that, or set `base_url` to a gateway of your own that
 speaks the Messages API. With precedents it also sees those earlier actions, and the reasons
-people gave. Records hold digests, codes, timing and token counts.
+people gave. `rate` sends the tool's name, description and schemas. Records hold digests, codes, timing and token counts.
 
 ## Limits
 
 - It reads at most 256 KiB at once. More is an error, not a partial verdict.
+- `rate` knows only what the tool's server says. What a tool really does can differ, and it
+  does not see how two harmless tools combine.
 - Its records are a plain file, not part of the signed audit chain. The runtimes audit
   what they act on (`action_monitored`, `result_screened`).
 - Code is followed by file name. An imported module, a name put together at run time and a

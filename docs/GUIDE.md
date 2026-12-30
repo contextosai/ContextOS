@@ -1735,6 +1735,10 @@ tool with no `amount` or `resource_pointers`, a tool named like a destructive ca
 `destructive`, and an effectful, non-repeatable tool with no `intent` key. contextosd
 logs the first two at startup.
 
+With many tools to review, [`contextos-judge rate`](JUDGE.md#rate-a-tool-before-you-admit-it)
+puts a model's suggestion for the risk values into the `REVIEW:` strings. You still decide
+each one.
+
 For a REST API with an OpenAPI 3 document (JSON), draft one operation by its
 `operationId`:
 

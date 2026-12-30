@@ -17,6 +17,7 @@ contextos-adapters.workspace = true
 contextos-audit.workspace = true
 contextos-contract.workspace = true
 contextos-endpoint.workspace = true
+contextos-gateway.workspace = true
 contextos-kernel.workspace = true
 async-trait.workspace = true
 axum.workspace = true

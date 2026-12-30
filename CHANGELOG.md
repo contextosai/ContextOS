@@ -16,6 +16,10 @@ minor versions may break APIs and every break is listed.
   into labelled cases: they measure the judge on your own traffic and, once a person has read
   them, are shown to it as precedents (`[learning]`). Quick approvals are not learned from,
   audit chains and journals are verified first, and nothing is kept unless you turn it on.
+- `contextos-judge rate` suggests the risk values of a tool's manifest inside the `REVIEW:`
+  strings `ctx init-tool` leaves, so a person still decides each one. Fixed rules check what the
+  model says and can only raise it. On manifests already reviewed it lists where it and the
+  person differ.
 - Coding-agent endpoint: `[evaluator] read_code = true` asks the evaluator about every command
   that runs code and gives it the text of the script and build files the command starts, so
   `bash lint.sh` is judged by what it does. Off by default: it sends source code to the
