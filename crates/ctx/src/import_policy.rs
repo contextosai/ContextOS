@@ -83,7 +83,7 @@ struct OpaCondition {
     value: Value,
 }
 
-fn parse_opa(raw: Value) -> Result<(String, Vec<ImportedRule>), String> {
+pub(crate) fn parse_opa(raw: Value) -> Result<(String, Vec<ImportedRule>), String> {
     let table: OpaDecisionTable = serde_json::from_value(raw).map_err(|e| {
         format!(
             "unsupported OPA decision-table schema (expected JSON with package, rules[], and \

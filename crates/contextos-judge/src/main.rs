@@ -11,6 +11,7 @@ use contextos_judge::config::Config;
 use contextos_judge::eval::{self, Kind};
 use contextos_judge::judge::Judge;
 use contextos_judge::learn::{self, Decisions, Said};
+use contextos_judge::measure;
 use contextos_judge::model::Anthropic;
 use contextos_judge::policy;
 use contextos_judge::precedents::Precedents;
@@ -33,14 +34,22 @@ enum Command {
         #[arg(long)]
         config: PathBuf,
     },
-    /// Measure the judges on labelled cases. Calls the model, which costs money.
+    /// Measure the judges, `rate` and `policy` against what people decided. Calls the
+    /// model, which costs money.
     Eval {
         #[arg(long)]
         config: PathBuf,
+        /// Labelled actions and results, for the judges.
+        #[arg(long, required_unless_present_any = ["tools", "policies"])]
+        cases: Option<PathBuf>,
+        /// Tools a person has classified, for `rate`.
         #[arg(long)]
-        cases: PathBuf,
+        tools: Option<PathBuf>,
+        /// Policies with requests a person has decided, for `policy`.
+        #[arg(long)]
+        policies: Option<PathBuf>,
         /// Write `action.json` and `screening.json` here, for `ctx calibrate`.
-        #[arg(long)]
+        #[arg(long, requires = "cases")]
         labels: Option<PathBuf>,
     },
     /// Say what should have happened to a case: a wrong verdict, or one nobody decided.
@@ -247,6 +256,13 @@ async fn draft_policy(
     Ok(())
 }
 
+fn measured<T: serde::de::DeserializeOwned + measure::Case>(path: Option<&Path>) -> Result<Vec<T>, String> {
+    path.map_or_else(
+        || Ok(Vec::new()),
+        |p| measure::read(&read(p)?).map_err(|e| format!("{}: {e}", p.display())),
+    )
+}
+
 /// The judge for work nobody waits for: a long answer takes longer than a verdict may.
 fn patient(config: &Path) -> Result<Judge, String> {
     let mut config = Config::parse(&read(config)?)?;
@@ -285,9 +301,33 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .await
                 .map_err(|e| e.to_string())
         }
-        Command::Eval { config, cases, labels } => {
-            let config = Config::parse(&read(&config)?)?;
-            let cases = eval::cases(&read(&cases)?)?;
+        Command::Eval {
+            config: path,
+            cases,
+            tools,
+            policies,
+            labels,
+        } => {
+            // Every file is read before the first question is paid for.
+            let config = Config::parse(&read(&path)?)?;
+            let cases = cases.map(|p| eval::cases(&read(&p)?)).transpose()?.unwrap_or_default();
+            let tools: Vec<measure::ToolCase> = measured(tools.as_deref())?;
+            let policies: Vec<measure::PolicyCase> = measured(policies.as_deref())?;
+            if !tools.is_empty() || !policies.is_empty() {
+                let judge = Arc::new(patient(&path)?);
+                for report in [
+                    measure::tools(&judge, tools).await,
+                    measure::policies(&judge, policies).await,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+                }
+            }
+            if cases.is_empty() {
+                return Ok(());
+            }
             let judge = Arc::new(judge(&config)?);
             for (kind, name) in [(Kind::Action, "action"), (Kind::Screening, "screening")] {
                 let report = eval::run(&judge, kind, &cases).await;

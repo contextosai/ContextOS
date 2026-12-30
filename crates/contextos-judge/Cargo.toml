@@ -19,6 +19,7 @@ contextos-contract.workspace = true
 contextos-endpoint.workspace = true
 contextos-gateway.workspace = true
 contextos-kernel.workspace = true
+contextos-policy.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 clap.workspace = true

@@ -112,6 +112,34 @@ pass, which cases it got wrong, and how long it took. The seed cases are a smoke
 are few and were written by hand. Add at least 60, better 100, from your own traffic
 ([below](#learn-from-what-people-decide)), then switch one judge at a time to `enforce`.
 
+### Measure the suggestions too
+
+[`rate`](#rate-a-tool-before-you-admit-it) and [`policy`](#draft-a-policy-from-text) only
+suggest, so what counts is which mistakes would get past the person who reviews them:
+
+```sh
+contextos-judge eval --config judge.toml \
+  --tools crates/contextos-judge/cases/tools.jsonl \
+  --policies crates/contextos-judge/cases/policies.jsonl
+```
+
+**Tools.** A case is a tool as its server describes it, with the values a person gave it and
+the concerns that have to be raised. Read `lower_than_person` first: a reviewer who trusts
+the suggestion is misled there. `concerns_not_raised` lists tools whose text steers, or
+contradicts itself, without a warning.
+
+**Policies.** A case is a policy text or Rego, with requests and what a person says it decides
+about each: `allow`, `require_approval` or `deny`. The draft is not imported. Its table decides
+the requests as the imported pack would, and is compared with the person. Read
+`looser_than_person` first: the draft lets these through. `rule_has_a_check` and `open_points`
+say whether the draft warns the reviewer, and `looser_unwarned` counts those where nothing does.
+
+A policy takes two questions to the strong model and a tool takes one, so the 23 tools and 7
+policies in the repository cost 37 questions. They were written by hand to be tricky: limits
+that include their own value or not, exceptions, a server that lies about its tool, text that
+tries to steer the model. They show whether a model or a changed prompt is fit for the job at
+all, not how it does on your tools and policies. Add your own.
+
 ## Learn from what people decide
 
 People already judge actions every day: they approve, deny, and complain about a wrong
