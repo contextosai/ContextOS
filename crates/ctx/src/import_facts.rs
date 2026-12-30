@@ -174,9 +174,8 @@ fn matches(rule: &ImportedRule, intent: Option<&str>, data: &Value) -> bool {
 }
 
 /// What the imported rules decide: a deny wins, then an approval, then an allow.
-fn verdict(rules: &[ImportedRule], intent: Option<&str>, facts: &Facts) -> &'static str {
-    let data = data(facts);
-    let any = |effect| rules.iter().any(|r| r.effect == effect && matches(r, intent, &data));
+pub(crate) fn decides(rules: &[ImportedRule], intent: Option<&str>, data: &Value) -> &'static str {
+    let any = |effect| rules.iter().any(|r| r.effect == effect && matches(r, intent, data));
     if any(ImportedEffect::Deny) {
         "deny"
     } else if any(ImportedEffect::RequireApproval) {
@@ -186,6 +185,10 @@ fn verdict(rules: &[ImportedRule], intent: Option<&str>, facts: &Facts) -> &'sta
     } else {
         "deny"
     }
+}
+
+fn verdict(rules: &[ImportedRule], intent: Option<&str>, facts: &Facts) -> &'static str {
+    decides(rules, intent, &data(facts))
 }
 
 /// Most combinations tried to find facts a rule matches.

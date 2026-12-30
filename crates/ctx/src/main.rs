@@ -28,6 +28,8 @@ mod evidence_pack;
 mod flow_presets;
 mod import_cerbos;
 mod import_facts;
+#[cfg(test)]
+mod import_parity;
 mod import_policy;
 mod incident;
 mod init_tool;

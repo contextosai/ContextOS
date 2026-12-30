@@ -24,6 +24,9 @@ minor versions may break APIs and every break is listed.
   `ctx import-policy` compiles. Each rule quotes its source behind a `REVIEW:` marker, numbers and
   quotes are checked against the text, a second reading looks for differences, and what was not
   translated is listed. The importer refuses a table while a marker is left.
+- `contextos-judge eval` also measures `rate` (`--tools`) and `policy` (`--policies`) against
+  what people decided. It names each tool rated below the person's values and each request a
+  drafted policy would let through, and says whether the draft warned about it.
 - Tower investigates an incident case (`POST /api/cases/{id}/investigate`): the model follows
   the case's evidence with read-only tools and reports a timeline, possible causes with evidence
   for and against, what is not known, and the narrowest switch-off that would stop it. Tower

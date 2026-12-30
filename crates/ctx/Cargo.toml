@@ -29,5 +29,6 @@ towerd = { path = "../towerd" }
 workspace = true
 
 [dev-dependencies]
+contextos-judge = { path = "../contextos-judge" }
 contextos-store.workspace = true
 tokio.workspace = true
