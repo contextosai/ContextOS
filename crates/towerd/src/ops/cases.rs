@@ -182,7 +182,7 @@ async fn one<S: DocumentStore, L: AppendLog>(
 }
 
 /// Case `id`, if the caller may see it; otherwise "not found".
-async fn visible_case<S: DocumentStore, L: AppendLog>(
+pub(crate) async fn visible_case<S: DocumentStore, L: AppendLog>(
     t: &crate::Tower<S, L>,
     c: &crate::api::Caller,
     id: &str,

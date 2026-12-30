@@ -260,6 +260,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("POST", "/api/cases/{id}/links"),
     ("POST", "/api/cases/{id}/status"),
     ("POST", "/api/cases/{id}/report"),
+    ("POST", "/api/cases/{id}/investigate"),
 ];
 
 /// Why the routes a limited caller may not use stay the organisation's, by path prefix.

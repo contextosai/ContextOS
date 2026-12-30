@@ -17,8 +17,8 @@ t() { curl -s -H "authorization: Bearer $KEY" -H 'content-type: application/json
 |---|---|
 | `viewer` | Read everything; ask; explain runs |
 | `owner` | Viewer, plus declare agents of their `teams`, request waivers, draft intake reviews |
-| `risk` | Viewer, plus declare any agent, review agents, create, activate and retire guardrails, decide waivers, draft guardrails and reviews, brief anomalies |
-| `operator` | Viewer, plus endpoint policy drafting and release operations, the fleet kill switch, restore requests and independent approvals, and anomaly briefs |
+| `risk` | Viewer, plus declare any agent, review agents, create, activate and retire guardrails, decide waivers, draft guardrails and reviews, brief anomalies, investigate cases |
+| `operator` | Viewer, plus endpoint policy drafting and release operations, the fleet kill switch, restore requests and independent approvals, anomaly briefs and case investigations |
 | `admin` | Everything |
 
 Every authenticated caller is a viewer. Separation of duties is enforced regardless of
@@ -1030,6 +1030,7 @@ bundle is the assigned one.
 | `POST /api/endpoints/policy-drafts/assist` | `{"text": "…", "intent": "…"}` | [Validated candidate, historical counts and proposal](#endpoint-draft-preview-and-assistance) |
 | `POST /api/agents/{key}/assess` | | `review` (see [§5.5](05-intelligence.md#55-structured-outputs-of-the-other-jobs)), `usage`, `model` |
 | `POST /api/anomalies/brief` | `{"agent": "…", "metric": "refused"}` | `brief`, `usage`, `model` |
+| `POST /api/cases/{id}/investigate` | | `investigation` (see [the case investigator](05-intelligence.md#the-case-investigator)), `steps`, `unverified_sources`, `usage`, `model` |
 | `POST /api/runs/{source}/{run}/explain` | | `explanation`, `usage`, `model` |
 
 Each journals `intelligence_used`.

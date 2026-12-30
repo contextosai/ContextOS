@@ -1,7 +1,8 @@
 # 5. Intelligence
 
 Tower uses Claude to answer questions about the fleet, propose endpoint policy
-changes, draft guardrails and intake reviews, brief anomalies and explain runs.
+changes, draft guardrails and intake reviews, brief anomalies, investigate incident
+cases and explain runs.
 People save and deploy changes through role-checked APIs.
 
 Intelligence is optional. With `[intelligence] provider = "off"` (the default) every
@@ -21,6 +22,7 @@ flowchart LR
         EP["Propose endpoint policy changes"]
         AR["Draft intake review"]
         BR["Brief anomaly"]
+        IN["Investigate case"]
         EX["Explain run"]
     end
     subgraph Decide["People decide"]
@@ -40,6 +42,7 @@ flowchart LR
 | Draft guardrail | `POST /api/guardrails/draft` | risk | Intent and facts guide | Rule, title, severity, remediation and rationale | Tower evaluates the rule locally on the inventory. A different reviewer activates it |
 | Intake review | `POST /api/agents/{key}/assess` | owner or risk | Agent facts and findings | Structured review draft with recommendation | Labelled AI; Tower's profile and findings stay authoritative; recording a review is a separate risk-role call |
 | Brief anomaly | `POST /api/anomalies/brief` | operator or risk | Anomaly, facts, recent runs | What happened, causes, blast radius, options | Options are buttons that open the normal kill-switch dialog, which needs a typed confirmation |
+| Investigate case | `POST /api/cases/{id}/investigate` | operator or risk | The case; read-only tool results; evidence bundles of the runs it opens | Timeline, causes with evidence for and against, what is not known, switch-offs, next checks | Every cited item is checked; Tower counts what each switch-off stops; a person confirms it in the normal kill-switch dialog. See [the investigator](#the-case-investigator) |
 | Explain run | `POST /api/runs/{source}/{run}/explain` | viewer | Run summary and evidence bundle | Plain-language explanation | Evidence access journalled before the call |
 
 ## 5.2 The `Model` trait
@@ -233,6 +236,44 @@ never override.
 }
 ```
 
+Tower resolves the target of each `revoke_*` option to the exact id a runtime matches and
+adds `exists`; an option that names nothing in the inventory has no button.
+
+### The case investigator
+
+`POST /api/cases/{id}/investigate` starts from a case and its links and follows the
+evidence with the tools of Ask Tower, plus `get_run`, which reads one run's signed
+evidence bundle. It may use twice `max_turns` model calls and read 12 bundles. Every
+bundle read is journalled as `evidence_accessed`, and one over 96 KiB is left for a
+person to open. It ends by calling `conclude` with its report:
+
+```json
+{
+  "summary": "…",
+  "timeline": [{"at": "…", "what": "…", "evidence": ["run:eu-support/r1"]}],
+  "causes": [{"cause": "…", "likelihood": "likely | possible | unlikely",
+    "for": [{"what": "…", "evidence": ["change:eu-support/812"]}], "against": []}],
+  "unknown": ["…"],
+  "containment": [{"kind": "agent | capability", "target": "…", "why": "…"}],
+  "next_checks": ["…"]
+}
+```
+
+Tower then checks the report without a model:
+
+- Each evidence id becomes `{kind, id, exists}`. It exists only if Tower has the item
+  **and** the model was shown it in this investigation.
+- A cause with no confirmed evidence for it gets `supported: false`, and is `possible` at
+  most.
+- Each switch-off gets the exact id a runtime matches and an `impact`: how many agents it
+  stops, how many of them used the capability, where it is already off, and `limited` when
+  the caller sees only some sources. The list is ordered by that count, the narrowest first.
+- `unverified_sources` lists the runtimes whose audit chain is broken.
+
+The checks show that evidence exists, not that it means what the report says. Read the
+cited runs before you act. Nothing is saved: a person can add the report to the case as a
+note under their own name. A closed case is refused.
+
 ## 5.6 The journal entry for every use
 
 ```json
@@ -265,7 +306,8 @@ against a real runtime with a scripted model and checks the journal entry.
 
 ## 5.8 Cost and tuning
 
-- Ask Tower takes 2 to 4 model calls for most questions; drafts and briefs take one.
+- Ask Tower takes 2 to 4 model calls for most questions; drafts and briefs take one. An
+  investigation can take up to twice `max_turns`, and evidence bundles make its requests large.
 - `effort` defaults to `high`. Lower it to `medium` in `[intelligence]` for cheaper
   answers once you have measured quality on your own questions; drafting guardrails and
   intake reviews benefit most from high effort.
@@ -279,6 +321,8 @@ against a real runtime with a scripted model and checks the journal entry.
 | Prompt injection through agent data (pack text, refusal reasons, run evidence) | Tools return data only; results are wrapped as data; the model has no tool that changes anything |
 | Invented agent, finding or run ids | Citations checked against the snapshot; unverified ones flagged |
 | Invented fact fields in a guardrail | `reads_known_facts` check; saving blocked |
+| An investigation blames the wrong thing | Causes list evidence on both sides; ids are checked; a cause without confirmed evidence is marked; what is not known is a required part of the report |
+| A switch-off that stops too much, or nothing | Tower resolves the exact id, counts the agents it stops and shows the narrowest first |
 | Over-trust in a draft | Every AI output is labelled; reviews, guardrail activation and kill-switch use are separate human actions with separation of duties |
 | Model declines or is cut off | Explicit error, never a partial answer |
 | Data leaving the organisation | Review the input column in section 5.1 for each job. Leave intelligence off where policy forbids external models |

@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, can, download, enc, useMe } from "../lib/api";
 import { ACTIVE, howMany, STATUSES, worstFirst, type CaseRow, type CaseStatus } from "../lib/cases";
 import { ago } from "../lib/format";
+import { asNote, type Investigated } from "../lib/investigation";
 import { openAction } from "../components/actions";
+import { Report } from "../components/Investigation";
 import { Badge, Card, Choice, Empty, ErrorNote, PageHead, type Read } from "../components/ui";
 
 type Tab = CaseStatus | "active";
@@ -40,6 +42,12 @@ export function Cases() {
   const actorRole = can(me, "operator") ? "operator" : "risk";
   const invalidate = [["cases"], ["case", selected]];
   const c = one.data;
+  const [reports, setReports] = useState<Record<string, Investigated>>({});
+  const investigate = useMutation({
+    mutationFn: (id: string) => api<Investigated>(`/api/cases/${enc(id)}/investigate`, { body: {} }),
+    onSuccess: (out, id) => setReports((r) => ({ ...r, [id]: out })),
+  });
+  const report = c && reports[c.id];
 
   return (
     <div className="stack">
@@ -73,7 +81,7 @@ export function Cases() {
           </button>
         }
       />
-      <ErrorNote error={failed?.error ?? one.error ?? exportError} />
+      <ErrorNote error={failed?.error ?? one.error ?? investigate.error ?? exportError} />
       <Choice label="Status" options={TABS.map((t) => [t, `${t} · ${howMany(statuses(t).map((s) => lists[s].data?.cases))}`])} value={tab} onChange={setTab} />
       <div className="grid two">
         <Card title="Cases" flush>
@@ -106,7 +114,12 @@ export function Cases() {
           title={c ? c.title : "Select a case"}
           actions={
             c && (
-              <span className="row">
+              <span className="row wrap">
+                {me?.intelligence && acting && c.status !== "closed" && (
+                  <button disabled={investigate.isPending} onClick={() => investigate.mutate(c.id)}>
+                    {investigate.isPending && investigate.variables === c.id ? "Investigating…" : report ? "Investigate again" : "Investigate"}
+                  </button>
+                )}
                 <button onClick={() => exportMarkdown(c.id).catch(setExportError)}>Export report</button>
                 <button
                   disabled={!acting || c.status === "closed"}
@@ -173,6 +186,25 @@ export function Cases() {
                 <Badge>{c.status}</Badge> owner {c.owner}
               </span>
               {c.summary && <p className="small">{c.summary}</p>}
+              {report && <Report out={report} operator={can(me, "operator")} reason={`Case ${c.title}`} />}
+              {report && acting && c.status !== "closed" && (
+                <button
+                  className="small"
+                  onClick={() =>
+                    openAction({
+                      title: "Add the investigation to the case",
+                      description: "Read it first: the note carries your name.",
+                      role: actorRole,
+                      submit: "Add",
+                      fields: [{ name: "text", label: "Note", kind: "textarea", required: true, initial: asNote(report) }],
+                      run: (v) => api(`/api/cases/${enc(c.id)}/notes`, { body: { text: v.text } }),
+                      invalidate,
+                    })
+                  }
+                >
+                  Add to the case…
+                </button>
+              )}
               <strong className="small">Evidence</strong>
               <ul className="small mono">
                 {c.links.map((l, i) => (

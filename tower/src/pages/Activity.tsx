@@ -13,7 +13,7 @@ interface Brief {
   what_happened: string;
   likely_causes: string[];
   blast_radius: string;
-  options: { action: string; target: string; why: string }[];
+  options: { action: string; target: string; why: string; exists?: boolean }[];
   confidence: string;
 }
 
@@ -115,7 +115,8 @@ function Anomalies({ list, of }: { list: Anomaly[]; of: Read }) {
                       <Badge tone={o.action.startsWith("revoke") ? "bad" : ""}>{o.action.replace(/_/g, " ")}</Badge>
                       <span className="mono small">{o.target}</span>
                       <span className="small muted grow">{o.why}</span>
-                      {o.action.startsWith("revoke") && (
+                      {o.exists === false && <Badge tone="warn">not in the inventory</Badge>}
+                      {o.action.startsWith("revoke") && o.exists && (
                         <button
                           className="small danger"
                           disabled={!can(me, "operator")}
