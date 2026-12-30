@@ -27,6 +27,7 @@ mod evaluation_sign;
 mod evidence_pack;
 mod flow_presets;
 mod import_cerbos;
+mod import_facts;
 mod import_policy;
 mod incident;
 mod init_tool;

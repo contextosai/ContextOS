@@ -254,7 +254,7 @@ fn parse(v: &Value) -> Result<Rating, JudgeError> {
 }
 
 /// One bounded line: the model may repeat text the server wrote.
-fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> String {
     let words: Vec<&str> = text.split(|c: char| c.is_whitespace() || c.is_control()).collect();
     let line: String = words
         .into_iter()
@@ -395,7 +395,7 @@ pub async fn rate(judge: &Judge, document: &Value) -> Result<Rated, JudgeError> 
         ));
     }
     let (said, cost) = judge
-        .once(prompts::TOOL, prompts::tool_schema(), evidence(document, m))
+        .once(prompts::TOOL, prompts::tool_schema(), evidence(document, m), 8000)
         .await?;
     let mut rating = parse(&said)?;
     check(&mut rating, document, m);

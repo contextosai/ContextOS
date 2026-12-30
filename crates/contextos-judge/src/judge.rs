@@ -119,6 +119,20 @@ impl Judge {
         input: &str,
         cost: &mut Cost,
     ) -> Result<Value, JudgeError> {
+        // Thinking counts toward this.
+        let max_tokens = if strong { 8000 } else { 3000 };
+        self.ask_for(strong, system, schema, input, max_tokens, cost).await
+    }
+
+    async fn ask_for(
+        &self,
+        strong: bool,
+        system: &str,
+        schema: Value,
+        input: &str,
+        max_tokens: u32,
+        cost: &mut Cost,
+    ) -> Result<Value, JudgeError> {
         let model = if strong {
             self.strong.as_ref().unwrap_or(&self.fast)
         } else {
@@ -129,8 +143,7 @@ impl Judge {
             .model
             .create(json!({
                 "model": model,
-                // Thinking counts toward this.
-                "max_tokens": if strong { 8000 } else { 3000 },
+                "max_tokens": max_tokens,
                 "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
                 "messages": [{"role": "user", "content": input}],
                 "output_config": {"effort": if strong { "medium" } else { "low" }, "format": {"type": "json_schema", "schema": schema}},
@@ -145,10 +158,18 @@ impl Judge {
 
     /// One question to the strong model, or the fast one if there is no other: for work
     /// nobody waits for.
-    pub(crate) async fn once(&self, system: &str, schema: Value, document: Value) -> Result<(Value, Cost), JudgeError> {
+    pub(crate) async fn once(
+        &self,
+        system: &str,
+        schema: Value,
+        document: Value,
+        max_tokens: u32,
+    ) -> Result<(Value, Cost), JudgeError> {
         let input = self.prepare(document)?;
         let mut cost = Cost::default();
-        let said = self.ask(true, system, schema, &input, &mut cost).await?;
+        let said = self
+            .ask_for(true, system, schema, &input, max_tokens, &mut cost)
+            .await?;
         Ok((said, cost))
     }
 

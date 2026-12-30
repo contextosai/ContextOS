@@ -1,4 +1,4 @@
-//! `contextos-judge serve`, `eval`, `label`, `learn` and `rate`.
+//! `contextos-judge serve`, `eval`, `label`, `learn`, `rate` and `policy`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,6 +12,7 @@ use contextos_judge::eval::{self, Kind};
 use contextos_judge::judge::Judge;
 use contextos_judge::learn::{self, Decisions, Said};
 use contextos_judge::model::Anthropic;
+use contextos_judge::policy;
 use contextos_judge::precedents::Precedents;
 use contextos_judge::rate;
 use contextos_judge::service::{Service, router};
@@ -97,6 +98,24 @@ enum Command {
         /// there is written over. Without it only the report is made.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Draft a policy from text or Rego, as the decision table `ctx import-policy --format
+    /// opa` compiles once a person has reviewed it. Calls the model twice, which costs money.
+    Policy {
+        #[arg(long)]
+        config: PathBuf,
+        /// The policy as text or Markdown, or as Rego if the file name ends in `.rego`.
+        #[arg(long)]
+        source: PathBuf,
+        /// The table's name, such as `payments.refunds`.
+        #[arg(long)]
+        package: String,
+        /// `{"intents": […], "roles": […], "facts": […]}`: what your requests carry.
+        #[arg(long)]
+        vocabulary: Option<PathBuf>,
+        /// A new file for the table.
+        #[arg(long)]
+        out: PathBuf,
     },
 }
 
@@ -199,6 +218,42 @@ async fn rate_all(judge: &Arc<Judge>, paths: &[PathBuf], out: Option<&Path>) -> 
     Ok(())
 }
 
+async fn draft_policy(
+    judge: &Judge,
+    package: &str,
+    source: &Path,
+    vocabulary: Option<&Path>,
+    out: &Path,
+) -> Result<(), String> {
+    if out.exists() {
+        return Err(format!("{} exists and is not written over", out.display()));
+    }
+    let known = match vocabulary {
+        Some(path) => serde_json::from_value(json(path)?).map_err(|e| format!("{}: {e}", path.display()))?,
+        None => policy::Vocabulary::default(),
+    };
+    let rego = source.extension().is_some_and(|e| e.eq_ignore_ascii_case("rego"));
+    let drafted = policy::draft(judge, package, &read(source)?, rego, &known)
+        .await
+        .map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&drafted.table).map_err(|e| e.to_string())?;
+    std::fs::File::create_new(out)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{text}\n").as_bytes()))
+        .map_err(|e| format!("{}: {e}", out.display()))?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&drafted.report).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+/// The judge for work nobody waits for: a long answer takes longer than a verdict may.
+fn patient(config: &Path) -> Result<Judge, String> {
+    let mut config = Config::parse(&read(config)?)?;
+    config.model.timeout_ms = config.model.timeout_ms.max(600_000);
+    judge(&config)
+}
+
 async fn run(cli: Cli) -> Result<(), String> {
     contextos_adapters::tls::init()?;
     match cli.command {
@@ -249,9 +304,15 @@ async fn run(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Command::Rate { config, manifest, out } => {
-            let config = Config::parse(&read(&config)?)?;
-            rate_all(&Arc::new(judge(&config)?), &manifest, out.as_deref()).await
+            rate_all(&Arc::new(patient(&config)?), &manifest, out.as_deref()).await
         }
+        Command::Policy {
+            config,
+            source,
+            package,
+            vocabulary,
+            out,
+        } => draft_policy(&patient(&config)?, &package, &source, vocabulary.as_deref(), &out).await,
         Command::Label {
             labels,
             case,

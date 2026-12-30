@@ -211,19 +211,64 @@ show the model what you decided and changes nothing. The report counts the value
 same and lists the others under `differs_from_person`: `lower` is where the model would have
 misled you, `higher` is a review worth a second look.
 
+## Draft a policy from text
+
+Most organizations have written down what is allowed, in a handbook or in Rego. `policy` drafts
+rules from it:
+
+```sh
+contextos-judge policy --config judge.toml --source refunds.md --package support.refunds \
+  --vocabulary vocabulary.json --out table.json
+```
+
+The result is the decision table `ctx import-policy` compiles, not yet a policy. Each rule holds
+the words it comes from behind a `REVIEW:` marker, and the importer refuses the table while one
+is left. Compare each rule with its words, correct it, and remove the marker.
+
+A source named `.rego` is read as Rego. The vocabulary is optional and lists what your requests
+carry, `{"intents": [...], "roles": [...], "facts": ["request.context.amount"]}`: a rule about
+anything else never matches.
+
+Models misread policies too, so the draft is checked before you see it. What was found stands in
+front of the rule as `[check: ...]`:
+
+- the quoted words are not in the source, or a number in the rule is not in them;
+- the rule allows everyone or every kind of request, or nobody is named to approve;
+- a second reading, which only compares the table with the text, sees a request decided wrongly.
+
+Under `open` is what is not in the table: what needs judgment or a count over several requests,
+rules it cannot hold, and every sentence no rule quotes. Settle these and remove the field. The
+report also has `background`, sentences taken to set no rule: read them once.
+
+Then compile it and read what it decides:
+
+```sh
+ctx import-policy --format opa --input table.json --pack-id ctxpack.refunds \
+  --out pack.json --tests-out pack_test.json
+ctx test --pack pack.json pack_test.json
+```
+
+`pack_test.json` has a case on each side of every limit and one without each fact, such as
+`SMALL: amount=101 -> deny` or `SMALL: amount=100, no blocked -> allow`. The expectations come from the
+imported rules, so the suite passes: read the names, and correct what is not meant. A request
+that lacks the fact of a prohibition is not stopped by it.
+
 ## What leaves your network
 
 The model sees the action with its arguments, or the text of the tool output. Known key
 formats, and assignments such as `password = …`, are replaced first; personal data is not. Use
 the judge only where your policy allows that, or set `base_url` to a gateway of your own that
 speaks the Messages API. With precedents it also sees those earlier actions, and the reasons
-people gave. `rate` sends the tool's name, description and schemas. Records hold digests, codes, timing and token counts.
+people gave. `rate` sends the tool's name, description and schemas, and `policy` the whole text.
+Records hold digests, codes, timing and token counts.
 
 ## Limits
 
 - It reads at most 256 KiB at once. More is an error, not a partial verdict.
 - `rate` knows only what the tool's server says. What a tool really does can differ, and it
   does not see how two harmless tools combine.
+- `policy` drafts from one text of at most 256 KiB. It does not know rules written elsewhere, and
+  neither the checks nor the second reading prove that the table is right.
 - Its records are a plain file, not part of the signed audit chain. The runtimes audit
   what they act on (`action_monitored`, `result_screened`).
 - Code is followed by file name. An imported module, a name put together at run time and a

@@ -17,6 +17,7 @@
 //!   measures the judge, and gives it precedents. Both are opt-in.
 //! - Before a tool is admitted, it suggests the risk values of its manifest to the person
 //!   who reviews it ([`rate`]).
+//! - It drafts a policy from text people wrote, for a person to review ([`policy`]).
 
 pub mod cases;
 pub mod config;
@@ -24,6 +25,8 @@ pub mod eval;
 pub mod judge;
 pub mod learn;
 pub mod model;
+pub mod policy;
+pub mod policy_prompts;
 pub mod precedents;
 pub mod prompts;
 pub mod rate;
