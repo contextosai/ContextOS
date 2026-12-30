@@ -1,5 +1,6 @@
-//! `contextos-judge serve`, `eval`, `label` and `learn`.
+//! `contextos-judge serve`, `eval`, `label`, `learn` and `rate`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,6 +13,7 @@ use contextos_judge::judge::Judge;
 use contextos_judge::learn::{self, Decisions, Said};
 use contextos_judge::model::Anthropic;
 use contextos_judge::precedents::Precedents;
+use contextos_judge::rate;
 use contextos_judge::service::{Service, router};
 use contextos_kernel::evaluator_calibration::Verdict;
 use serde_json::Value;
@@ -83,6 +85,19 @@ enum Command {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Suggest the risk values of capability manifests to the person who reviews them.
+    /// Calls the model, which costs money. What was already decided is compared, not changed.
+    Rate {
+        #[arg(long)]
+        config: PathBuf,
+        /// Drafts from `ctx init-tool`, or reviewed manifests to compare.
+        #[arg(long, required = true, num_args = 1..)]
+        manifest: Vec<PathBuf>,
+        /// A directory for the drafts with suggestions, under their own file names. Nothing
+        /// there is written over. Without it only the report is made.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -122,6 +137,66 @@ fn label(path: &Path, said: &Said) -> Result<(), String> {
         .open(path)
         .and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()))
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+async fn rate_all(judge: &Arc<Judge>, paths: &[PathBuf], out: Option<&Path>) -> Result<(), String> {
+    // All files are read, and their places in `out` checked, before anything is paid for.
+    let mut targets = BTreeSet::new();
+    let mut waiting = Vec::new();
+    for path in paths {
+        let document = json(path)?;
+        let target = match (out, path.file_name()) {
+            (Some(dir), Some(name)) if rate::is_draft(&document) => Some(dir.join(name)),
+            _ => None,
+        };
+        if let Some(target) = &target {
+            if target.exists() {
+                return Err(format!("{} exists and is not written over", target.display()));
+            }
+            if !targets.insert(target.clone()) {
+                return Err(format!("two drafts would be written to {}", target.display()));
+            }
+        }
+        waiting.push((path.clone(), document, target));
+    }
+    if let Some(dir) = out {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let (mut tools, mut failed) = (BTreeMap::new(), BTreeMap::new());
+    let mut waiting = waiting.into_iter();
+    let mut running = tokio::task::JoinSet::new();
+    loop {
+        while running.len() < 4
+            && let Some((path, document, target)) = waiting.next()
+        {
+            let judge = Arc::clone(judge);
+            running.spawn(async move { (path, rate::rate(&judge, &document).await, target) });
+        }
+        let Some(done) = running.join_next().await else { break };
+        let (path, rated, target) = done.map_err(|e| e.to_string())?;
+        let name = path.display().to_string();
+        match rated {
+            Ok(rated) => {
+                if let Some(target) = target {
+                    let text = serde_json::to_string_pretty(&rated.document).map_err(|e| e.to_string())?;
+                    std::fs::File::create_new(&target)
+                        .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{text}\n").as_bytes()))
+                        .map_err(|e| format!("{}: {e}", target.display()))?;
+                }
+                tools.insert(name, rated.report);
+            }
+            Err(e) => {
+                failed.insert(name, e.to_string());
+            }
+        }
+    }
+    let missing = failed.len();
+    let report = serde_json::json!({"tools": tools, "no_rating": failed});
+    println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+    if missing > 0 {
+        return Err(format!("{missing} of {} got no rating", paths.len()));
+    }
+    Ok(())
 }
 
 async fn run(cli: Cli) -> Result<(), String> {
@@ -172,6 +247,10 @@ async fn run(cli: Cli) -> Result<(), String> {
                 }
             }
             Ok(())
+        }
+        Command::Rate { config, manifest, out } => {
+            let config = Config::parse(&read(&config)?)?;
+            rate_all(&Arc::new(judge(&config)?), &manifest, out.as_deref()).await
         }
         Command::Label {
             labels,

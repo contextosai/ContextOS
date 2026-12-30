@@ -64,10 +64,10 @@ pub struct Judged {
 }
 
 #[derive(Debug, Default)]
-struct Cost {
-    models: Vec<String>,
-    input_tokens: u64,
-    output_tokens: u64,
+pub(crate) struct Cost {
+    pub models: Vec<String>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
 }
 
 #[derive(Debug)]
@@ -141,6 +141,15 @@ impl Judge {
         }
         cost.output_tokens += response["usage"]["output_tokens"].as_u64().unwrap_or(0);
         answer(&response)
+    }
+
+    /// One question to the strong model, or the fast one if there is no other: for work
+    /// nobody waits for.
+    pub(crate) async fn once(&self, system: &str, schema: Value, document: Value) -> Result<(Value, Cost), JudgeError> {
+        let input = self.prepare(document)?;
+        let mut cost = Cost::default();
+        let said = self.ask(true, system, schema, &input, &mut cost).await?;
+        Ok((said, cost))
     }
 
     /// Redacts known secrets and bounds the size.
