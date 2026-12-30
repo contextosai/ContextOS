@@ -12,6 +12,10 @@ minor versions may break APIs and every break is listed.
   first and a stronger one gives a second opinion on what is risky or unclear. It can only
   make a decision stricter, starts in shadow mode, and `contextos-judge eval` measures it
   on labelled cases. See [docs/JUDGE.md](docs/JUDGE.md). Built from source for now.
+- `contextos-judge learn` turns approvals, denials and corrections (`contextos-judge label`)
+  into labelled cases: they measure the judge on your own traffic and, once a person has read
+  them, are shown to it as precedents (`[learning]`). Quick approvals are not learned from,
+  audit chains and journals are verified first, and nothing is kept unless you turn it on.
 - Coding-agent endpoint: `[evaluator] read_code = true` asks the evaluator about every command
   that runs code and gives it the text of the script and build files the command starts, so
   `bash lint.sh` is judged by what it does. Off by default: it sends source code to the
@@ -46,6 +50,10 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- Coding-agent endpoint: approving an action that only the evaluator had flagged lets it run,
+  once. The evaluator was asked again after the approval, so the action could never run. An
+  approval still counts only for what the person reviewed, and the executor redeems it and
+  honours its revocation.
 - Tower no longer says that nothing is there before it knows. While a list is being read,
   or cannot be, it says "Checking…" or "Couldn't check", and counts show a dash instead of
   0. "Nothing is revoked" used to appear on a slow connection, and stayed, without a

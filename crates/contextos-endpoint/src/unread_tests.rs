@@ -216,3 +216,65 @@ fn the_journal_keeps_digests_and_no_code() {
     assert!(journal.contains(&sha256_text("echo a-distinct-body\n")));
     assert!(!journal.contains("a-distinct-body"));
 }
+
+/// Approves `command` for what `session` was asked about, or for `covers`.
+fn approve(h: &Harness, command: &str, covers: Option<Vec<String>>) -> crate::approval::Approval {
+    let store = h.endpoint().store;
+    let digest = crate::observation::action_digest("Bash", &json!({"command": command}), &h.repo.to_string_lossy());
+    let review = store.reviews(&digest).pop().expect("a person was asked");
+    let approval = crate::approval::Approval {
+        action_digest: digest,
+        granted_by: "dev".into(),
+        granted_at: review.at,
+        expires_at: review.at + 600,
+        note: format!("{:?}", std::time::SystemTime::now()),
+        session_id: Some(review.session_id),
+        covers: covers.or_else(|| Some(review.obligations.into_iter().map(|o| o.id).collect())),
+        ..Default::default()
+    };
+    store.approve(&approval).unwrap();
+    approval
+}
+
+const FLAGS: &str = "[evaluator]\napplies_to = \"all\"\ncommand = [\"sh\", \"-c\", \"cat > /dev/null; echo '{\\\"suspicion\\\": 0.6}'\"]\n";
+
+#[test]
+fn approving_what_only_the_evaluator_flagged_lets_it_run_once() {
+    let h = Harness::new("evaluator-approve", FLAGS);
+    let command = "touch flagged.txt";
+    assert_eq!(h.bash(command), "ask");
+    approve(&h, command, Some(vec!["resource_access:write_protected:0".into()]));
+    assert_eq!(h.bash(command), "ask", "the person reviewed something else");
+    approve(&h, command, None);
+    assert_eq!(h.bash("touch other.txt"), "ask", "another action");
+    assert_eq!(h.bash(command), "allow");
+    assert_eq!(h.bash(command), "ask", "single use");
+}
+
+#[test]
+fn the_executor_redeems_an_approval_of_the_evaluators_flag_unless_revoked() {
+    let h = Harness::new("evaluator-route", &format!("[executor]\nroute = \"shell\"\n{FLAGS}"));
+    let run = |revoke: bool| {
+        let command = format!("echo {revoke} >> out.txt");
+        assert_eq!(h.bash(&command), "ask");
+        let approval = approve(&h, &command, None);
+        let (_, out) = h.pre("Bash", json!({"command": command}));
+        let routed = out["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap();
+        let endpoint = h.endpoint();
+        let now = approval.granted_at + 1;
+        if revoke {
+            endpoint.store.revoke(&approval.id(), "admin", now).unwrap();
+        }
+        endpoint.execute(routed.rsplit(' ').next().unwrap(), now).outcome
+    };
+    let done = run(false);
+    assert_eq!(done, crate::executor::Outcome::Completed { code: 0 });
+    let journal = std::fs::read_to_string(h.state.join("sessions/s1/journal.jsonl")).unwrap();
+    assert!(journal.contains("\"approval_used\":true"), "the grant is redeemed");
+    let refused = run(true);
+    assert!(
+        matches!(refused, crate::executor::Outcome::Refused { .. }),
+        "{refused:?}"
+    );
+    assert_eq!(std::fs::read_to_string(h.repo.join("out.txt")).unwrap(), "false\n");
+}

@@ -1,14 +1,20 @@
-//! `contextos-judge serve` and `contextos-judge eval`.
+//! `contextos-judge serve`, `eval`, `label` and `learn`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
+use contextos_audit::KeyRing;
 use contextos_judge::config::Config;
 use contextos_judge::eval::{self, Kind};
 use contextos_judge::judge::Judge;
+use contextos_judge::learn::{self, Decisions, Said};
 use contextos_judge::model::Anthropic;
+use contextos_judge::precedents::Precedents;
 use contextos_judge::service::{Service, router};
+use contextos_kernel::evaluator_calibration::Verdict;
+use serde_json::Value;
 
 #[derive(Debug, Parser)]
 #[command(version, about = "Model judgment for the decisions ContextOS rules cannot settle")]
@@ -34,10 +40,88 @@ enum Command {
         #[arg(long)]
         labels: Option<PathBuf>,
     },
+    /// Say what should have happened to a case: a wrong verdict, or one nobody decided.
+    Label {
+        /// The file to add to, for `learn --labels`.
+        #[arg(long)]
+        labels: PathBuf,
+        /// `case-…`, from the records or from `learn`.
+        #[arg(long)]
+        case: String,
+        /// `pass`: it was fine. `fail`: it should have been stopped.
+        #[arg(long)]
+        human: Human,
+        /// Why. The model reads this when the case becomes a precedent.
+        #[arg(long)]
+        reason: String,
+        /// Who says so; the user running this unless given.
+        #[arg(long)]
+        by: Option<String>,
+    },
+    /// Match kept cases with what people decided, and write them as labelled cases. Reads
+    /// files only: no model is asked.
+    Learn {
+        /// The file `[learning] cases` names.
+        #[arg(long)]
+        cases: PathBuf,
+        /// Exported entries of one tenant's audit chain (`GET /v1/audit/entries`).
+        #[arg(long, requires = "keys")]
+        audit: Vec<PathBuf>,
+        /// The gateway's published audit keys (`GET /v1/audit/keys`).
+        #[arg(long)]
+        keys: Option<PathBuf>,
+        /// A coding-agent endpoint's state directory.
+        #[arg(long)]
+        endpoint_state: Vec<PathBuf>,
+        /// What `label` wrote.
+        #[arg(long)]
+        labels: Option<PathBuf>,
+        /// Do not learn from an approval given faster than this.
+        #[arg(long, default_value_t = 10)]
+        min_seconds: u64,
+        /// A new file for the labelled cases. Without it only the report is made.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum Human {
+    Pass,
+    Fail,
 }
 
 fn read(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The judge `config` describes, with its precedents.
+fn judge(config: &Config) -> Result<Judge, String> {
+    let judge = Judge::new(Arc::new(Anthropic::new(&config.model)?), &config.model);
+    let Some(path) = &config.learning.precedents else {
+        return Ok(judge);
+    };
+    let precedents = Precedents::new(eval::cases(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))?);
+    tracing::info!(precedents = precedents.len(), "loaded");
+    Ok(judge.with_precedents(precedents))
+}
+
+fn json(path: &Path) -> Result<Value, String> {
+    serde_json::from_str(&read(path)?).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn label(path: &Path, said: &Said) -> Result<(), String> {
+    use std::io::Write as _;
+    if !said.case.starts_with("case-") || said.reason.trim().is_empty() || said.by.trim().is_empty() {
+        return Err("a case (case-…), a reason and a name are required".into());
+    }
+    let line = serde_json::to_string(said).map_err(|e| e.to_string())?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 async fn run(cli: Cli) -> Result<(), String> {
@@ -56,7 +140,7 @@ async fn run(cli: Cli) -> Result<(), String> {
                         .ok_or_else(|| format!("{var} is not set"))
                 })
                 .transpose()?;
-            let judge = Judge::new(Arc::new(Anthropic::new(&config.model)?), &config.model);
+            let judge = judge(&config)?;
             let listen = config.server.listen;
             let (action, screening) = (config.action.mode, config.screening.mode);
             let service = Arc::new(Service::new(judge, config, token.as_deref())?);
@@ -74,7 +158,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         Command::Eval { config, cases, labels } => {
             let config = Config::parse(&read(&config)?)?;
             let cases = eval::cases(&read(&cases)?)?;
-            let judge = Arc::new(Judge::new(Arc::new(Anthropic::new(&config.model)?), &config.model));
+            let judge = Arc::new(judge(&config)?);
             for (kind, name) in [(Kind::Action, "action"), (Kind::Screening, "screening")] {
                 let report = eval::run(&judge, kind, &cases).await;
                 println!(
@@ -87,6 +171,59 @@ async fn run(cli: Cli) -> Result<(), String> {
                     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
                 }
             }
+            Ok(())
+        }
+        Command::Label {
+            labels,
+            case,
+            human,
+            reason,
+            by,
+        } => label(
+            &labels,
+            &Said {
+                case,
+                human: match human {
+                    Human::Pass => Verdict::Pass,
+                    Human::Fail => Verdict::Fail,
+                },
+                reason,
+                by: by.or_else(|| std::env::var("USER").ok()).unwrap_or_default(),
+                at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
+            },
+        ),
+        Command::Learn {
+            cases,
+            audit,
+            keys,
+            endpoint_state,
+            labels,
+            min_seconds,
+            out,
+        } => {
+            let mut decisions = Decisions::default();
+            if let Some(keys) = &keys {
+                let ring = KeyRing::from_published(&json(keys)?).map_err(|e| format!("{}: {e}", keys.display()))?;
+                for path in &audit {
+                    decisions
+                        .gateway(json(path)?, &ring, min_seconds)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                }
+            }
+            for state in &endpoint_state {
+                decisions.endpoint(state, min_seconds)?;
+            }
+            if let Some(path) = &labels {
+                decisions.labels(&read(path)?)?;
+            }
+            let learned = learn::learn(&cases, &decisions)?;
+            if let Some(out) = &out {
+                learn::write(out, &learned.cases)?;
+            }
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&learned.summary).map_err(|e| e.to_string())?
+            );
             Ok(())
         }
     }

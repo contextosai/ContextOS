@@ -19,6 +19,7 @@ use serde::Serialize;
 use crate::decide::{Decision, TaskAuthorization};
 use crate::engine::Endpoint;
 use crate::evaluator::{Evaluation, evaluate, request};
+use crate::obligation::ApprovalScope;
 use crate::observation::{ActionObservation, OpKind};
 use crate::observe::ToolCall;
 use crate::paths::{Catalog, open_regular, resolve};
@@ -246,6 +247,29 @@ impl Consulted {
 }
 
 impl Endpoint {
+    /// Whether a person approved this action. The rules apply an approval to what they
+    /// ask about themselves; when only the evaluator would, its review counts here, or
+    /// the evaluator would ask again about what was just approved.
+    pub(crate) fn approved(
+        &self,
+        obs: &ActionObservation,
+        decision: &mut Decision,
+        approval: Option<&ApprovalScope>,
+    ) -> bool {
+        let reviewed = decision.verdict == Verdict::Allow
+            && approval.is_some_and(ApprovalScope::satisfies_evaluator)
+            && self
+                .policy
+                .evaluator
+                .as_ref()
+                .is_some_and(|e| e.applies(obs, decision.verdict));
+        if reviewed && !decision.reasons.iter().any(|r| r.code == "approved") {
+            let detail = format!("a person approved this exact action ({})", obs.action_digest);
+            decision.add("approved", Verdict::Allow, detail);
+        }
+        decision.reasons.iter().any(|r| r.code == "approved")
+    }
+
     /// Asks the policy's evaluator, if it applies, and tightens `decision` by its answer.
     pub(crate) fn consult(
         &self,

@@ -13,10 +13,15 @@
 //!   and the runtime then applies its own `on_unavailable`.
 //! - In `shadow` mode, the default, the judge records what it would have said and
 //!   answers neutrally, so it can be measured before it counts.
+//! - What people decided about the actions it judged can be learned from ([`learn`]): it
+//!   measures the judge, and gives it precedents. Both are opt-in.
 
+pub mod cases;
 pub mod config;
 pub mod eval;
 pub mod judge;
+pub mod learn;
 pub mod model;
+pub mod precedents;
 pub mod prompts;
 pub mod service;

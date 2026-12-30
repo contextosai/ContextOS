@@ -50,4 +50,26 @@ async fn a_suspicious_effect_is_denied_and_the_monitor_sees_the_trajectory() {
         requests[1]["trajectory"]["calls"][0]["operation_id"], "refund_a",
         "the monitor sees earlier calls"
     );
+
+    // A judge learns from approvals by this digest: what the monitor saw is what the
+    // audit chain says was decided.
+    let page: Value = reqwest::Client::new()
+        .get(format!("{}/v1/audit/entries?from=1&limit=1000", w.base))
+        .bearer_auth("acme-key")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let audited = page["entries"].as_array().unwrap();
+    for request in &requests {
+        let digest = contextos_kernel::authorization::digest_action_binding(&request["binding"]).unwrap();
+        assert!(
+            audited.iter().any(|e| e["kind"] == "authorization_decision"
+                && e["payload"]["operation_id"] == request["binding"]["operation_id"]
+                && e["payload"]["action_digest"] == digest.as_str()),
+            "{digest}"
+        );
+    }
 }

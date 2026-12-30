@@ -370,6 +370,34 @@ impl KeyRing {
         Self::default()
     }
 
+    /// The ring of a published key document: `{"keys": [{"kid", "alg", "public_key",
+    /// "retired_at"?}]}`, as `GET /v1/audit/keys` serves it. A malformed entry is an
+    /// error: it must never silently become a fully trusted key.
+    pub fn from_published(document: &Value) -> Result<Self, String> {
+        let list = document["keys"].as_array().filter(|k| !k.is_empty()).ok_or("no keys")?;
+        let mut ring = Self::new();
+        for key in list {
+            let kid = key["kid"].as_str().unwrap_or_default();
+            let retired_ok = key
+                .get("retired_at")
+                .is_none_or(|r| r.as_str().is_some_and(is_contract_timestamp));
+            if kid.is_empty() || key["alg"] != "ed25519" || !retired_ok || ring.keys.contains_key(kid) {
+                return Err("each key needs a unique kid, alg ed25519 and, if retired, a valid retired_at".to_owned());
+            }
+            let bytes = URL_SAFE_NO_PAD
+                .decode(key["public_key"].as_str().unwrap_or_default())
+                .ok()
+                .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
+                .and_then(|b| VerifyingKey::from_bytes(&b).ok())
+                .ok_or("invalid public key")?;
+            match key["retired_at"].as_str() {
+                Some(retired_at) => ring.insert_retired(kid, bytes, retired_at),
+                None => ring.insert(kid, bytes),
+            }
+        }
+        Ok(ring)
+    }
+
     pub fn insert(&mut self, kid: impl Into<String>, key: VerifyingKey) {
         self.keys.insert(kid.into(), key);
     }
