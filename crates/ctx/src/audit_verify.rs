@@ -3,7 +3,6 @@
 
 use std::path::PathBuf;
 
-use base64::Engine as _;
 use contextos_audit::{AuditEntry, KeyRing, verify_chain_withheld};
 use serde_json::{Value, json};
 
@@ -48,38 +47,7 @@ pub(crate) fn verify_with_ring(
 }
 
 pub(crate) fn trusted_keys(keys: &PathBuf) -> Result<KeyRing, Failure> {
-    let mut ring = KeyRing::new();
-    let published = read(keys)?;
-    let list = published["keys"]
-        .as_array()
-        .filter(|k| !k.is_empty())
-        .ok_or_else(|| Failure::Usage(format!("{}: no keys", keys.display())))?;
-    let mut seen = std::collections::HashSet::new();
-    for key in list {
-        // A malformed key entry must never silently become a fully trusted key.
-        let kid = key["kid"].as_str().unwrap_or_default();
-        let retired_ok = key.get("retired_at").is_none_or(|r| {
-            r.as_str()
-                .is_some_and(contextos_contract::validation::is_contract_timestamp)
-        });
-        if kid.is_empty() || key["alg"] != "ed25519" || !retired_ok || !seen.insert(kid.to_owned()) {
-            return Err(Failure::Usage(format!(
-                "{}: each key needs a unique kid, alg ed25519 and, if retired, a valid retired_at",
-                keys.display()
-            )));
-        }
-        let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(key["public_key"].as_str().unwrap_or_default())
-            .ok()
-            .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
-            .and_then(|b| ed25519_dalek::VerifyingKey::from_bytes(&b).ok())
-            .ok_or_else(|| Failure::Usage(format!("{}: invalid public key", keys.display())))?;
-        match key["retired_at"].as_str() {
-            Some(retired_at) => ring.insert_retired(kid, bytes, retired_at),
-            None => ring.insert(kid, bytes),
-        }
-    }
-    Ok(ring)
+    KeyRing::from_published(&read(keys)?).map_err(|e| Failure::Usage(format!("{}: {e}", keys.display())))
 }
 
 fn verify_entries(

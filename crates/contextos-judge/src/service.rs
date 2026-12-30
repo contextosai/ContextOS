@@ -21,7 +21,9 @@ use contextos_contract::canonical::sha256_text;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
+use crate::cases::{Keeper, case_id};
 use crate::config::{Config, Mode};
+use crate::eval::Kind;
 use crate::judge::{Judge, Judged};
 use crate::model::JudgeError;
 
@@ -35,6 +37,13 @@ enum Port {
 }
 
 impl Port {
+    fn kind(self) -> Kind {
+        match self {
+            Self::ResultScreening => Kind::Screening,
+            _ => Kind::Action,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::ActionMonitor => "action_monitor",
@@ -60,6 +69,7 @@ pub struct Service {
     token: Option<String>,
     slots: Semaphore,
     records: Option<Mutex<File>>,
+    keeper: Option<Keeper>,
 }
 
 impl Service {
@@ -76,11 +86,13 @@ impl Service {
                     .map_err(|e| format!("records {}: {e}", path.display()))
             })
             .transpose()?;
+        let keeper = Keeper::open(&config.learning)?;
         Ok(Self {
             judge,
             token: token.map(sha256_text),
             slots: Semaphore::new(config.server.max_concurrent),
             records,
+            keeper,
             config,
         })
     }
@@ -99,7 +111,7 @@ impl Service {
     fn record(&self, port: Port, mode: Mode, request: &Value, out: &Result<Judged, JudgeError>, latency_ms: u128) {
         let at = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let mut line = json!({
-            "at": at, "judge": port.name(), "enforced": mode == Mode::Enforce,
+            "at": at, "case": case_id(port.kind(), request), "judge": port.name(), "enforced": mode == Mode::Enforce,
             "run_id": request["run"]["run_id"], "capability_id": request["capability_id"],
             "input_digest": sha256_text(&request.to_string()), "latency_ms": u64::try_from(latency_ms).unwrap_or(u64::MAX),
         });
@@ -107,6 +119,9 @@ impl Service {
             Ok(j) => {
                 line["answer"] = j.answer.clone();
                 line["models"] = json!(j.models);
+                if !j.precedents.is_empty() {
+                    line["precedents"] = json!(j.precedents);
+                }
                 line["usage"] = json!({"input_tokens": j.input_tokens, "output_tokens": j.output_tokens});
             }
             Err(e) => line["error"] = json!(e.code()),
@@ -144,6 +159,9 @@ impl Service {
             _ => self.judge.action(&request).await,
         };
         self.record(port, mode, &request, &out, started.elapsed().as_millis());
+        if let (Some(keeper), Ok(judged)) = (&self.keeper, &out) {
+            keeper.keep(port.kind(), &request, &judged.answer);
+        }
         match (mode, out) {
             (Mode::Shadow, _) => Json(port.neutral()).into_response(),
             (Mode::Enforce, Ok(judged)) => Json(judged.answer).into_response(),

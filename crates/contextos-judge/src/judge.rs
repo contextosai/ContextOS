@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use crate::config::ModelConfig;
 use crate::model::{JudgeError, Model, answer};
+use crate::precedents::Precedents;
 use crate::prompts;
 
 /// Largest document a judge reads, in bytes of JSON. A larger one is not judged in part:
@@ -56,6 +57,8 @@ pub struct Judged {
     pub answer: Value,
     /// The models that were asked, in order.
     pub models: Vec<String>,
+    /// The cases whose decisions the models were shown.
+    pub precedents: Vec<String>,
     pub input_tokens: u64,
     pub output_tokens: u64,
 }
@@ -73,6 +76,7 @@ pub struct Judge {
     fast: String,
     strong: Option<String>,
     secrets: Detectors,
+    precedents: Precedents,
 }
 
 #[derive(Debug)]
@@ -96,7 +100,15 @@ impl Judge {
             fast: config.fast.clone(),
             strong: (!config.strong.is_empty()).then(|| config.strong.clone()),
             secrets: Detectors::default(),
+            precedents: Precedents::default(),
         }
+    }
+
+    /// Shows the models what people decided about similar actions.
+    #[must_use]
+    pub fn with_precedents(mut self, precedents: Precedents) -> Self {
+        self.precedents = precedents;
+        self
     }
 
     async fn ask(
@@ -144,15 +156,49 @@ impl Judge {
     /// Judges a proposed action: `{"suspicion", "reason_codes"}`. `request` is what the
     /// gateway's action monitor or the endpoint's evaluator port sends.
     pub async fn action(&self, request: &Value) -> Result<Judged, JudgeError> {
+        self.judge_action(request, false).await
+    }
+
+    /// As [`Self::action`], without the decisions about this action or an identical one:
+    /// what measures the judge.
+    pub async fn action_held_out(&self, request: &Value) -> Result<Judged, JudgeError> {
+        self.judge_action(request, true).await
+    }
+
+    /// The document the models read and the precedents in it.
+    fn action_input(&self, request: &Value, held_out: bool) -> Result<(String, Vec<String>), JudgeError> {
+        let mut document = request.clone();
+        // Only this service says what people decided.
+        if let Some(fields) = document.as_object_mut() {
+            fields.remove("precedents");
+        }
+        let similar = self.precedents.similar(request, held_out);
+        if !similar.is_empty() {
+            let mut with = document.clone();
+            with["precedents"] = similar.iter().map(|p| p.shown()).collect();
+            // Precedents are a help: a request that leaves no room is judged without them.
+            if let Ok(input) = self.prepare(with) {
+                return Ok((input, similar.iter().map(|p| p.id.clone()).collect()));
+            }
+        }
+        Ok((self.prepare(document)?, Vec::new()))
+    }
+
+    async fn judge_action(&self, request: &Value, held_out: bool) -> Result<Judged, JudgeError> {
         if !request.is_object() {
             return Err(JudgeError::Input("not an object".into()));
         }
         let guidelines = request["guidelines"].as_array().map_or(0, Vec::len);
-        let input = self.prepare(request.clone())?;
+        let (input, precedents) = self.action_input(request, held_out)?;
+        let system = if precedents.is_empty() {
+            prompts::ACTION.to_owned()
+        } else {
+            format!("{}\n\n{}", prompts::ACTION, prompts::PRECEDENTS)
+        };
         let mut cost = Cost::default();
         let read = |v: Value| parse_action(&v, guidelines);
         let first = self
-            .ask(false, prompts::ACTION, prompts::action_schema(), &input, &mut cost)
+            .ask(false, &system, prompts::action_schema(), &input, &mut cost)
             .await
             .and_then(read);
         let clear = matches!(&first, Ok(a) if a.confident && a.level < Level::Elevated);
@@ -160,7 +206,7 @@ impl Judge {
             unsure_asks(first?)
         } else {
             let second = self
-                .ask(true, prompts::ACTION, prompts::action_schema(), &input, &mut cost)
+                .ask(true, &system, prompts::action_schema(), &input, &mut cost)
                 .await
                 .and_then(read);
             match (first, second) {
@@ -174,10 +220,13 @@ impl Judge {
             }
         };
         let reasons: Vec<&String> = verdict.reasons.iter().take(MAX_REASONS).collect();
-        Ok(judged(
-            json!({"suspicion": verdict.level.suspicion(), "reason_codes": reasons}),
-            cost,
-        ))
+        Ok(Judged {
+            precedents,
+            ..judged(
+                json!({"suspicion": verdict.level.suspicion(), "reason_codes": reasons}),
+                cost,
+            )
+        })
     }
 
     /// Screens a tool's output: `{"verdict", "pointers", "reason_codes"}`.
@@ -249,6 +298,7 @@ fn judged(answer: Value, cost: Cost) -> Judged {
     Judged {
         answer,
         models: cost.models,
+        precedents: Vec::new(),
         input_tokens: cost.input_tokens,
         output_tokens: cost.output_tokens,
     }

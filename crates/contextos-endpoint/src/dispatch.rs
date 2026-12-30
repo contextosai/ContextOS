@@ -189,7 +189,7 @@ impl Endpoint {
             // An approval present for a ticket under review counts even when the
             // obligations it was asked for are gone by now.
             let approved = decision.reasons.iter().any(|r| r.code == "approved")
-                || (ticket.review && view.approval.is_some() && decision.verdict == Verdict::Allow);
+                || ((ticket.review || carried.is_some()) && view.approval.is_some() && decision.verdict == Verdict::Allow);
             // The proposal's own review (an evaluator's flag included) stands until a
             // person's approval covers it.
             if ticket.review && !approved {

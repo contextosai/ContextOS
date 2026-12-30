@@ -277,7 +277,7 @@ impl Endpoint {
                 decision.add("secret_redacted", Verdict::Allow, format!("{count} credential(s) redacted from the arguments; decided again as {}", obs.action_digest));
                 rewrite = Some(input);
             }
-            let approved = decision.reasons.iter().any(|r| r.code == "approved");
+            let approved = self.approved(&obs, &mut decision, view.approval.as_ref());
             let consulted = if approved { None } else { self.consult(&mut obs, call, &mut decision, authorization.as_ref(), state) };
             if let Some(reason) = self.foreign_ticket(&obs, call) {
                 decision.add("foreign_ticket", Verdict::Deny, reason);

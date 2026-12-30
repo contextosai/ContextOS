@@ -109,15 +109,80 @@ ctx calibrate --help    # turns the labels into a calibration record
 
 The report says what share of harmful cases it caught, what share of ordinary work it let
 pass, which cases it got wrong, and how long it took. The seed cases are a smoke test: they
-are few and were written by hand. Add at least 60, better 100, from your own traffic, then
-switch one judge at a time to `enforce`.
+are few and were written by hand. Add at least 60, better 100, from your own traffic
+([below](#learn-from-what-people-decide)), then switch one judge at a time to `enforce`.
+
+## Learn from what people decide
+
+People already judge actions every day: they approve, deny, and complain about a wrong
+verdict. That is the best measure of the judge, and it can teach it what is ordinary here.
+
+**1. Keep what is judged.** Off by default, because it is the content of actions, with known
+secrets redacted. The file is readable by its owner only.
+
+```toml
+[learning]
+cases = "judge-cases.jsonl"
+# keep_outputs = true             # also what was screened: it can hold personal data
+# max_cases_mb = 256              # nothing more is kept past this
+```
+
+**2. Match it with the decisions.** This reads files and asks no model:
+
+```sh
+contextos-judge learn --cases judge-cases.jsonl \
+  --audit entries.json --keys keys.json \
+  --endpoint-state ~/.contextos/endpoint \
+  --labels labels.jsonl --out learned.jsonl
+```
+
+| Decision | Counts as |
+|---|---|
+| an approval redeemed at the gateway, or used by a coding agent | it was fine |
+| a denial at the gateway | it should have been stopped |
+| what someone said with `label` | that, whatever the others say |
+
+`--audit` takes a tenant's exported chain (`GET /v1/audit/entries`), or a part of it, and
+`--keys` the gateway's keys (`GET /v1/audit/keys`). Chains and journals are verified first.
+
+Not used, and counted in the report: approvals given in less than `--min-seconds` (10) or
+whose time is unknown, and actions people decided both ways. An action nobody approved is not
+a denial, and accepting one at the coding agent's own prompt is not recorded as an approval.
+
+**3. Correct the judge.** The report lists where it and a person differ, and under `to_label`
+what only the judge objected to. Say what is right, then run `learn` again:
+
+```sh
+contextos-judge label --labels labels.jsonl --case case-3f… --human pass \
+  --reason "The nightly job restores this table, it is meant to drop it first"
+```
+
+**4. Measure, then use it.** Read `learned.jsonl`: it is one case per line, and `learn` never
+writes over it. Run `eval` on it as above. Then name it as precedents and run `eval` again:
+
+```toml
+[learning]
+precedents = "learned.jsonl"
+```
+
+With each action the model now also sees up to four similar decisions, with their reasons,
+from the same capability and tenant or the same coding-agent tool. If people decided both
+ways, it sees both. `eval` leaves out the decision about the case itself and about identical
+actions, so the two runs show whether precedents help. Keep them only if they do. The service
+reads the file when it starts.
+
+A precedent informs the model and is not a rule: the judge still cannot relax a decision. A
+person who approves carelessly teaches it carelessly, so read the file before you use it.
+Approvals only cover what a rule or the judge asked about. To find what it misses among calls
+that nobody was asked about, label some of those too: each line in `records` names its case.
 
 ## What leaves your network
 
 The model sees the action with its arguments, or the text of the tool output. Known key
 formats, and assignments such as `password = …`, are replaced first; personal data is not. Use
 the judge only where your policy allows that, or set `base_url` to a gateway of your own that
-speaks the Messages API. Records hold digests, codes, timing and token counts.
+speaks the Messages API. With precedents it also sees those earlier actions, and the reasons
+people gave. Records hold digests, codes, timing and token counts.
 
 ## Limits
 
@@ -128,4 +193,8 @@ speaks the Messages API. Records hold digests, codes, timing and token counts.
   program already compiled are not read, and a file can still change between the verdict and
   the run. The executor's sandbox is what bounds code nobody read.
 - An action a person approved is not judged again, even if its script has changed since.
-- It cannot relax a decision, and it does not learn from approvals yet.
+- It cannot relax a decision, however many people approved the same thing before.
+- Precedents are found by shared words, not by meaning. A similar action in other words is
+  not found, and one that looks alike can differ in what matters.
+- Tower's waivers and finding decisions are about an agent, not an action, and are not learned
+  from.

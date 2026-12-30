@@ -20,6 +20,35 @@ pub struct Config {
     /// Verdicts are appended here as JSON lines, without the content judged.
     #[serde(default)]
     pub records: Option<PathBuf>,
+    #[serde(default)]
+    pub learning: LearningConfig,
+}
+
+/// `[learning]`: what is kept to learn from, and what was learned.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LearningConfig {
+    /// Judged requests are appended here, known secrets redacted. Off unless set: it is
+    /// the content of actions, unlike `records`.
+    pub cases: Option<PathBuf>,
+    /// Keep the tool outputs that were screened too.
+    pub keep_outputs: bool,
+    /// Nothing more is kept once the file is this large.
+    pub max_cases_mb: u64,
+    /// What `contextos-judge learn` wrote, once a person has read it. Similar decisions
+    /// from it are shown to the model.
+    pub precedents: Option<PathBuf>,
+}
+
+impl Default for LearningConfig {
+    fn default() -> Self {
+        Self {
+            cases: None,
+            keep_outputs: false,
+            max_cases_mb: 256,
+            precedents: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -155,6 +155,16 @@ impl ApprovalScope {
     pub fn satisfies(&self, obligation: &Obligation) -> bool {
         obligation.kind.approvable() && self.covers.as_ref().is_none_or(|c| c.contains(&obligation.id))
     }
+
+    /// Whether the person reviewed what the evaluator flagged. A model words the same
+    /// objection differently each time, so its detail does not matter: the approval is
+    /// for this exact action.
+    #[must_use]
+    pub fn satisfies_evaluator(&self) -> bool {
+        self.covers
+            .as_ref()
+            .is_none_or(|c| c.iter().any(|id| id.starts_with("security_review:evaluator:")))
+    }
 }
 
 /// Applies an approval to a decision: when every obligation is one the approval
