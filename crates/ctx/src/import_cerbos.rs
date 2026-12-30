@@ -142,7 +142,6 @@ pub(crate) fn parse(raw: Value) -> Result<(String, Vec<ImportedRule>), String> {
                 intent,
                 effect,
                 condition: condition.clone(),
-                roles: rule.roles.clone(),
                 approver_role: None,
                 rationale: format!(
                     "Imported from Cerbos resourcePolicy {} ({version_note}) action `{action}`.",

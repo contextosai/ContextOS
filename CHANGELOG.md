@@ -20,6 +20,10 @@ minor versions may break APIs and every break is listed.
   strings `ctx init-tool` leaves, so a person still decides each one. Fixed rules check what the
   model says and can only raise it. On manifests already reviewed it lists where it and the
   person differ.
+- `contextos-judge policy` drafts a policy from text or Rego, as the decision table
+  `ctx import-policy` compiles. Each rule quotes its source behind a `REVIEW:` marker, numbers and
+  quotes are checked against the text, a second reading looks for differences, and what was not
+  translated is listed. The importer refuses a table while a marker is left.
 - Coding-agent endpoint: `[evaluator] read_code = true` asks the evaluator about every command
   that runs code and gives it the text of the script and build files the command starts, so
   `bash lint.sh` is judged by what it does. Off by default: it sends source code to the
@@ -54,6 +58,12 @@ minor versions may break APIs and every break is listed.
 
 ### Fixed
 
+- `ctx import-policy`: an imported allow rule no longer matches a request that lacks a fact it
+  compares. "Allow up to 100" allowed a request without an amount, and `!R.attr.sanctioned` one
+  that did not say. Text where a number belongs does not match either. **Import again and
+  compare** if you use an imported pack with such a rule.
+- `ctx import-policy --tests-out` wrote a suite that `ctx test` could not read. It now writes one
+  that runs, with a case on each side of every limit and one without each fact.
 - Coding-agent endpoint: approving an action that only the evaluator had flagged lets it run,
   once. The evaluator was asked again after the approval, so the action could never run. An
   approval still counts only for what the person reviewed, and the executor redeems it and
